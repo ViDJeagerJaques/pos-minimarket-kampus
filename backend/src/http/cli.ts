@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { openDatabase, readUserVersion } from "../../db/src/db.ts";
 import { assertOutsideSourceTree, resolveDatabasePath } from "../../db/src/paths.ts";
@@ -157,7 +157,16 @@ async function main(argv: string[]): Promise<number> {
     const legacyPath = resolveDefaultSheetsConfigPath();
     const configPath = process.env.POS_SHEETS_SYNC_CONFIG || (existsSync(legacyPath) ? legacyPath : path.join(path.dirname(options.dbPath), "config", "sheets-sync.json"));
     const existingConfig = readDemoConfig(configPath);
-    const demoOnly = sandbox || existingConfig !== null;
+    let versionedConfig = false;
+    if (existingConfig === null && existsSync(configPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(configPath, "utf8")) as unknown;
+        versionedConfig = Boolean(parsed && typeof parsed === "object" && !Array.isArray(parsed) && "version" in parsed && (parsed as { version?: unknown }).version !== undefined);
+      } catch {
+        versionedConfig = true;
+      }
+    }
+    const demoOnly = sandbox || existingConfig !== null || versionedConfig;
     const sheetsSync = createSheetsSyncService({ db, dbPath: options.dbPath, configPath, demoOnly });
     const fingerprint = existingConfig && sheetsSync.enabled ? createHash("sha256").update(JSON.stringify(existingConfig)).digest("hex") : null;
     const sheetsConfig = createDemoConfigManager(db, options.dbPath, configPath, fingerprint);
