@@ -19,19 +19,32 @@ const child = spawn(executable, args, {
   shell: executable.endsWith(".cmd"),
 });
 
-for (const sig of ["SIGINT", "SIGTERM"]) {
-  process.on(sig, () => {
-    if (!child.killed) {
+let childExited = false;
+const signalHandlers = ["SIGINT", "SIGTERM"].map((sig) => {
+  const handler = () => {
+    if (!childExited) {
       child.kill(sig);
     }
-  });
+  };
+  process.on(sig, handler);
+  return [sig, handler];
+});
+
+function cleanupSignalHandlers() {
+  for (const [sig, handler] of signalHandlers) {
+    process.removeListener(sig, handler);
+  }
 }
 
 child.on("error", (error) => {
+  childExited = true;
+  cleanupSignalHandlers();
   process.stderr.write(`Gagal menjalankan ${command}: ${error.message}\n`);
   process.exitCode = 1;
 });
 child.on("exit", (code, signal) => {
+  childExited = true;
+  cleanupSignalHandlers();
   if (signal) {
     process.kill(process.pid, signal);
     return;

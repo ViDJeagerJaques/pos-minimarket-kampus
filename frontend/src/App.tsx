@@ -335,7 +335,7 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
           sessionEpoch={sessionEpochRef.current}
           cashierId={currentUser.userId}
           onSessionExpired={handleSessionExpired}
-          onShiftActiveChange={updateCashierShiftActive}
+          onShiftActiveChange={(active) => { if (sessionEpochRef.current === sessionEpoch) updateCashierShiftActive(active); }}
         />
       );
     }
@@ -346,7 +346,7 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
           currentUser={currentUser}
           onSessionExpired={handleSessionExpired}
           onPendingChange={(pending) => { if (sessionEpochRef.current === sessionEpoch) setClosePending(pending); }}
-          onShiftActiveChange={updateCashierShiftActive}
+          onShiftActiveChange={(active) => { if (sessionEpochRef.current === sessionEpoch) updateCashierShiftActive(active); }}
         />
       );
     }

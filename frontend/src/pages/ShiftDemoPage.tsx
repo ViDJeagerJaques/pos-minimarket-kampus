@@ -41,6 +41,8 @@ export function ShiftDemoPage({
   const [message, setMessage] = useState("");
   const [recoveryFailedShiftId, setRecoveryFailedShiftId] = useState<number | null>(null);
   const [recoveryReason, setRecoveryReason] = useState("");
+  const mountedRef = useRef(true);
+  useEffect(() => () => { mountedRef.current = false; }, []);
   const lock = useRef(false);
   const cashId = useId();
   const noteId = useId();
@@ -78,7 +80,7 @@ export function ShiftDemoPage({
       localStorage.removeItem(`${closePrefix(currentUser.userId)}${attempt.closeKey}`);
       const remaining = pendingClose(currentUser.userId);
       setClosing(result);
-      onShiftActiveChange?.(false);
+      if (mountedRef.current) onShiftActiveChange?.(false);
       setPending(remaining?.value ?? null);
       onPendingChange(remaining !== null);
       setMessage(remaining ? "Masih ada upaya penutupan lain yang perlu diperiksa." : "Penutupan tersimpan. Shift berikutnya dapat dibuka di halaman Kasir.");
