@@ -88,7 +88,7 @@ export function loadSheetsSyncConfig(configPath = resolveDefaultSheetsConfigPath
       return null;
     }
     const record = parsed as Record<string, unknown>;
-    if (record.version === 2) return null;
+    if (record.version !== undefined) return null;
     const webhookUrl = typeof record.webhookUrl === "string" ? record.webhookUrl.trim() : "";
     const secret = typeof record.secret === "string" ? record.secret.trim() : "";
     if (webhookUrl.length === 0 || secret.length === 0) {
@@ -453,6 +453,17 @@ export function createSheetsSyncService(options: SheetsSyncOptions): SheetsSyncS
       }
       processed += 1;
       if (!delivered) {
+        if (activeDemo && lastFailure === "PAYLOAD_TOO_LARGE") {
+          state = {
+            pending: state.pending.slice(1),
+            sentKeys: state.sentKeys,
+          };
+          try {
+            writeQueueState(queuePath!, state);
+          } catch {
+          }
+          continue;
+        }
         consecutiveFailures += 1;
         scheduleRetry();
         break;

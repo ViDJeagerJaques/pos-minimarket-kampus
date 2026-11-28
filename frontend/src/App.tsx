@@ -90,8 +90,14 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
   const [bootstrapState, setBootstrapState] = useState<"loading" | "ready" | "error">(shouldCheckBootstrap ? "loading" : "ready");
   const [bootstrapRetry, setBootstrapRetry] = useState(0);
   const [cashierShiftActive, setCashierShiftActive] = useState<boolean | null>(null);
+  const cashierShiftEpochRef = useRef(0);
+  const updateCashierShiftActive = useCallback((active: boolean) => {
+    cashierShiftEpochRef.current += 1;
+    setCashierShiftActive(active);
+  }, []);
 
   useEffect(() => {
+    const epoch = ++cashierShiftEpochRef.current;
     if (!user || user.role !== "CASHIER" || dataSource.authMode === "DEMO" || typeof dataSource.getCurrentShift !== "function") {
       setCashierShiftActive(null);
       return;
@@ -100,11 +106,11 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
     dataSource
       .getCurrentShift()
       .then((res) => {
-        if (!active) return;
+        if (!active || cashierShiftEpochRef.current !== epoch) return;
         setCashierShiftActive(res !== null);
       })
       .catch(() => {
-        if (active) setCashierShiftActive(null);
+        if (active && cashierShiftEpochRef.current === epoch) setCashierShiftActive(null);
       });
     return () => {
       active = false;
@@ -329,7 +335,7 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
           sessionEpoch={sessionEpochRef.current}
           cashierId={currentUser.userId}
           onSessionExpired={handleSessionExpired}
-          onShiftActiveChange={setCashierShiftActive}
+          onShiftActiveChange={updateCashierShiftActive}
         />
       );
     }
@@ -340,7 +346,7 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
           currentUser={currentUser}
           onSessionExpired={handleSessionExpired}
           onPendingChange={(pending) => { if (sessionEpochRef.current === sessionEpoch) setClosePending(pending); }}
-          onShiftActiveChange={setCashierShiftActive}
+          onShiftActiveChange={updateCashierShiftActive}
         />
       );
     }

@@ -53,6 +53,23 @@ test("receiver DEMO validasi, ping, retry identik, konflik dan formula", () => {
   rows[1][5] = "@FORMULA";
   assert.equal(send(sale).ok, true);
   assert.equal(send({ ...sale, attemptKey: "co_2", saleNo: "S-2", method: "QRIS_MANUAL" }).ok, true);
+  assert.equal(send({ ...sale, attemptKey: "order:1", saleNo: "S-3", method: "CASH" }).ok, true);
+  assert.equal(rows.length, 4);
+});
+
+test("BUG-270: receiver menolak payload oversized secara eksplisit dan sender memotong items > 30000 agar antrean tidak macet", async () => {
+  const { rows, send } = receiver();
+  const ns = randomBytes(16).toString("hex");
+  const bigItems = "Barang x 1, ".repeat(3000);
+  assert.equal(bigItems.length > 30000, true);
+  const directTooBig = send({ operation: "sale", secret: fixtureSecret, databaseNamespace: ns, attemptKey: "order:big", saleNo: "S-BIG", totalRp: 5000, method: "CASH", cashier: "kasir", committedAtMs: 123, items: bigItems });
+  assert.equal(directTooBig.ok, false);
+  assert.equal(directTooBig.error, "payload terlalu besar");
+  const mock: typeof fetch = async (_url, init) => new Response(JSON.stringify(send(JSON.parse(String(init?.body)))), { status: 200 });
+  const bigItem = { attemptKey: "order:1", saleNo: "S-1", totalRp: 5000, method: "CASH" as const, cashier: "demo", committedAtMs: 123, items: bigItems };
+  const nextItem = { attemptKey: "order:2", saleNo: "S-2", totalRp: 7000, method: "CASH" as const, cashier: "demo", committedAtMs: 124, items: "Produk x 1" };
+  assert.equal(await sendDemoPayload("https://script.google.com/macros/s/fixture/exec", buildDemoSalePayload(fixtureSecret, ns, bigItem), mock), true);
+  assert.equal(await sendDemoPayload("https://script.google.com/macros/s/fixture/exec", buildDemoSalePayload(fixtureSecret, ns, nextItem), mock), true);
   assert.equal(rows.length, 3);
 });
 

@@ -8,10 +8,11 @@ export function validateDemoWebhookUrl(input: string): string {
 
 export function buildDemoSalePayload(secret: string, databaseNamespace: string, item: QueuedSaleSync) {
   if (!/^[a-f0-9]{32}$/.test(databaseNamespace)) throw new Error("Identitas database tidak valid.");
-  return { operation: "sale" as const, secret, databaseNamespace, attemptKey: item.attemptKey, saleNo: item.saleNo, totalRp: item.totalRp, method: item.method, cashier: item.cashier, committedAtMs: item.committedAtMs, items: item.items };
+  const items = item.items.length > 30000 ? `${item.items.slice(0, 29980)}... [terpotong]` : item.items;
+  return { operation: "sale" as const, secret, databaseNamespace, attemptKey: item.attemptKey, saleNo: item.saleNo, totalRp: item.totalRp, method: item.method, cashier: item.cashier, committedAtMs: item.committedAtMs, items };
 }
 
-export type SheetsFailure = "NETWORK" | "UNSAFE_REDIRECT" | "HTTP_ERROR" | "INVALID_RESPONSE" | "SALE_CONFLICT" | "NAMESPACE_MISMATCH" | "REJECTED";
+export type SheetsFailure = "NETWORK" | "UNSAFE_REDIRECT" | "HTTP_ERROR" | "INVALID_RESPONSE" | "SALE_CONFLICT" | "NAMESPACE_MISMATCH" | "PAYLOAD_TOO_LARGE" | "REJECTED";
 export async function sendDemoPayloadResult(url: string, payload: object, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; failure?: SheetsFailure }> {
   try {
     const endpoint = validateDemoWebhookUrl(url);
@@ -31,6 +32,7 @@ export async function sendDemoPayloadResult(url: string, payload: object, fetchI
     if (data.ok === true && ((payload as { operation?: unknown }).operation !== "ping" || data.operation === "ping")) return { ok: true };
     if (data.error === "nomor struk sudah digunakan") return { ok: false, failure: "SALE_CONFLICT" };
     if (data.error === "namespace berbeda") return { ok: false, failure: "NAMESPACE_MISMATCH" };
+    if (data.error === "payload terlalu besar") return { ok: false, failure: "PAYLOAD_TOO_LARGE" };
     return { ok: false, failure: "REJECTED" };
   } catch { return { ok: false, failure: "NETWORK" }; }
 }

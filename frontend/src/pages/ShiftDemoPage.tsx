@@ -78,6 +78,7 @@ export function ShiftDemoPage({
       localStorage.removeItem(`${closePrefix(currentUser.userId)}${attempt.closeKey}`);
       const remaining = pendingClose(currentUser.userId);
       setClosing(result);
+      onShiftActiveChange?.(false);
       setPending(remaining?.value ?? null);
       onPendingChange(remaining !== null);
       setMessage(remaining ? "Masih ada upaya penutupan lain yang perlu diperiksa." : "Penutupan tersimpan. Shift berikutnya dapat dibuka di halaman Kasir.");

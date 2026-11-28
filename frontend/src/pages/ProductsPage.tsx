@@ -1246,10 +1246,10 @@ export function ProductsPage({
                   {isMasterView && categoryTags.length > 0 && (
                     <>
                       <p className="field-hint" style={{ marginTop: "12px" }}>
-                        Pratinjau label ({Math.min(6, batchTags.length)} dari {batchTags.length} produk terpilih). Nomor barcode dicetak sebagai teks sesuai katalog.
+                        Pratinjau label ({batchTags.length} dari {categoryTags.length} produk terpilih). Nomor barcode dicetak sebagai teks sesuai katalog.
                       </p>
                       <div className="price-tag-grid">
-                        {categoryTags.slice(0, 6).map((tag) => {
+                        {categoryTags.map((tag) => {
                           const checked = !excludedSet.has(tag.productId);
                           return (
                             <div key={tag.productId} className="price-tag-card">

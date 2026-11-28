@@ -67,25 +67,25 @@ Direktori aplikasi existing yang ditolak sebagai target sandbox:
 
 ## 4. Cara menjalankan
 
-Dari root repository:
+Dari root repository (jalankan tiap perintah dari root repository):
 
 ```powershell
 # Electron sandbox ( development )
-cd desktop; npm run start:sandbox
+npm --prefix desktop run start:sandbox
 
 # Backend sandbox langsung
-cd backend; npm run sandbox:db:path
-cd backend; npm run sandbox:db:migrate
-cd backend; npm run sandbox:db:verify
-cd backend; npm run sandbox:db:seed:demo
-cd backend; npm run sandbox:start
+npm --prefix backend run sandbox:db:path
+npm --prefix backend run sandbox:db:migrate
+npm --prefix backend run sandbox:db:verify
+npm --prefix backend run sandbox:db:seed:demo
+npm --prefix backend run sandbox:start
 
 # Tes dengan profil sandbox
-cd backend; npm run sandbox:test
-cd desktop; npm run test:sandbox-env
+npm --prefix backend run sandbox:test
+npm --prefix desktop run test:sandbox-env
 
 # Installer sandbox (hanya di akun/VM disposable)
-cd desktop; npm run build:sandbox
+npm --prefix desktop run build:sandbox
 ```
 
 Pemasangan installer sandbox **dilarang** pada lingkungan yang memuat instalasi

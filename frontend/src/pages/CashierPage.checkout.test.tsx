@@ -450,6 +450,8 @@ describe("TASK-017 kasir: shift, prepare/commit, retry dan timeout", () => {
     await waitFor(() => expect(localStorage.getItem("pos.checkout.recovery.2.co_test_2")).not.toBeNull());
     expect((screen.getByRole("button", { name: "Lanjut pembayaran" }) as HTMLButtonElement).disabled).toBe(true);
     expect(localStorage.getItem("pos.checkout.recovery.2.co_test_1")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Cek status upaya" }));
+    expect(status).toHaveBeenLastCalledWith("co_test_2");
   });
 
   it.each(["INSUFFICIENT_STOCK", "SHIFT_NOT_ACTIVE"] as const)("%s memulihkan pembelian setelah reload dengan draft kosong", async (code) => {

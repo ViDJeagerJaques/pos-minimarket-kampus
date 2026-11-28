@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ApiError } from "../api/errors";
 import type { PaymentReport, PosDataSource, SessionUser, SheetsSyncStatus } from "../api/types";
 import {
@@ -58,12 +58,22 @@ export function ReportsPage({
   const [excel, setExcel] = useState<{ file: string | null; lastSync: number | null } | null>(null);
   const [excelBusy, setExcelBusy] = useState(false);
   const [excelMessage, setExcelMessage] = useState("");
-  useEffect(() => { let active = true; dataSource.getExcelSync?.().then(result => { if (active) setExcel(result); }).catch(error => { if (active && error instanceof ApiError && error.isSessionExpired) onSessionExpired(); }); return () => { active = false; }; }, [dataSource, onSessionExpired]);
+  const excelEpochRef = useRef(0);
+  useEffect(() => {
+    let active = true;
+    const epoch = excelEpochRef.current;
+    dataSource.getExcelSync?.().then(result => {
+      if (active && excelEpochRef.current === epoch) setExcel(result);
+    }).catch(error => {
+      if (active && excelEpochRef.current === epoch && error instanceof ApiError && error.isSessionExpired) onSessionExpired();
+    });
+    return () => { active = false; };
+  }, [dataSource, onSessionExpired]);
   async function excelAction(action: "choose" | "sync" | "open") {
     if (excelBusy) return; setExcelBusy(true); setExcelMessage("");
     try {
-      if (action === "choose") { const file = await window.POS_SPIKE?.chooseExcelFile(); if (file && dataSource.configureExcelSync) { setExcel(await dataSource.configureExcelSync(file)); setExcelMessage("Lokasi tersimpan."); } }
-      if (action === "sync" && dataSource.runExcelSync) { setExcel(await dataSource.runExcelSync()); setExcelMessage("Sinkronisasi berhasil."); }
+      if (action === "choose") { const file = await window.POS_SPIKE?.chooseExcelFile(); if (file && dataSource.configureExcelSync) { excelEpochRef.current += 1; setExcel(await dataSource.configureExcelSync(file)); setExcelMessage("Lokasi tersimpan."); } }
+      if (action === "sync" && dataSource.runExcelSync) { excelEpochRef.current += 1; setExcel(await dataSource.runExcelSync()); setExcelMessage("Sinkronisasi berhasil."); }
       if (action === "open" && !(await dataSource.openExcelSync?.())) setExcelMessage("File tidak dapat dibuka. Pastikan file tersedia dan aplikasi Excel terpasang.");
     } catch (error) { if (error instanceof ApiError && error.isSessionExpired) onSessionExpired(); else setExcelMessage(error instanceof ApiError ? error.message : "Operasi Excel gagal. Periksa lokasi dan apakah file sedang dibuka."); }
     finally { setExcelBusy(false); }
@@ -80,6 +90,55 @@ export function ReportsPage({
   const [sheetsSyncReloadKey, setSheetsSyncReloadKey] = useState(0);
   const [syncingSheets, setSyncingSheets] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
+  const configDialogRef = useRef<HTMLDivElement>(null);
+  const configOpenerRef = useRef<HTMLElement | null>(null);
+  const wasConfigOpenRef = useRef(false);
+  useEffect(() => {
+    if (configOpen) {
+      if (!wasConfigOpenRef.current) {
+        wasConfigOpenRef.current = true;
+        configOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const firstFocusable = configDialogRef.current?.querySelector<HTMLElement>(
+          'input:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        );
+        firstFocusable?.focus();
+      }
+      return;
+    }
+    if (wasConfigOpenRef.current) {
+      wasConfigOpenRef.current = false;
+      configOpenerRef.current?.focus();
+      configOpenerRef.current = null;
+    }
+  }, [configOpen]);
+  function handleConfigDialogKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Escape") {
+      if (!configBusy) {
+        event.preventDefault();
+        setWebhookSecret("");
+        setConfigOpen(false);
+      }
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const dialog = configDialogRef.current;
+    if (!dialog) return;
+    const focusables = Array.from(
+      dialog.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    if (focusables.length === 0) return;
+    const first = focusables[0]!;
+    const last = focusables[focusables.length - 1]!;
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
   const [webhookUrl, setWebhookUrl] = useState("");
   const [webhookSecret, setWebhookSecret] = useState("");
   const [showSecret, setShowSecret] = useState(false);
@@ -957,7 +1016,7 @@ export function ReportsPage({
           </article>
         </div>
       )}
-      {configOpen && <div className="dialog-backdrop"><div className="dialog" role="dialog" aria-modal="true" aria-labelledby="sheets-config-title">
+      {configOpen && <div className="dialog-backdrop"><div ref={configDialogRef} onKeyDown={handleConfigDialogKeyDown} className="dialog" role="dialog" aria-modal="true" aria-labelledby="sheets-config-title">
         <h2 id="sheets-config-title">Konfigurasi Google Sheets</h2>
         <p>Pastikan tujuan spreadsheet sudah benar. Dalam sandbox, gunakan data sintetis hanya dengan persetujuan. Hanya penjualan baru sejak konfigurasi disimpan yang akan dikirim setelah restart; histori dan antrean lama tidak dipindahkan.</p>
         {configState?.legacy && <p role="alert">Konfigurasi lama ditemukan; perubahan memerlukan rekonsiliasi manual agar antrean existing aman.</p>}

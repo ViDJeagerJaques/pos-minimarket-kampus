@@ -66,7 +66,7 @@ export function BackupPage({
         if (active && current === generation.current) fail(error);
       })
       .finally(() => {
-        if (active && current === generation.current) setLoading(false);
+        if (active) setLoading(false);
       });
     return () => {
       active = false;

@@ -419,6 +419,13 @@ export function CashierPage({
   }, [sessionEpoch]);
 
   useEffect(() => {
+    if (!isDemo && shift) {
+      focusBarcode();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDemo, shift]);
+
+  useEffect(() => {
     if (isDemo) {
       return;
     }

@@ -19,6 +19,14 @@ const child = spawn(executable, args, {
   shell: executable.endsWith(".cmd"),
 });
 
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.on(sig, () => {
+    if (!child.killed) {
+      child.kill(sig);
+    }
+  });
+}
+
 child.on("error", (error) => {
   process.stderr.write(`Gagal menjalankan ${command}: ${error.message}\n`);
   process.exitCode = 1;

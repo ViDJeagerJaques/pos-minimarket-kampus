@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { buildExcelWorkbook } from "../../../shared/excel.ts";
@@ -34,9 +34,24 @@ function ownsWorkbook(file: string, marker: string): boolean {
 
 export function createExcelSync(reports: Pick<ReportService, "getExcelSales">, configPath: string, beforeReplace: () => void = () => {}) {
   function load(): Config | null { try { const c = JSON.parse(readFileSync(configPath, "utf8")) as Config; return typeof c.file === "string" && /^[a-f0-9]{32}$/.test(c.marker) && (c.lastSync === null || Number.isSafeInteger(c.lastSync)) ? c : null; } catch { return null; } }
-  function atomic(file: string, data: string | Buffer) {
+  function atomic(file: string, data: string | Buffer, expectedMarker?: string) {
     const temp = path.join(path.dirname(file), `.pos-${randomBytes(16).toString("hex")}.tmp`);
-    try { writeFileSync(temp, data, { flag: "wx", mode: 0o600 }); beforeReplace(); renameSync(temp, file); } finally { try { unlinkSync(temp); } catch {} }
+    try {
+      writeFileSync(temp, data, { flag: "wx", mode: 0o600 });
+      beforeReplace();
+      if (expectedMarker !== undefined) {
+        if (existsSync(file)) {
+          if (!ownsWorkbook(file, expectedMarker)) {
+            throw new ValidationError("File bukan workbook laporan POS ini. Pilih nama file baru.", "file");
+          }
+          renameSync(temp, file);
+        } else {
+          linkSync(temp, file);
+        }
+      } else {
+        renameSync(temp, file);
+      }
+    } finally { try { unlinkSync(temp); } catch {} }
   }
   function checked(file: string) {
     if (!path.isAbsolute(file) || path.extname(file).toLowerCase() !== ".xlsx") throw new ValidationError("Pilih file .xlsx dengan lokasi absolut.", "file");
@@ -62,7 +77,7 @@ export function createExcelSync(reports: Pick<ReportService, "getExcelSales">, c
       if (existsSync(file) && !ownsWorkbook(file, c.marker)) throw new ValidationError("File bukan workbook laporan POS ini. Pilih nama file baru.", "file");
       const rows = reports.getExcelSales(actor).map(s => [new Date(s.committedAtMs), s.saleNo, s.cashier, s.totalRp, s.method, s.items]);
       const content = Buffer.from(buildExcelWorkbook(`Laporan Penjualan POS ${c.marker}`, ["Waktu", "No Struk", "Kasir", "Total Rp", "Metode", "Barang"], rows));
-      atomic(file, content); c.lastSync = Date.now(); store(c); return this.status();
+      atomic(file, content, c.marker); c.lastSync = Date.now(); store(c); return this.status();
     },
   };
 }

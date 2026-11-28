@@ -29,7 +29,8 @@ function doPost(e) {
   var locked = false;
   try {
     var raw = e && e.postData && e.postData.contents;
-    if (typeof raw !== "string" || raw.length > 65536) return jsonResponse({ ok: false });
+    if (typeof raw !== "string") return jsonResponse({ ok: false });
+    if (raw.length > 65536) return jsonResponse({ ok: false, error: "payload terlalu besar" });
     var body = JSON.parse(raw);
     var properties = PropertiesService.getScriptProperties();
     var expectedSecret = properties.getProperty("WEBHOOK_SECRET") || "";
@@ -44,8 +45,9 @@ function doPost(e) {
     if (body.operation === "ping") return jsonResponse({ ok: true, operation: "ping" });
     var saleNo = typeof body.saleNo === "string" ? body.saleNo.trim() : "";
     var modern = body.operation === "sale";
-    if (!saleNo || saleNo.length > 160 || (body.operation !== undefined && !modern) || typeof body.cashier !== "string" || !body.cashier.trim() || body.cashier.length > 160 || !Number.isSafeInteger(body.totalRp) || body.totalRp < 0 || ["CASH", "QRIS_MANUAL"].indexOf(body.method) === -1 || !Number.isSafeInteger(body.committedAtMs) || body.committedAtMs < 0 || typeof body.items !== "string" || body.items.length > 30000) return jsonResponse({ ok: false });
-    if (modern && (typeof body.databaseNamespace !== "string" || !/^[A-Za-z0-9_-]{16,100}$/.test(body.databaseNamespace) || typeof body.attemptKey !== "string" || !/^[A-Za-z0-9_-]{1,160}$/.test(body.attemptKey))) return jsonResponse({ ok: false });
+    if (typeof body.items === "string" && body.items.length > 30000) return jsonResponse({ ok: false, error: "payload terlalu besar" });
+    if (!saleNo || saleNo.length > 160 || (body.operation !== undefined && !modern) || typeof body.cashier !== "string" || !body.cashier.trim() || body.cashier.length > 160 || !Number.isSafeInteger(body.totalRp) || body.totalRp < 0 || ["CASH", "QRIS_MANUAL"].indexOf(body.method) === -1 || !Number.isSafeInteger(body.committedAtMs) || body.committedAtMs < 0 || typeof body.items !== "string") return jsonResponse({ ok: false });
+    if (modern && (typeof body.databaseNamespace !== "string" || !/^[A-Za-z0-9_-]{16,100}$/.test(body.databaseNamespace) || typeof body.attemptKey !== "string" || body.attemptKey.trim().length === 0 || body.attemptKey.trim().length > 128)) return jsonResponse({ ok: false });
     lock.waitLock(15000); locked = true;
     if (modern) {
       var namespace = properties.getProperty("DATABASE_NAMESPACE");
