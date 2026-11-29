@@ -42,7 +42,10 @@ export function ShiftDemoPage({
   const [recoveryFailedShiftId, setRecoveryFailedShiftId] = useState<number | null>(null);
   const [recoveryReason, setRecoveryReason] = useState("");
   const mountedRef = useRef(true);
-  useEffect(() => () => { mountedRef.current = false; }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const lock = useRef(false);
   const cashId = useId();
   const noteId = useId();
@@ -80,7 +83,15 @@ export function ShiftDemoPage({
       localStorage.removeItem(`${closePrefix(currentUser.userId)}${attempt.closeKey}`);
       const remaining = pendingClose(currentUser.userId);
       setClosing(result);
-      if (mountedRef.current) onShiftActiveChange?.(false);
+      if (mountedRef.current) {
+        if (shift && shift.id === result.shiftId) {
+          onShiftActiveChange?.(false);
+        } else {
+          void dataSource.getCurrentShift().then((activeShift) => {
+            if (mountedRef.current) onShiftActiveChange?.(activeShift !== null);
+          }).catch(() => {});
+        }
+      }
       setPending(remaining?.value ?? null);
       onPendingChange(remaining !== null);
       setMessage(remaining ? "Masih ada upaya penutupan lain yang perlu diperiksa." : "Penutupan tersimpan. Shift berikutnya dapat dibuka di halaman Kasir.");
@@ -218,7 +229,6 @@ export function ShiftDemoPage({
       };
       const result = await dataSource.closeShift(attempt.shiftId, payload);
       accept(result, attempt);
-      onShiftActiveChange?.(false);
     }
     catch (error) {
       if (error instanceof ApiError && error.isSessionExpired) onSessionExpired();

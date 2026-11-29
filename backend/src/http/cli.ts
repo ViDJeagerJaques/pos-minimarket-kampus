@@ -170,6 +170,8 @@ async function main(argv: string[]): Promise<number> {
     const sheetsSync = createSheetsSyncService({ db, dbPath: options.dbPath, configPath, demoOnly });
     const fingerprint = existingConfig && sheetsSync.enabled ? createHash("sha256").update(JSON.stringify(existingConfig)).digest("hex") : null;
     const sheetsConfig = createDemoConfigManager(db, options.dbPath, configPath, fingerprint);
+    const excelConfigPath = path.join(path.dirname(options.dbPath), "config", "excel-sync.json");
+    enforceSandboxPath(excelConfigPath, "excel config");
     const running = await startHttpServer({
       backupDbPath: options.dbPath,
       auth,
@@ -179,7 +181,7 @@ async function main(argv: string[]): Promise<number> {
       shift,
       checkout,
       reports,
-      excelSync: createExcelSync(reports, path.join(path.dirname(options.dbPath), "config", "excel-sync.json")),
+      excelSync: createExcelSync(reports, excelConfigPath),
       receiving,
       adjustments: createAdjustmentService(db),
       print,
