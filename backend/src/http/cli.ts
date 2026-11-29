@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { openDatabase, readUserVersion } from "../../db/src/db.ts";
 import { assertOutsideSourceTree, resolveDatabasePath } from "../../db/src/paths.ts";
@@ -15,7 +15,7 @@ import { createExcelSync } from "../reports/excelSync.ts";
 import { createAdjustmentService } from "../inventory/adjustments.ts";
 import { createReceivingService } from "../receiving/service.ts";
 import { createHash } from "node:crypto";
-import { createDemoConfigManager, readDemoConfig } from "../sync/sheetsDemoConfig.ts";
+import { createDemoConfigManager, databaseBinding, readDemoConfig } from "../sync/sheetsDemoConfig.ts";
 import { createSheetsSyncService, resolveDefaultSheetsConfigPath } from "../sync/sheetsSync.ts";
 import { applySandboxEnvironment, enforceSandboxPath } from "../sandbox/env.ts";
 import { startHttpServer } from "./app.ts";
@@ -170,8 +170,33 @@ async function main(argv: string[]): Promise<number> {
     const sheetsSync = createSheetsSyncService({ db, dbPath: options.dbPath, configPath, demoOnly });
     const fingerprint = existingConfig && sheetsSync.enabled ? createHash("sha256").update(JSON.stringify(existingConfig)).digest("hex") : null;
     const sheetsConfig = createDemoConfigManager(db, options.dbPath, configPath, fingerprint);
-    const excelConfigPath = path.join(path.dirname(options.dbPath), "config", "excel-sync.json");
+    const excelDbBinding = databaseBinding(options.dbPath);
+    const excelConfigDir = path.join(path.dirname(options.dbPath), "config");
+    const legacyExcelConfigPath = path.join(excelConfigDir, "excel-sync.json");
+    const excelConfigPath = path.join(excelConfigDir, `excel-sync-${excelDbBinding.slice(0, 16)}.json`);
     enforceSandboxPath(excelConfigPath, "excel config");
+    if (!existsSync(excelConfigPath) && existsSync(legacyExcelConfigPath)) {
+      enforceSandboxPath(legacyExcelConfigPath, "excel config");
+      try {
+        const legacyRaw = JSON.parse(readFileSync(legacyExcelConfigPath, "utf8")) as Record<string, unknown>;
+        if (
+          legacyRaw &&
+          typeof legacyRaw === "object" &&
+          !Array.isArray(legacyRaw) &&
+          typeof legacyRaw.file === "string" &&
+          typeof legacyRaw.marker === "string" &&
+          (!legacyRaw.dbBinding || legacyRaw.dbBinding === excelDbBinding)
+        ) {
+          mkdirSync(excelConfigDir, { recursive: true });
+          writeFileSync(
+            excelConfigPath,
+            JSON.stringify({ ...legacyRaw, dbBinding: excelDbBinding }),
+            { encoding: "utf8", mode: 0o600, flag: "wx" },
+          );
+        }
+      } catch {
+      }
+    }
     const running = await startHttpServer({
       backupDbPath: options.dbPath,
       auth,
@@ -181,7 +206,7 @@ async function main(argv: string[]): Promise<number> {
       shift,
       checkout,
       reports,
-      excelSync: createExcelSync(reports, excelConfigPath),
+      excelSync: createExcelSync(reports, excelConfigPath, undefined, excelDbBinding),
       receiving,
       adjustments: createAdjustmentService(db),
       print,

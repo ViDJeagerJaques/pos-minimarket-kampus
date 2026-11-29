@@ -9,7 +9,7 @@ import { enforceSandboxPath } from "../sandbox/env.ts";
 import type { ReportService } from "./service.ts";
 import type { SessionUser } from "../auth/session.ts";
 
-type Config = { file: string; marker: string; lastSync: number | null };
+type Config = { file: string; marker: string; lastSync: number | null; dbBinding?: string };
 
 // Read only the worksheet from a normal (non-ZIP64) workbook. Refuse unknown formats.
 function ownsWorkbook(file: string, marker: string): boolean {
@@ -32,8 +32,19 @@ function ownsWorkbook(file: string, marker: string): boolean {
   return false;
 }
 
-export function createExcelSync(reports: Pick<ReportService, "getExcelSales">, configPath: string, beforeReplace: () => void = () => {}) {
-  function load(): Config | null { try { const c = JSON.parse(readFileSync(configPath, "utf8")) as Config; return typeof c.file === "string" && /^[a-f0-9]{32}$/.test(c.marker) && (c.lastSync === null || Number.isSafeInteger(c.lastSync)) ? c : null; } catch { return null; } }
+export function createExcelSync(reports: Pick<ReportService, "getExcelSales">, configPath: string, beforeReplace: () => void = () => {}, dbBinding?: string) {
+  function readRawConfig(): Config | null {
+    try {
+      const c = JSON.parse(readFileSync(configPath, "utf8")) as Config;
+      return typeof c.file === "string" && /^[a-f0-9]{32}$/.test(c.marker) && (c.lastSync === null || Number.isSafeInteger(c.lastSync)) ? c : null;
+    } catch { return null; }
+  }
+  function load(): Config | null {
+    const c = readRawConfig();
+    if (!c) return null;
+    if (dbBinding && c.dbBinding && c.dbBinding !== dbBinding) return null;
+    return c;
+  }
   function atomic(file: string, data: string | Buffer, expectedMarker?: string) {
     const temp = path.join(path.dirname(file), `.pos-${randomBytes(16).toString("hex")}.tmp`);
     try {
@@ -65,19 +76,23 @@ export function createExcelSync(reports: Pick<ReportService, "getExcelSales">, c
     status() { const c = load(); return { file: c?.file ?? null, lastSync: c?.lastSync ?? null }; },
     configure(input: Record<string, unknown>) {
       if (typeof input.file !== "string") throw new ValidationError("Pilih file Excel.", "file");
-      const file = checked(input.file); const prev = load();
+      const file = checked(input.file); const rawPrev = readRawConfig(); const prev = load();
+      if (rawPrev && !prev) throw new ValidationError("Konfigurasi Excel terikat ke database lain; jangan menimpa file sebelum diperiksa.", "file");
       if (!prev && existsSync(configPath)) throw new ValidationError("Konfigurasi Excel tidak dapat dibaca; jangan menimpa file sebelum diperiksa.", "file");
       if (existsSync(file) && (!prev || prev.file !== file || !ownsWorkbook(file, prev.marker))) throw new ValidationError("File bukan workbook laporan POS ini. Pilih nama file baru.", "file");
-      store(prev?.file === file ? prev : { file, marker: randomBytes(16).toString("hex"), lastSync: null });
+      store(prev?.file === file ? (dbBinding && !prev.dbBinding ? { ...prev, dbBinding } : prev) : { file, marker: randomBytes(16).toString("hex"), lastSync: null, ...(dbBinding ? { dbBinding } : {}) });
       return this.status();
     },
     sync(actor: SessionUser) {
-      const c = load(); if (!c) throw new ValidationError("Pilih file Excel terlebih dahulu.", "file");
+      const raw = readRawConfig();
+      const c = load();
+      if (raw && !c) throw new ValidationError("Konfigurasi Excel terikat ke database lain; jangan menimpa file sebelum diperiksa.", "file");
+      if (!c) throw new ValidationError("Pilih file Excel terlebih dahulu.", "file");
       const file = checked(c.file);
       if (existsSync(file) && !ownsWorkbook(file, c.marker)) throw new ValidationError("File bukan workbook laporan POS ini. Pilih nama file baru.", "file");
       const rows = reports.getExcelSales(actor).map(s => [new Date(s.committedAtMs), s.saleNo, s.cashier, s.totalRp, s.method, s.items]);
       const content = Buffer.from(buildExcelWorkbook(`Laporan Penjualan POS ${c.marker}`, ["Waktu", "No Struk", "Kasir", "Total Rp", "Metode", "Barang"], rows));
-      atomic(file, content, c.marker); c.lastSync = Date.now(); store(c); return this.status();
+      atomic(file, content, c.marker); c.lastSync = Date.now(); if (dbBinding && !c.dbBinding) c.dbBinding = dbBinding; store(c); return this.status();
     },
   };
 }

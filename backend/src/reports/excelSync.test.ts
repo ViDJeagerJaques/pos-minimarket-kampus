@@ -31,3 +31,22 @@ test("Excel sinkronisasi membuat file POS, restart, retry, dan menolak workbook 
   writeFileSync(file, "replaced externally"); assert.throws(() => restarted.sync(actor)); assert.equal(readFileSync(file, "utf8"), "replaced externally");
   mkdirSync(path.join(root, "directory.xlsx")); assert.throws(() => restarted.configure({ file: path.join(root, "directory.xlsx") }));
 });
+
+test("BUG-289: konfigurasi Excel terikat ke dbBinding dan menolak database lain", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "pos-excel-bind-"));
+  const file = path.join(root, "report.xlsx");
+  const config = path.join(root, "config", "excel.json");
+  const actor = { role: "ADMIN", userId: 1 } as SessionUser;
+  const reports = { getExcelSales: () => [
+    { saleNo: "S-1", committedAtMs: 1, cashier: "kasir", totalRp: 5000, method: "CASH", items: "produk x 1" },
+  ] } satisfies Pick<ReportService, "getExcelSales">;
+  const dbA = createExcelSync(reports, config, undefined, "a".repeat(64));
+  dbA.configure({ file });
+  dbA.sync(actor);
+  const snapshot = readFileSync(file);
+  const dbB = createExcelSync(reports, config, undefined, "b".repeat(64));
+  assert.equal(dbB.status().file, null);
+  assert.throws(() => dbB.sync(actor));
+  assert.throws(() => dbB.configure({ file }));
+  assert.equal(readFileSync(file).equals(snapshot), true);
+});
