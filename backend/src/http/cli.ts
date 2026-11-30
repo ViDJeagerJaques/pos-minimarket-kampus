@@ -185,7 +185,8 @@ async function main(argv: string[]): Promise<number> {
           !Array.isArray(legacyRaw) &&
           typeof legacyRaw.file === "string" &&
           typeof legacyRaw.marker === "string" &&
-          (!legacyRaw.dbBinding || legacyRaw.dbBinding === excelDbBinding)
+          typeof legacyRaw.dbBinding === "string" &&
+          legacyRaw.dbBinding === excelDbBinding
         ) {
           mkdirSync(excelConfigDir, { recursive: true });
           writeFileSync(
