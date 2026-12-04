@@ -1,286 +1,407 @@
-# Arsitektur Sistem Kasir dan Inventaris Minimarket Kampus
+# ARCHITECTURE — SAM Mart POS
+
 
 ## 1. Document Control
 
-| Atribut | Isi |
+| Atribut | Nilai |
 | --- | --- |
-| Lokasi | `docs/architecture/ARCHITECTURE.md` |
-| Versi | 0.2.1 — 11 November 2026 |
-| Status | BASELINE DESAIN UNTUK REVIEW TEKNIS; belum dibuktikan pada PC kasir |
-| Koordinasi review | David, bersama Syafroni, Rahmat, dan Naazmi |
-| Sumber | [CONTEXT.md](../../CONTEXT.md) v0.1.0, [PRD.md](../product/PRD.md) v0.3.1, [DECISIONS.md](../product/DECISIONS.md) v0.2.3, [SCOPE.md](../product/SCOPE.md) v0.1.1, dan [AGENTS.md](../../AGENTS.md) |
+| Judul | Arsitektur aplikasi desktop dan integrasi read-only |
+| Versi | 0.3.0 |
+| Status | DRAFT — review internal; bukan otorisasi produksi |
+| Tanggal | 2026-12-03 |
+| Lokasi target | docs/architecture/ARCHITECTURE.md |
+| Pengampu | Rahmat; David review data; Syafroni UI; Naazmi QA |
+| Baseline sebelumnya | v0.2.1 pada commit referensi |
+| Snapshot master | a30b184f8a4eedf10ba465530d3f3e62a089d5a7 |
+| Sumber utama | Enam dokumen v0.1.1; master prompt 07–12 |
 
-PRD §5 menentukan perilaku dan bukti uji. DECISIONS menentukan status dan batas keputusan. Rancangan teknis dalam dokumen ini dipakai sebagai bahan review. Label `PROPOSED` dan `PENDING` mengikuti register sumber atau menandai usulan baru yang belum memiliki ID keputusan.
+Keputusan koordinator, status DEC existing, persetujuan SOP pengelola, bukti kode, hasil tes, dan readiness merupakan dimensi terpisah. READY = pekerjaan dengan prasyarat terpenuhi; CONDITIONAL = desain/fixture atau bagian independen saja sampai syarat terpenuhi; BLOCKED = keputusan/kontrak/akses wajib belum tersedia; DEFERRED = di luar scope aktif. Semua tanggal target bersifat bersyarat. Tidak ada pengujian baru, migrasi, observasi, atau perubahan repository dalam penyusunan paket ini.
 
-## 2. Architecture Goals and Constraints
 
-- Satu aplikasi, satu PC kasir, dan dua role awal, `ADMIN` dan `CASHIER` (DEC-001/002). Dua shift dalam notulen menjadi skenario operasi berurutan di PC yang sama.
-- Login lokal, penjualan, stok, shift, struk, dan laporan inti dapat dipakai saat internet terputus sebelum aplikasi dibuka (DEC-003, PRD §7).
-- SQLite lokal adalah sumber data operasional (DEC-004). Penjualan dan perubahan stok harus atomik, serta retry tidak boleh menggandakan transaksi (DEC-007).
-- Target distribusi desktop Windows dengan installer `.exe` dan target biaya perangkat lunak Rp0 (DEC-005/008). Biaya perangkat, UPS, media backup, dan operasional berada di luar target tersebut.
-- Batasi MVP pada topologi satu PC. Akses admin jarak jauh, sinkronisasi, e-wallet, dan kiosk menunggu keputusan terkait. MVP memakai CASH dan QRIS_MANUAL sebagai keputusan tim (DEC-016); setoran, selisih, identitas merchant, dan rincian SOP shift harus divalidasi pengelola sebelum cutover. Stok negatif diblokir dan koreksi dicatat oleh ADMIN menurut baseline SCOPE, sambil menunggu validasi operasional.
+## 2. Architecture baseline and decision boundaries
 
-## 3. System Context
+Aplikasi monolit modular desktop Windows. Baseline repository root: `.github`, `AGENTS.md`, `CONTEXT.md`, `README.md`, `backend/`, `desktop/`, `frontend/`, `docs/`, `scripts/`, `shared/`. Pemeriksaan direktori backend/src menemukan auth, backup, catalog, checkout, http, inventory, print, receiving, reports, sandbox, security, shift, sync. Tidak ada bukti audit semua file. Stack aktual: Electron 45.4.1 (desktop/package.json), React 19.3.1, Vite 8.3.8, TypeScript (versi manifest), Node >=24 dan SQLite lokal; backend package.json tidak memiliki dependensi Express. `backend/src/http/app.ts` mendefinisikan route dengan regex/handler dan role; CLI server hanya bind loopback. Master prompt menyebut Express sebagai stack baseline, tetapi tidak terbukti pada manifest. Tidak menambah Express atau mengganti HTTP framework tanpa keputusan, lihat CF-04. Versi manifest bukan bukti runtime terpasang di PC toko.
 
-Kasir dan admin memakai aplikasi di PC yang sama sesuai role dan SOP yang akan disahkan. Scanner menyediakan input barcode. Printer menerima hasil cetak dari transaksi tersimpan. Pengelola memvalidasi prosedur dan uji terima. Kebutuhan akun supervisor masih `PENDING` (DEC-019).
+`desktop/main.cjs` spawn child process backend, resolve port lokal (acak untuk sandbox/packaged), menyiapkan userData, menjalankan migrasi/seed sesuai profile, membuka BrowserWindow dengan `nodeIntegration:false`, `contextIsolation:true`, `sandbox:true`, `webSecurity:true`. `desktop/preload.cjs` expose API terbatas `POS_SPIKE` melalui contextBridge: getApiBaseUrl, openExternal, retryStartup, exitApp, chooseExcelFile, openExcelFile. Renderer `frontend/src/main.tsx` mengambil base URL lewat bridge sebelum request dan memilih mock atau HTTP data source. `App.tsx` memilih PageId state dari navigation; bukan wajib URL router. IPC dipakai untuk fungsi desktop yang sempit, CRUD bisnis melalui loopback HTTP `/api/v1`; jangan memindahkan query SQLite ke renderer.
+
+| Keputusan / arah | Status dan konsekuensi |
+| --- | --- |
+| DEC-002/003/004/006/007 | Baseline satu PC, SQLite/offline-first, shift persisten, commit sale+stok atomik; jaga invariant. |
+| DEC-001/019 | Existing ADMIN/CASHIER; target STOCK_CREW arah koordinator, migrasi dan izin pending. |
+| DEC-005/010/011 | Electron/React/Node sudah ditemukan, pemilihan produksi/perangkat masih memerlukan review. |
+| DEC-008 | Rp0 biaya langganan layanan dalam batas gratis; monitor kuota, hardware terpisah. |
+| DEC-016 | QRIS manual; SOP merchant dan EDC BIZ-25 pending; tidak ada API bank. |
+| DEC-020 | Supabase usulan lama; arah Sheets/Looker perlu rekonsiliasi formal. |
+| CTX arah koordinator | LAN dihentikan; satu PC kasir tidak berarti tiga perangkat; topologi pending BIZ-24. |
+| NFR-05 | Sandbox terpisah; tidak gunakan untuk transaksi operasional. |
+
+
+## 3. System context and component architecture
 
 ```mermaid
-flowchart TD
-    Cashier["Kasir"] -->|"Penjualan dan shift"| POS["POS lokal pada satu PC"]
-    Admin["Admin"] -->|"Data barang, inventaris, laporan, dan cadangan"| POS
-    Scanner["Scanner barcode"] -->|"Kode barang"| POS
-    POS -->|"Struk transaksi tersimpan"| Printer["Printer struk"]
+flowchart LR
+ Cashier[Kasir] --> Desktop[Desktop Windows SAM Mart POS]
+ Admin[Admin] --> Desktop
+ Crew[Kru Stok target] -. izin/topologi pending .-> Desktop
+ Scanner[Scanner keyboard wedge kandidat] --> Desktop
+ Desktop --> Printer[Printer lokal]
+ Cashier -. verifikasi manusia .-> External[Merchant QRIS / EDC eksternal]
+ Desktop --> SQLite[(SQLite operasional lokal)]
+ SQLite --> Queue[Worker antrean / outbox kandidat]
+ Queue --> Receiver[Apps Script receiver]
+ Receiver --> Sheets[(Google Sheets dataset minimal)]
+ Sheets --> Looker[Looker Studio]
+ Looker --> Manager[Manajer read-only]
+ Looker --> Owner[Owner read-only]
+ SQLite --> LocalBackup[Backup lokal + manifest]
+ LocalBackup -. opsional terenkripsi .-> Drive[Google Drive]
+ Queue -. opsional .-> Bot[Telegram notifikasi]
 ```
-
-## 4. Architecture Overview
-
-Gunakan UI lokal, backend lokal, dan SQLite dengan batas yang jelas. Backend menjadi satu pintu untuk akses data dan perubahan operasional. Pemisahan komponen bersifat logis. Pilihan proses dan cara aplikasi memulai komponen mengikuti review packaging. Pembagian modul Kasir dan Admin/Inventaris mengikuti baseline DEC-009.
 
 ```mermaid
-flowchart TD
-    UI["UI lokal"] -->|"Perintah dan permintaan data"| App["Backend lokal"]
-    App -->|"Query dan transaksi"| DB[("SQLite operasional")]
-    App -->|"Data transaksi setelah commit"| Print["Antarmuka pencetakan"]
-    App -->|"Cadangan konsisten atau pemulihan terkontrol"| Recovery["Pemeliharaan data"]
-    Recovery --> Backup[("Cadangan lokal")]
+flowchart TB
+ subgraph Electron[Electron desktop]
+  Main[main.cjs lifecycle dan child process]
+  Preload[preload.cjs IPC terbatas]
+  Renderer[React renderer AppShell dan Pages]
+  Source[HTTP data source / mock khusus DEMO]
+  Main <--> Preload
+  Preload --> Renderer
+  Renderer --> Source
+ end
+ subgraph Local[Backend Node loopback 127.0.0.1]
+  Route[HTTP app.ts route guards]
+  Auth[Auth / sessions / security]
+  Services[Domain services]
+  Query[Report read models]
+  Worker[Sync worker]
+  DB[(SQLite)]
+  Route --> Auth
+  Route --> Services
+  Route --> Query
+  Services --> DB
+  Query --> DB
+  DB --> Worker
+ end
+ Main -->|spawn / supervise| Local
+ Source -->|HTTP /api/v1| Route
+ Worker -->|HTTPS outbound| Receiver[Google receiver]
 ```
 
-React, Vite, TypeScript, Node.js, dan Express merupakan baseline `PROPOSED` (DEC-010). Diagram menggambarkan tanggung jawab yang diperlukan untuk MVP terlepas dari framework dan wrapper.
+Trust boundary: renderer is untrusted input, loopback is not inherently trusted, IPC only allowlisted bridge; backend checks session, origin/transport, role, object ownership, state and business validation; no inbound public listener. Local OS accounts and ACL define filesystem protection, not UI login alone. Online is outbound only and no access to operational DB. No LAN, multi-PC sync or distributed database in scope.
 
-## 5. Component Responsibilities
+## 4. Module boundaries and responsibilities
 
-| Komponen | Tanggung jawab | Fokus review |
+| Modul target | Existing component / boundary | Kontrak target / data owner | Gate |
+| --- | --- | --- | --- |
+| Dashboard | DashboardPage / reports service | Read model aggregate sales/payments/stock/shift, N/A cost unknown; no writes | FR-045, FR-051, FR-052; definitions validated |
+| Manajemen Barang | ProductsPage, catalog/service.ts | Identity lookup, versioned price and policy; catalog owns master only | FR-001–012; BIZ-01–07 |
+| Supplier/Penerimaan | ReceivingPage, receiving/service.ts | Receipt draft and final commit with inventory; supplier offers vs actual cost | FR-013–018, FR-054, FR-055; BIZ-08/10 |
+| Inventaris | inventory/ledger.ts, adjustments.ts, StockAdjustmentPage | Movement ledger, balance and stocktake snapshot; no direct saldo overwrite | FR-019–022, BR-10 |
+| Kasir/Pembayaran | CashierPage, checkout/service.ts, shift/service.ts, print/service.ts | Prepare quote, external evidence state, atomic commit and owner lookup; print adapter after commit | FR-025–033, NFR-02 |
+| Membership | Tidak ada bukti target lengkap dari GAP | Proposed member, credit terms, allocation and receivable separate; checkout orchestrates one DB transaction | FR-034–039, FR-056–058; BIZ-12–16 |
+| Keuangan | ShiftDemoPage, shift/service.ts, reports/service.ts | Cash movements, approvals, closing snapshots and financial read models; no negative sale | FR-032, FR-040, FR-041, FR-059–061; BIZ-09/17 |
+| Laporan | ReportsPage, reports/service.ts, excelSync.ts | Filter half-open date/shift; export read-only; Excel race protection | FR-049, FR-052, FR-062–066 |
+| Pengaturan/Keamanan | AccountsPage, auth, backup, sandbox, main/preload | Account/permission, settings, backup/test restore, env guard, audit | FR-042–044, FR-067–069; NFR-03/05/06 |
+| Monitoring Online | Sheets queue/receiver demo, report configuration | Minimal derived datasets, persistent queue, ack, grants; not authority for transactions | FR-047/048/070–075, NFR-04; CT-03/04 |
+
+Use service functions/repositories within one process; no microservices. Checkout owns orchestration transaction across catalog lookup, stock validation, sale/payment, member and outbox; domain services accept transaction context, do not nested commit. Reports never mutate business rows. Approval service signs/validates payload hash and decision authority, domain service consumes only in same writer transaction. File staging and HTTP side effects separate with recovery protocol. Shared DTOs may use `shared/` after review; avoid duplicate divergent type definitions.
+
+## 5. Frontend/backend contracts
+
+Existing route names below verified on selected `app.ts`, types.ts and page symbols. They are not a complete API audit; review current API_CONTRACT.md and implementation before changes. New path names are candidates, not active endpoints. `requestId` for diagnostics, actor from validated session, never trust IDs of actor/price/total from client. Use versioned DTO, stable machine error code, human-readable UI message; existing code names checked when coding. 401 invalid session; 403 forbidden; 400 invalid payload; conflict for stale quote, ownership/idempotency, or closed shift according to actual API; do not infer HTTP status without contract review.
+
+| Operation | Existing / candidate endpoint | Input / output / guard |
 | --- | --- | --- |
-| UI lokal | Navigasi sesuai role, scan/cari produk, keranjang, konfirmasi total, status checkout dan cetak, serta layar pemulihan. Simpan identitas upaya sebelum pengajuan melalui mekanisme lokal yang direview. | Syafroni |
-| Backend lokal | Autentikasi, izin per operasi, kepemilikan, harga dan stok saat commit, checkout, shift, penerimaan barang, laporan, dan audit. | Rahmat, David |
-| SQLite | Persistensi akun, master barang, shift, penjualan, item, pembayaran, saldo dan mutasi, hasil upaya, serta audit. Tegakkan invariant data melalui transaksi dan constraint yang dirancang. | David, Rahmat |
-| Antarmuka perangkat | Terima input scanner dan jalankan pencetakan dari data tersimpan. Kembalikan status perangkat terpisah dari transaksi. | Syafroni, Rahmat, Naazmi |
-| Pemeliharaan data | Buat cadangan konsisten, validasi restore di lingkungan terpisah, dan kendalikan akses operasional saat pemulihan. | Rahmat, Naazmi, David |
+| Login/self | POST /auth/login; GET /auth/me; POST /auth/password; POST /auth/logout | username/pass, server session, own account; redact credentials; rate limiter. |
+| Products/categories/suppliers | /products, /categories, /suppliers; /products/:id/suppliers and barcodes | lookup/search; ADMIN mutation; string barcode; target /sale-identities candidate behind contract review. |
+| Shift | POST /shifts/open, GET /shifts/current, /shifts/:id/close/preview, /shifts/:id/close | owner shift, opening cash per SOP, closeKey/hash; snapshot; ADMIN not owner. |
+| Checkout | POST /checkouts/prepare; POST /checkouts/commit; GET /checkouts/:attemptKey | existing items productId/qty, paymentMethod CASH or QRIS_MANUAL; server quote/hash; commit with confirmation; retry/lookup. V2 payment plan candidate requires compatibility and migration. |
+| Receiving | POST /goods-receipts | supplier, items actual qty, receiptKey/hash; ADMIN baseline; target draft/approval endpoints pending. |
+| Stock adjustment | POST /inventory/adjustments | quantity/reason/key; ADMIN baseline; target stocktake separate, approval pending. |
+| Reports/receipt | /reports/daily, /reports/stock, /reports/payments, /reports/excel-sales, /sales/recent, /sales/:id/receipt, /sales/:id/print | owner/role checks in service as applicable; scope and filter; print from committed sale. |
+| Integrations | /sync/excel, /sync/excel/config, /sync/excel/run; /sync/sheets/config, /sync/sheets/ping | ADMIN, opt-in env/database; non-sandbox scope review; no secret returned. |
+| Backup | GET/POST /backups; POST /backups/restore-test | ADMIN, confined path, valid hash; restore test copy only. |
+| Membership/finance (candidate) | /members, /member-allocations, /receivables, /settlements, /cash-movements, /approvals | no route active solely by design; exact DTO, permission, transaction and SOP gate before coding. |
+| Monitoring dataset (candidate) | worker outbound receiver only; no public business API | version/namespace/event id/hash, ack; report access via platform ACL. |
 
-## 6. Frontend and Backend Communication
+Contract v2 checkout candidate: `prepare {attemptKey, shiftId, items:[{identityId, quantity}], paymentPlan:[{method, appliedRp}]}`; server resolves identity/version, canonical quote and hash, returns snapshot and required confirmation fields. For single method v1 preserve behavior. For split cash+QRIS only, sum applied equals total; received/change cash separate from applied; external evidence per porsi from human verification. `commit {attemptKey, requestHash, confirmations:[...]}`; backend ignores caller-supplied actor, price, role, computed total; checks claim, recheck prices/stock/shift. Result `{saleId,saleNo,status,committedAtMs,totalRp}` plus approved breakdown. Rejected definite vs outcome UNKNOWN explicit; lookup stable key even shift closed for original owner. Contract names/fields usulan, not current. Member methods/EDC not enabled by enum until SOP and tests. `approval {id,objectRef,payloadHash,state}` candidate; cannot approve from client-supplied role or modify approved payload.
 
-Baseline `PROPOSED` untuk DEC-010 adalah API HTTP lokal pada loopback. Jika wrapper yang dipilih mendukung IPC, bandingkan dengan antarmuka IPC terbatas. Keduanya wajib menegakkan aturan backend yang sama. Simpan rute, bentuk payload, autentikasi transport, dan kode error dalam kontrak yang direview. Pembagian alur di bawah berlaku pada kedua opsi.
+## 6. Critical sequence diagrams
 
-| Operasi logis | Masukan atau keluaran penting |
-| --- | --- |
-| Login dan akses | Kredensial lokal, status sesi dan role. Backend mengambil identitas dari sesi yang valid. |
-| Checkout | Identitas upaya, shift, produk dan kuantitas, harga/total yang disetujui, serta data pembayaran sesuai kebijakan. Backend menghitung ulang dan mengembalikan hasil commit atau alasan penolakan. |
-| Periksa hasil upaya | Identitas upaya dan sesi yang sah. Bedakan hasil tersimpan, belum tersimpan yang telah dipastikan, dan status yang masih belum jelas. |
-| Shift dan struk | Ringkasan berdasarkan transaksi tersimpan, hasil penutupan, serta permintaan cetak ulang dengan rujukan transaksi yang sama. |
-
-Timeout, koneksi UI ke backend terputus, atau respons yang hilang harus ditampilkan sebagai hasil belum diketahui sampai status diperiksa. Untuk checkout yang ditolak secara definitif dan kemudian diubah, gunakan identitas upaya baru.
-
-## 7. Local Database Architecture
-
-`DATABASE.md` perlu menurunkan batas berikut ke skema, constraint, indeks, migrasi, dan uji. Nama tabel, driver SQLite, pengaturan journal/durability, dan metode transaksi penulisan masih perlu review.
-
-| Area data | Kontrak integritas |
-| --- | --- |
-| Master dan riwayat | Barcode scan menunjuk satu produk aktif. Perubahan harga berlaku untuk penjualan berikutnya. Item penjualan menyimpan harga saat transaksi. |
-| Penjualan dan stok | Satu commit untuk penjualan, item, data pembayaran, hasil upaya dan mutasi stok. Jika saldo dipersistenkan, perbarui saldo di commit yang sama. Mutasi merujuk dokumen sumber. |
-| Penerimaan barang | Catatan penerimaan dan mutasi tersimpan bersama. Identitas upaya yang sama tidak boleh mencatat penerimaan dua kali. |
-| Identitas upaya | Cegah duplikasi pada batas persistensi, termasuk pengajuan paralel. Baseline DEC-013 memerlukan pembandingan isi upaya dan pemeriksaan kepemilikan sebelum hasil lama diberikan. |
-| Shift | Shift tersimpan terpisah dari sesi. Baseline DEC-012 memerlukan maksimum satu shift aktif per stasiun dan urutan commit yang konsisten antara checkout dan penutupan. |
-| Laporan dan audit | Laporan membaca data tersimpan. Audit menyimpan pelaku dan waktu untuk aksi kritis. Batas tanggal mengikuti zona operasional yang disepakati. |
-
-Usulan implementasi checkout mencakup pemeriksaan hasil, validasi, dan penulisan dalam satu batas transaksi atau pemeriksaan ulang sesudah benturan constraint. Hasil upaya baru dianggap tersimpan setelah commit terkonfirmasi.
-
-Gunakan migrasi yang direview dan diuji terhadap data versi sebelumnya di lingkungan development. Usulan penyimpanan Windows adalah direktori data persisten terpisah dari folder instalasi. Rancangan lokasi dan ACL perlu mempertimbangkan akun Windows yang akan menjalankan aplikasi dan pemeliharaan.
-
-## 8. Checkout Transaction Flow
-
-1. UI mencatat identitas upaya secara lokal sebelum mengirim checkout. Simpan konteks minimum yang dibutuhkan untuk pemeriksaan ulang setelah restart.
-2. Backend memeriksa sesi, role, kepemilikan, dan hasil dengan identitas yang sama sebelum menerapkan aturan checkout baru. Isi identik menerima hasil lama walaupun shift sudah ditutup. Isi berbeda dengan identitas sama ditolak. Gunakan jaminan unik pada penyimpanan dan selesaikan persaingan permintaan lewat transaksi.
-3. Untuk upaya baru, backend memvalidasi shift aktif, keranjang, harga yang disetujui, metode bayar dan kebijakan stok dalam jalur commit. Jika harga berubah, minta konfirmasi total baru. Jika penyimpanan gagal sebelum commit, rollback seluruh perubahan.
-4. Setelah commit terkonfirmasi, UI dapat memicu cetak dari data transaksi tersimpan. Jika hasil commit tidak diketahui, periksa status upaya dan bukti pembayaran fisik sebelum mencoba kembali. Pembayaran fisik, commit, dan cetak memiliki status masing-masing.
+### Checkout normal, external ambiguity and retry
 
 ```mermaid
 sequenceDiagram
-    participant UI as UI Kasir
-    participant API as Backend Lokal
-    participant DB as SQLite
-    participant P as Printer
-    Note over UI: Catat identitas upaya secara lokal
-    UI->>API: Ajukan checkout dengan identitas dan isi upaya
-    API->>DB: Periksa hasil dengan kontrol kepemilikan
-    alt Hasil lama cocok
-        DB-->>API: Transaksi tersimpan
-        API-->>UI: Hasil asli
-    else Identitas sama dengan isi berbeda
-        API-->>UI: Tolak tanpa perubahan
-    else Upaya baru
-        API->>DB: Validasi kondisi commit dan tulis satu transaksi
-        alt Commit terkonfirmasi
-            DB-->>API: Hasil tersimpan
-            API-->>UI: Hasil tersimpan
-        else Gagal sebelum commit
-            DB-->>API: Rollback
-            API-->>UI: Gagal atau ditolak
-        end
-    end
-    opt Hasil tersimpan tersedia dan kasir meminta cetak
-        UI->>API: Cetak transaksi tersimpan
-        API->>P: Kirim struk dengan nomor transaksi asli
-        P-->>API: Status cetak bila tersedia
-        API-->>UI: Status cetak terpisah
-    end
+ actor C as Kasir
+ participant UI as Renderer
+ participant API as Backend local
+ participant DB as SQLite
+ participant EXT as Merchant/EDC manual
+ participant P as Printer
+ C->>UI: Scan and choose method
+ UI->>API: prepare(attemptKey, items, method/plan)
+ API->>DB: Persist quote and hash, validate shift
+ API-->>UI: Quote and requestHash
+ alt External method
+  C->>EXT: Check real payment result outside POS
+  C->>UI: Record verified amount/reference
+  UI->>API: Persist claim (target design)
+  API->>DB: Store evidence state, no sale yet
+ else Cash
+  C->>UI: Record received cash
+ end
+ UI->>API: commit(same attemptKey/hash)
+ API->>DB: BEGIN IMMEDIATE; lookup owner/result; revalidate price/stock
+ alt Valid, no prior sale
+  API->>DB: Sale/items/payment/movements/audit/outbox in one commit
+  DB-->>API: COMMITTED
+  API-->>UI: Final receipt ID
+  UI->>P: Print from saved receipt
+  alt Printer fails
+   P-->>UI: Retry print only
+  end
+ else Conflict or ambiguous response
+  API-->>UI: Recheck status; reconcile external evidence
+  UI->>API: GET attempt status (same owner)
+  API->>DB: Lookup persisted result
+  API-->>UI: Original result or unresolved status
+  Note over C,EXT: No second charge or automatic refund
+ end
 ```
 
-Jalur cetak pada diagram adalah alur logis. Adapter backend atau bridge lokal yang disetujui dapat memanggil layanan cetak Windows. Permintaan status setelah respons hilang memakai identitas yang sama. Bila transaksi terbukti belum tersimpan, kelanjutan checkout tetap mengikuti pemeriksaan pembayaran fisik dan SOP pilot.
-
-## 9. Shift Lifecycle and Recovery
-
-| Peristiwa | Perilaku |
-| --- | --- |
-| Buka shift | Baseline DEC-012 mencatat identitas kasir dan waktu mulai. Dua permintaan paralel hanya menghasilkan satu shift aktif. Modal awal mengikuti SOP. |
-| Tutup jendela, logout, restart, listrik mati | Shift yang telah tersimpan tetap aktif dengan ID dan waktu mulai yang sama (DEC-006). Setelah login kembali, kasir pemilik dapat melanjutkan sesuai baseline PRD. |
-| Tutup shift | Aksi eksplisit oleh pemilik shift, dengan data valid dan ringkasan akhir dalam commit penutupan. Jika checkout commit dahulu, masukkan transaksi ke rekap akhir. Jika penutupan commit dahulu, tolak checkout baru. |
-| Gagal tutup atau respons hilang | Gagal sebelum commit mempertahankan shift aktif. Retry penutupan identik sesudah commit mengembalikan hasil asli. |
-| Pemilik shift tidak tersedia | Eskalasi ke pengelola. Mekanisme pengambilalihan dan kewenangan supervisor menunggu DEC-019. |
-
-Saat aplikasi dibuka kembali, backend membaca keadaan dari SQLite. UI menampilkan shift yang dapat diakses oleh sesi saat ini dan memeriksa upaya checkout yang belum selesai. Klasifikasi metode bayar CASH dan QRIS_MANUAL mengikuti DEC-016. Penutupan shift normal hanya boleh dilakukan pemilik shift yang sedang login; ADMIN tidak dapat menutup shift orang lain melalui endpoint normal (prosedur pemulihan admin menunggu SOP). Formula setoran dan selisih adalah baseline sementara yang wajib divalidasi.
-
-## 10. Hardware Integration (Barcode Scanner and Receipt Printer)
-
-| Perangkat | Opsi dan rekomendasi untuk review | Pembuktian |
-| --- | --- | --- |
-| Scanner | `PROPOSED` uji mode input keyboard terlebih dahulu bila didukung scanner. Input manual tetap tersedia. Integrasi driver/SDK khusus perlu alasan kompatibilitas dan tinjauan biaya. | Scan produk aktif, barcode tak dikenal, fokus input, input berulang, dan pencarian manual di PC tujuan. |
-| Printer | `PROPOSED` uji antrean cetak Windows dengan driver yang tersedia. Jika butuh adapter khusus, bandingkan kebutuhan format, status perangkat, dan distribusi driver. | Uji ukuran struk, karakter, printer mati, respons cetak tidak jelas, serta cetak ulang dengan nomor yang sama. |
-
-Status diterima antrean cetak tidak membuktikan kertas keluar. Tampilkan status sesuai informasi yang tersedia. Kegagalan cetak mempertahankan penjualan, pembayaran, dan stok yang sudah tersimpan.
-
-## 11. Offline Operation and Failure Handling
-
-| Kondisi | Respons sistem | Bukti uji |
-| --- | --- | --- |
-| Internet terputus sebelum startup | Jalankan login dan seluruh alur inti dari aset, backend, dan data lokal. | Uji alur lengkap tanpa koneksi sesuai PRD §7. |
-| Listrik mati sebelum commit | Setelah startup, periksa keadaan tersimpan. Checkout yang belum commit tidak meninggalkan transaksi atau mutasi parsial. | Interupsi proses dan periksa penjualan, item, pembayaran, stok serta shift. |
-| Listrik mati setelah commit atau respons hilang | Pulihkan hasil lewat identitas upaya. Jika pembayaran fisik belum jelas, periksa bukti sebelum mengulang. | Uji interupsi sesudah commit dengan satu transaksi dan satu hasil mutasi. |
-| SQLite sibuk, disk penuh, atau I/O gagal | Kembalikan kegagalan yang terkonfirmasi atau status belum diketahui sesuai hasil pemeriksaan. Jika database tidak dapat dipakai, blokir penulisan operasional dan eskalasikan pemulihan. | Simulasikan kegagalan. Pastikan tidak ada data parsial atau database aktif yang diinisialisasi ulang otomatis. |
-| Aplikasi atau backend berhenti | Saat kembali, periksa kesiapan layanan, login ulang sesuai kebijakan sesi, baca shift tersimpan dan periksa upaya tertunda. | Uji restart dengan shift aktif dan checkout sebelum serta sesudah commit. |
-| Printer gagal | Simpan status cetak terpisah dan izinkan cetak ulang sesuai izin. | Cetak ulang dari transaksi lama, dengan saldo stok dan pembayaran tetap sama. |
-
-## 12. Windows Desktop Packaging Strategy
-
-DEC-005 menerima target desktop Windows dengan installer `.exe`. DEC-011 masih `PROPOSED` untuk wrapper. Pertahankan mode development lokal dan lakukan uji paket sebelum mengunci wrapper.
-
-| Opsi | Trade-off |
-| --- | --- |
-| Electron | Dapat diuji dengan baseline UI web. Perlu mengukur RAM, disk, startup, integrasi perangkat, dan biaya pemeliharaan. Isolasi renderer serta batasi bridge jika dipilih. |
-| Wrapper Windows alternatif | Berpotensi mengurangi ukuran paket atau jejak runtime. Periksa prasyarat Windows, distribusi offline, integrasi SQLite dan printer, serta beban belajar tim. |
-
-Rekomendasi review adalah melakukan spike terbatas di PC tujuan dengan installer, startup offline, login, scan, checkout, cetak, restart, dan pembaruan yang mempertahankan database serta konfigurasi. Bila pembaruan gagal, uji jalur pemulihan pada instalasi uji. Fullscreen mengatur tampilan aplikasi. Kiosk Windows memerlukan keputusan dan konfigurasi tingkat OS tersendiri (DEC-019).
-
-## 13. Security Boundaries
-
-- Backend adalah batas otorisasi. Periksa akun aktif, sesi, role, aksi, kepemilikan shift/transaksi, dan prasyarat operasi pada setiap permintaan yang relevan. Menu UI mengikuti role. Matriks PRD §2.1 adalah baseline DEC-014 dan menjadi masukan `AUTHORIZATION.md`.
-- Jika memakai HTTP, batasi layanan ke loopback dan tinjau cara mencegah origin atau proses lokal yang tak berwenang memanggil API. Jika memakai IPC, ekspos operasi terbatas dan validasi pengirim serta input. Gunakan hash kata sandi, kueri terparameterisasi, dan audit aksi kritis sesuai PRD §7.
-- Pisahkan izin akun Windows dan role aplikasi. Batasi akses file SQLite, direktori cadangan, log, serta konfigurasi pada akun OS berwenang. Role aplikasi melindungi akses melalui aplikasi. Akses langsung ke file dikendalikan oleh OS dan prosedur operasional.
-- Jauhkan password plaintext dan secrets dari repo, frontend, log, serta installer. Gunakan data sintetis dan database terpisah untuk development maupun QA.
-
-## 14. Backup and Recovery Architecture
-
-| Operasi | Rancangan untuk review |
-| --- | --- |
-| Backup lokal | DEC-015 adalah baseline `PROPOSED`. Buat snapshot SQLite yang konsisten dengan mekanisme backup SQLite yang kompatibel dengan driver atau salinan saat database telah ditutup secara terkendali. Hindari penyalinan file aktif secara mentah. Laporkan hasil, waktu dan titik cadangan. Pertahankan cadangan baik sebelumnya bila penulisan gagal. |
-| Uji restore | Pulihkan cadangan di lingkungan terpisah. Verifikasi integritas dan cocokkan master produk, transaksi, saldo stok serta shift dengan titik cadangan. Tolak cadangan rusak sebelum menyentuh database operasional. |
-| Restore operasional | Ikuti runbook yang disahkan. Kendalikan akses tulis selama pemulihan, amankan kondisi awal, dan validasi hasil sebelum membuka operasi kembali. Uji prosedur ini sebelum pilot. |
-
-Lokasi cadangan terpisah dari PC, jadwal, retensi, hak akses, penanggung jawab, dan toleransi kehilangan data masih perlu disepakati. Pemulihan mengembalikan keadaan ke titik cadangan. Rekonsiliasi penjualan fisik setelah titik tersebut mengikuti prosedur minimarket.
-
-## 15. Future Cloud Synchronization (Non-MVP)
-
-Supabase merupakan kandidat fase lanjutan (DEC-020). Evaluasi setelah core lokal stabil dan arti real-time post dikonfirmasi. Opsi satu arah memerlukan definisi tujuan dan pemulihan. Dua arah juga memerlukan otoritas perubahan dan kebijakan konflik.
-
-Jika fase ini disetujui, desain identitas unik, antrean persisten, retry aman, deduplikasi, dan status lokal versus terkirim. Checkout dan penutupan shift harus dapat selesai tanpa menunggu cloud. Backup menyimpan titik pemulihan, restore mengembalikan data dari titik tersebut, dan sinkronisasi memindahkan perubahan antarsistem sesuai kebijakan integrasi.
-
-## 16. Deployment Topology
-
-Pemasangan MVP menempatkan UI, backend, dan SQLite pada satu PC Windows. Hubungan UI dan backend bersifat lokal. Scanner dan printer memakai koneksi perangkat yang tersedia pada PC tujuan. Backup berjalan lokal, dengan media cadangan terpisah sebagai pilihan pilot yang perlu disepakati.
+### Receiving and stocktake approval
 
 ```mermaid
-flowchart TD
-    subgraph PC["Satu PC Windows"]
-        UI["Antarmuka POS"] -->|"Transport lokal"| BE["Backend lokal"]
-        BE --> DB[("SQLite pada penyimpanan persisten")]
-    end
-    S["Scanner"] -->|"Input barcode"| UI
-    BE -->|"Antarmuka cetak lokal"| P["Printer"]
-    BE -->|"Backup konsisten sesuai runbook"| B[("Media cadangan terpisah untuk ditinjau")]
+sequenceDiagram
+ actor S as Staff authorized
+ participant UI as Desktop
+ participant API as Backend
+ participant DB as SQLite
+ S->>UI: Draft receipt/count and evidence
+ UI->>API: Validate draft (target)
+ API->>DB: Save draft/version, no stock movement
+ actor A as Approver authorized
+ A->>API: Approve exact payload hash (if SOP)
+ API->>DB: Record decision
+ S->>API: Commit stable key and version
+ API->>DB: BEGIN IMMEDIATE; verify approval, stock watermark, identity
+ alt Valid receipt or approved adjustment
+  API->>DB: Receipt/correction + movement + audit in one commit
+  API-->>UI: Saved identity and balance
+ else Changed or invalid
+  API->>DB: Rollback
+  API-->>UI: Re-review; no mutation
+ end
 ```
 
-Topologi pilot tidak mengasumsikan server jaringan, PC admin kedua, atau layanan berbayar. Perangkat dan opsi lokasi penyimpanan dibuktikan pada uji instalasi dan pemulihan.
+### Shift close vs checkout
 
-## 17. Architecture Trade-offs and Risks
+```mermaid
+sequenceDiagram
+ actor C as Cashier owner
+ participant API as Local backend
+ participant DB as SQLite
+ C->>API: Preview close
+ API->>DB: Read committed totals
+ C->>API: close(closeKey, declared cash, reason)
+ API->>DB: BEGIN IMMEDIATE; validate owner and current shift
+ Note over API,DB: Re-read all committed payment/cash components; SOP version
+ alt Checkout committed first
+  API->>DB: Include it in closing snapshot
+ else Close wins
+  API->>DB: Mark closed; future new checkout denied
+ end
+ API->>DB: COMMIT closing and audit
+ API-->>C: Original snapshot on retry
+ Note over C,DB: Print failure does not reopen shift
+```
 
-| Risiko atau trade-off | Mitigasi dan bukti |
+### Member credit and settlement
+
+```mermaid
+sequenceDiagram
+ actor C as Authorized operator
+ participant API as Checkout/member service
+ participant DB as SQLite
+ C->>API: Member identity and credit or allocation
+ API->>DB: BEGIN IMMEDIATE; verify terms/balance/limit
+ alt Credit approved
+  API->>DB: Sale/payment/receivable/movement atomically
+ else Allocation approved
+  API->>DB: Sale/payment/allocation debit/movement atomically
+ end
+ API-->>C: Receipt
+ C->>API: Settlement with actual confirmed evidence
+ API->>DB: New idempotent settlement tx; apply to receivable, actual cash if any
+ API-->>C: Outstanding balance
+ Note over C,DB: No settlement by date alone
+```
+
+### Online delivery and recovery
+
+```mermaid
+sequenceDiagram
+ participant DB as SQLite committed
+ participant W as Worker
+ participant Q as Persistent queue
+ participant R as Apps Script receiver
+ participant S as Sheets
+ participant L as Looker read-only
+ DB->>Q: Event created/reconciled from committed source
+ W->>Q: Read pending event
+ W->>R: HTTPS namespace/event/hash/version
+ alt Accepted or exact duplicate
+  R->>S: Verify or append minimal row under lock
+  R-->>W: Ack identity
+  W->>Q: Mark ACKED / last successful sync
+  S-->>L: Derived reports
+ else Network/quota or permanent conflict
+  R-->>W: Failure or timeout
+  W->>Q: Backoff retry or quarantine with reason
+  Note over W,DB: Checkout stays local, never waits
+ end
+```
+
+### Migration and restore test
+
+```mermaid
+sequenceDiagram
+ actor O as Authorized operator
+ participant App as Maintenance workflow
+ participant DB as Active DB
+ participant Copy as Separate test copy
+ O->>App: Authorize backup / rehearsal
+ App->>DB: Consistent snapshot under safe boundary
+ App->>Copy: Verify checksum, integrity, schema
+ alt Valid copy
+  App->>Copy: Run candidate migrations and reconcile
+  App-->>O: Evidence and GO/NO-GO recommendation
+ else Invalid
+  App-->>O: Refuse and preserve original
+ end
+ Note over O,DB: Operational recovery requires approved runbook, stopped writer and reconciliation
+```
+
+
+## 7. Offline-first, crash recovery and transaction integrity
+
+Local auth, master, shift, checkout, stock and reports run without internet; test offline from cold start. QRIS/EDC external channel may need connectivity, so do not promise external payment availability offline. Cash remains local. Keep assets/font bundled and no runtime CDN. On startup main obtains local backend URL only after readiness; if startup fails show retry/exit, do not seed/reset existing DB to recover. Backend failure before commit rollback; failure after commit may lose response; persisted attempt+hash and owner lookup before any new checkout. State design: PREPARED → COMMITTED or definite REJECTED/ABANDONED only when no unresolved payment; ambiguous external claim → RECONCILE, never infer unpaid from local absence. Physical cash/QRIS/EDC cannot rollback with SQLite. If confirmed external and local write fails, keep evidence and stable attempt; authorized operator checks merchant and persisted status, reattempt local record only according to SOP and valid quote/stock; no duplicate charge. Missing reconciliation authority blocks shift closure when required by validated SOP.
+
+Transaction boundaries follow DATABASE §9; SQLite one writer, short transactions, FK and safe integer, no external calls inside write transaction. Race price/stock rechecked at commit, immutable historical snapshots, idempotency same key/hash returns original result, conflict hash differs. Sync and print cannot alter final sale. Separate printer job status from sale state. Retur/void/refund reversal only after scope and approval; do not delete records.
+
+## 8. Environment and sandbox isolation
+
+| Boundary | Existing evidence / target control |
 | --- | --- |
-| Satu PC menyederhanakan distribusi, tetapi kerusakan perangkat menghentikan operasi. | Uji cadangan yang dapat dipulihkan dari media terpisah dan ukur waktu pemulihan. Validasi kebutuhan UPS. |
-| Timeout, restart, atau checkout paralel dapat memicu pengulangan pembayaran. | Pisahkan hasil pembayaran fisik dari commit. Uji satu hasil per upaya, konflik payload, dan pemulihan pascarestart. |
-| I/O cetak memiliki status yang kadang terbatas. | Simpan transaksi dahulu, tampilkan status cetak yang tersedia dan uji cetak ulang. |
-| Aturan stok, pembayaran, dan setoran belum lengkap. | Pakai fixture PRD berlabel untuk development. Ulangi uji dengan SOP pilot yang disahkan. |
-| Windows, scanner, dan printer tujuan belum terverifikasi. | Ukur startup, pencarian, checkout, cetak, dan pembaruan sebelum memilih wrapper dan target performa. |
-| Pemindahan dari sistem lama dapat membawa saldo awal yang keliru. | Verifikasi ekspor, rekonsiliasi master dan saldo, uji restore, lalu sepakati jadwal cutover dan prosedur kembali. |
+| Installer | desktop/builder-sandbox.json appId id.kampus.pos.sandbox; output dist-electron-sandbox; artifact POS-Minimarket-SANDBOX-*; normal demo id.kampus.pos.demo / dist-electron; no production ID decided. |
+| Root | %LOCALAPPDATA%\PosMinimarketKampus-SANDBOX; POS_SANDBOX=1, optional validated absolute POS_SANDBOX_ROOT. mkdir userData before setPath; protect existing paths, canonical realpath, junction/symlink. |
+| Child backend | desktop/sandbox-env.cjs allowlist system env; set DB, backup, restore, log, Sheets config explicitly; reject REAL mode, avoid inherited production endpoints. |
+| Network | loopback port separate; no LAN. Mock/DEMO clearly labeled; Sheets disabled by default without config, separate namespace/spreadsheet. |
+| Data | DB, logs, backup/restore, config, artifacts separated. Use synthetic fixtures and verify effective paths before any seed/migration. Windows ACL still pending. |
+| Build and upgrade | Only sandbox build for demos; signed production distribution strategy pending. Existing build has signExecutable false; check OS policy and integrity before production. |
 
-## 18. Open Architecture Decisions
+Test clean install temporary root, existing data unchanged before/after, inherited env, junction, collision, wrong path, wrong target namespace, REAL rejection and uninstall/reinstall retaining intended data. Never share installer or secret tied to actual store database.
 
-| Status dan rujukan | Pilihan dan trade-off | Review yang diperlukan |
+## 9. Monitoring, retry, privacy and cost
+
+Existing Sheets config v2 binds database namespace/target, JSON queue and ack log, receiver `.gs` receives CASH/QRIS_MANUAL and dedupes by saleNo with second precision limitation (GAP H04/H05/H07). Target outbox optional enhancement in SQLite, atomically tied to committed sale when approved; migrate existing queue only after reconciliation. Worker bounded exponential backoff and jitter, distinguish transient from permanent (payload size, namespace, invalid/authorization): quarantine permanent rejection with actionable status, continue other permitted events after reviewed ordering policy; never silently drop. Use event id and immutable payload hash including exact epoch ms, version, namespace; receiver ack must match identity. No secret in logs or spreadsheet; enforce HTTPS and redirect safety, deploy receiver version explicitly, compare actual deployment; one namespace per receiver unless formally redesigned. Receiver .gs not bundled in installer; documented separate deployment and rollback. Formatter present source but deployment UNVERIFIED.
+
+Dataset Manajer approved detailed aggregate and relevant operational data; Owner aggregate only. Use separate datasets/views and share permission/grant, no public link or filter-as-security. Minimize member identifiers/receipt details; never sync passwords, hash, full payment credentials or raw payroll. Use test accounts and negative access verification; revoke access when role leaves. Show last successful ACK timestamp, source period, data freshness and stale/partial message. Looker PoC reported by coordinator, not production tested. Quota/refresh limits and price plans require evaluation using actual account and workload; Rp0 is target within free limits; if limits reached, reduce scope/refresh or get explicit approval, not paid upgrade automatic. Telegram optional notifications redacted and rate-limited; encrypted Drive backup optional with key recovery; custom dashboard distinct from receiver and DEFERRED.
+
+## 10. Security, hardware, deployment, logging
+
+Use AUTHORIZATION granular matrix; session token digest/hash never exposed; Electron CSP/origin and IPC sender/arguments validation review; parameterized SQL, safe paths, allowlisted file type/size, error sanitization, rate limiting. Request ID and domain audit separate; logs record timestamps, operation, error code, attempt correlation without secret, member identity or raw payload; redaction and retention pending. Audit unauthorized actions and critical money/stock/approval mutations; failure logs not business confirmation.
+
+Hardware: scanner keyboard wedge candidate, preserve barcode zero prefix and focus; physical scanner, printer, drawer model/driver/connection unknown. Print service defaults virtual; test print adapter on PC target, spooler failures, repeated print and drawer behavior with operator consent; no cash drawer auto trigger until hardware/SOP. EDC independent; do not store PAN/PIN. Windows startup, memory, disk, offline, installer upgrade/rollback and printer compatibility need tests. Use build artifacts pinned SHA/version/hash, review installer identity and no secret; one PC baseline, Admin/Crew schedule/topology BIZ-24 pending. Production package identity/signature/update mechanism not finalized.
+
+## 11. Backup, disaster recovery, migration and rollout
+
+NFR-06: consistent SQLite snapshot and verified checksum, restore to test copy. Existing backup service and invalid backup tests found; no new execution. Operational restore is not exposed via UI; authorized operator runbook requires stop writer, preserve DB and sidecar evidence, verify source/target, compatible binary/schema, restore copy then reconcile and reopen only after approval. Include separate config/queue/ack, namespace, attachment and keys in recovery inventory; backup of DB alone not enough for integration recovery. RPO/RTO, retention, off-device backup pending. Cloud backup opt-in/encryption/key recovery before use.
+
+Rollout order: PH-00/01 parallel, PH-02 contracts, PH-03 identity/price, PH-04 ledger, PH-05 checkout, PH-06 member if required, PH-07 finance, PH-08 reports/sync if required, PH-09 migration/UAT/GO, PH-10 maintenance. Use small feature branches and additive migrations, test on copies, rollback strategy for new writes; no commit/push/merge without explicit instruction per AGENTS. January conditional, postpone or reduce optional scope with approval. No LAN.
+
+## 12. Testing architecture
+
+| Layer | Minimum evidence |
+| --- | --- |
+| Unit | Pure price/qty/rounding, state machine, validation, exact arithmetic; only approved fixture |
+| SQLite integration | Migrations empty/v4, FK, checksum, rollback, unique/idempotency, parallel commit and reconciliation |
+| HTTP | Direct API authorization/ownership negative, invalid body, replay, quote/hash, closed shift |
+| Renderer | Mock/HTTP data source, loading/empty/error, focus barcode, price dialog, receipt retry, roles |
+| Electron | Fresh sandbox path, isolated config, IPC sender, child readiness, upgrade, installer smoke |
+| External mock | QRIS/EDC evidence states only; Sheets offline/backoff, oversized and duplicate payload, namespace, Excel race |
+| Hardware/UAT | PC target cold offline, scanner, real print, merchant/EDC authorized scenario, two shifts, migration rehearsal, approval |
+| Release | SHA/environment/test command/result + sanitized evidence; historical PR59 not current pass |
+
+
+## 13. Architecture risks and decisions pending
+
+| Conflict / risk | Action / gate |
+| --- | --- |
+| CF-01 DEC-001/019, skema role dua nilai vs tiga role target | Pengelola + David: setujui matriks/topologi; migrasi role terpisah, jangan aktifkan STOCK_CREW sebelum disahkan. |
+| CF-02 DEC-020 Supabase kandidat vs arah Sheets/Looker | David: rekonsiliasi register; tidak gunakan Supabase/LAN/remote write di scope awal. |
+| CF-03 DEC-011 Electron kandidat vs desktop sudah ada | Rahmat/Naazmi: catat status implementasi; uji installer/PC sebelum keputusan produksi. |
+| CF-04 Master prompt mencantumkan Express; backend package.json hanya devDependencies, native HTTP loopback existing | Rahmat: pertahankan HTTP Node existing; Express bukan dependensi terbukti; perubahan framework perlu keputusan. |
+| CF-05 AUTHORIZATION lama menyebut admin cetak/shift konflik API; route diperiksa CASHIER untuk open/close/print | David/Rahmat: konservatif owner-only; recheck API_CONTRACT dan service; admin tidak diberi override. |
+| CF-06 HPP/pajak/markup contoh, aturan member, kas dan diskon belum disahkan | Pengelola: BIZ-01–17/25; tidak gunakan angka contoh sebagai SOP. |
+| CF-07 Excel overwrite: ownership check terpisah dari rename | Rahmat: reproduksi fixture, perbaiki publication race, disable penggunaan workbook bersama sampai bukti. |
+| CF-08 Restore uji tersedia; restore operasional dan identitas queue belum terbukti | Rahmat/Naazmi: runbook latihan, rekonsiliasi DB/config/queue sebelum resume. |
+| CF-09 Target November historis vs Januari 2027 bersyarat; subscription end tidak terkonfirmasi | David/pengelola: review scope, fallback dan GO/NO-GO. |
+| CF-10 ROADMAP contoh TASK-V2/PROMPT-V2 dan kolom berbeda dari master prompt | TASKS menggunakan V2-TASK/V2-P sesuai master; pertahankan kolom master plus kolom opsional fase, legacy, gap, versi, tanggal update. Sinkronkan ROADMAP setelah persetujuan. |
+| CF-11 GAP §7 H09 DEFECT statis vs ROADMAP §4 semua historis UNVERIFIED | Gunakan bukti statis GAP; reproduce baru tetap pending, bukan insiden produksi. |
+| CF-12 Inter target vs Segoe UI token aktual | Syafroni: Inter lokal hanya setelah review dan uji; jangan redesign massal. |
+| CF-13 AUTHORIZATION addendum BUG-207 menyatakan tidak ada reset sandi akun lain; UI AccountsPage mempunyai resetAccountPassword | Rahmat: periksa handler dan policy reset; jangan mengaktifkan hak baru dari UI. |
+| CF-14 Sumber lama memakai CONTEXT dan SCOPE/AC; PROJECT-CONTEXT dan register baru masih draft | David: rekonsiliasi AGENTS/DEC/SCOPE/API_CONTRACT, tanpa mengganti histori. |
+
+Performance measurements from PR59 are historic, not current PC target benchmark. Inspect oversized queue rejection, attempt key contract, legacy Excel binding, barcode focus and unresolved thread state per GAP §7. Do not interpret unresolved threads as seven active bugs. Topology, business authorization, approval, tax, cost, member and shift rules remain pending. All 112 requirements trace through PRD RTM and TASKS, the domain map in §4, and DATABASE/ AUTHORIZATION; no separate cloud product or mobile app introduced.
+
+## 14. References
+
+
+Sumber lokal dibaca kembali dari file aktual (v0.1.1):
+
+- `PROJECT-CONTEXT.md` (SHA-256 `8bad795a9552deb0cd8821a7051089cd99b892cfb82ef71b068888c35e1a230f`).
+- `REQUIREMENTS.md` (SHA-256 `1c8bba6f1643fac525ce3e6a9f267a8402c76f8629162abd6c24ed5909f1a740`).
+- `FEATURES.md` (SHA-256 `13f9b2057a3943600ef171e48720260210d8b2006001d22e2caed32eb9f30b6d`).
+- `ROADMAP.md` (SHA-256 `ba8c1e988bce6e0c8efc6fd98530ced2c13c03f6047616006919e9f0dd53a170`).
+- `OBSERVATION-CHECKLIST.md` (SHA-256 `e8ec83870a449265bc02f02efb92d2cdc80d4a3ebcc191e0ed3a84ac5d5b906e`).
+- `GAP-ANALYSIS.md` (SHA-256 `5e630a1ce9c5a82e0287d6760266770374bdd2ae6a1073d3f8130c4101b782a7`).
+
+Dokumen paket desain (versi draft): `PRD.md` v0.4.0; `DATABASE.md` v0.3.0; `AUTHORIZATION.md` v0.3.0; `TASKS.md` v0.3.0; `HANDOVER.md` v0.1.0.
+
+- [AGENTS.md (baseline historis)](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/AGENTS.md).
+- [README.md (baseline historis)](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/README.md).
+- [docs/product/DECISIONS.md (baseline historis)](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/docs/product/DECISIONS.md).
+- [docs/product/PRD.md (baseline historis)](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/docs/product/PRD.md).
+- [docs/architecture/DATABASE.md (baseline historis)](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/docs/architecture/DATABASE.md).
+- [docs/architecture/ARCHITECTURE.md (baseline historis)](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/docs/architecture/ARCHITECTURE.md).
+- [docs/security/AUTHORIZATION.md (baseline historis)](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/docs/security/AUTHORIZATION.md).
+- [docs/product/TASKS.md (baseline historis)](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/docs/product/TASKS.md).
+- [PR #59](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/pull/59) — checkpoint demo; 507/507 dilaporkan, bukan tes baru.
+- [desktop/main.cjs](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/desktop/main.cjs)
+- [desktop/preload.cjs](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/desktop/preload.cjs)
+- [desktop/package.json](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/desktop/package.json)
+- [desktop/builder-sandbox.json](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/desktop/builder-sandbox.json)
+- [frontend/package.json](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/frontend/package.json)
+- [frontend/src/main.tsx](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/frontend/src/main.tsx)
+- [frontend/src/app/navigation.ts](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/frontend/src/app/navigation.ts)
+- [backend/package.json](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/backend/package.json)
+- [backend/src/http/app.ts](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/backend/src/http/app.ts)
+- [backend/src/http/cli.ts](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/backend/src/http/cli.ts)
+- [backend/src/sync/sheetsSync.ts](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/backend/src/sync/sheetsSync.ts)
+- [backend/src/sync/sheetsReceiver.gs](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/backend/src/sync/sheetsReceiver.gs)
+- [backend/src/reports/excelSync.ts](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/backend/src/reports/excelSync.ts)
+- [docs/architecture/SANDBOX.md](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/docs/architecture/SANDBOX.md)
+- [docs/architecture/GOOGLE_SHEETS_DEMO.md](https://github.com/ViDJeagerJaques/pos-minimarket-kampus/blob/a30b184f8a4eedf10ba465530d3f3e62a089d5a7/docs/architecture/GOOGLE_SHEETS_DEMO.md)
+
+GLOBAL DOCUMENTATION INSTRUCTIONS dan teks terpisah PROMPT 07–12 tidak ditemukan melalui pemeriksaan konteks; master prompt yang dilampirkan menjadi spesifikasi pengganti. ChatPRD template mengembalikan FORBIDDEN, sehingga penyusunan Markdown dilakukan langsung. HEAD diverifikasi via GitHub pada tanggal dokumen; file/simbol terpilih serta seluruh empat file migrasi yang terdaftar diperiksa; bukan audit rekursif atau runtime.
+
+## 15. Revision History
+
+| Versi | Tanggal / sumber | Perubahan |
 | --- | --- | --- |
-| `PROPOSED` DEC-010/011 | HTTP loopback memudahkan development lokal. IPC membutuhkan wrapper yang mendukungnya dan pembatasan bridge. | Uji baseline lokal dan paket kandidat. Pilih transport, versi runtime, wrapper dan driver SQLite setelah bukti perangkat dan review batas akses. |
-| Usulan `PROPOSED` berdasarkan DEC-004/007 (diterima) dan DEC-013 (usulan) | Identitas upaya dapat disimpan di penyimpanan UI persisten atau melalui backend sebelum pengajuan. Pilihan memengaruhi pemulihan restart dan koordinasi dengan commit. | Tentukan lokasi, constraint unik, pembandingan isi, urutan penulisan, pengaturan durability, dan migrasi. Uji retry paralel, rollback dan interupsi. |
-| `PROPOSED` DEC-011/015 sebagai dasar | Direktori data per pengguna memudahkan isolasi akun OS. Direktori data bersama memerlukan izin eksplisit. Snapshot saat aplikasi berjalan mengurangi jeda. Salinan saat layanan berhenti membutuhkan jendela pemeliharaan. | Cocokkan lokasi dengan pola penggunaan akun Windows dan uji backup, ACL, restore, serta update installer. |
-| `ACCEPTED` sebagian DEC-016; `PROPOSED/PENDING` DEC-017–019/021 | QRIS manual dipilih tim. SOP setoran, kebijakan stok, koreksi, supervisor, penggunaan PC, data awal dan cutover bergantung pada pengelola. | Validasi SOP, zona operasional, fixture pilot, spesifikasi perangkat dan akses yang diperlukan. |
-| `PROPOSED` DEC-020 dan `PENDING` DEC-023 | Sinkronisasi satu arah dan dua arah memiliki tanggung jawab konflik berbeda. Pembayaran digital perlu validasi terpisah. | Tinjau sesudah alur inti stabil dan kebutuhan lapangan terkonfirmasi. |
+| 0.2.1 | 11 Nov 2026 | Baseline desktop kandidat, local HTTP/IPC, addendum penyelarasan product; persetujuan wrapper belum final. |
+| 0.3.0 | 3 Des 2026 | Arsitektur existing terpin dan target modular; offline recovery, kontrak, sandbox, reporting read-only dan risiko explicit. |
 
-## 19. Requirement and Decision Traceability
-
-ID detail dan skenario Given–When–Then berada di PRD §5. Rentang berikut mengarahkan review ke kelompok arsitektur dan pengujian yang terdampak.
-
-| Area | Requirement dan bukti penerimaan | Keputusan | Bagian |
-| --- | --- | --- | --- |
-| Akses, izin, akun dan audit | POS-01.01–04 / AC-01.01–04 | DEC-001/003/014/019 | §6, §13 |
-| Master, barcode dan harga | POS-02.01–03 / AC-02.01–03 | DEC-009/014 | §7, §10 |
-| Penjualan, pembayaran dan stok | POS-03.01–08 / AC-03.01–08 | DEC-003/004/007/016–018 | §7–8, §11 |
-| Retry, pemulihan checkout dan struk | POS-04.01–03 / AC-04.01–03 | DEC-007/013 | §8, §10–11 |
-| Shift dan setoran | POS-05.01–02, POS-06.01–03 / AC-05.01–02, AC-06.01–03 | DEC-002/006/012/016/019 | §9 |
-| Penerimaan dan laporan | POS-07.01–02, POS-08.01–02 / AC-07.01–02, AC-08.01–02 | DEC-004/009/018 | §5, §7 |
-| Backup, restore dan Windows | POS-09.01–02, POS-10.01–02 / AC-09.01–02, AC-10.01–02 | DEC-005/011/015/021/022 | §12, §14, §16 |
-| Kandidat dan fase lanjutan | POS-PND-01–07. Kriteria uji mengikuti keputusan yang disahkan. | DEC-017–020/023 | §13, §15, §18 |
-
-Gunakan §7–9 dan §14 untuk menurunkan invariant data, migrasi dan pemulihan ke `DATABASE.md`. Gunakan §6, §9, §13, serta matriks PRD §2.1 untuk merinci peran, kepemilikan, penolakan dan audit di `AUTHORIZATION.md`. Untuk implementasi, mulai dari alur produk → scan/cari → checkout tunai uji → stok → laporan sederhana pada satu PC, lalu uji terhadap ID POS dan AC terkait.
-
-
-## 20. Addendum penyelarasan Product baseline (11 November 2026)
-
-Bagian ini **menggantikan asumsi lama yang tidak sesuai** dengan `SCOPE.md` v0.1.1 dan `DECISIONS.md` v0.2.3. Prioritaskan aturan di sini bila ada konflik dengan uraian sebelumnya; perubahan resmi berikutnya harus diperbarui pada dokumen sumber dan ditinjau ulang.
-
-| Aspek | Kontrak desain MVP | Pembuktian wajib |
-|---|---|---|
-| Pembayaran | CASH atau QRIS_MANUAL; POS tidak menghasilkan QR atau memanggil API bank | Transaksi tunai/QRIS diuji dengan verifikasi merchant nyata |
-| QRIS manual | UI memerlukan konfirmasi kasir setelah pemeriksaan status berhasil dan nominal; tidak menyimpan kredensial/rahasia bank; bukti petugas/waktu tersimpan | Kegagalan pembayaran, salah nominal, internet merchant mati |
-| Laporan | Rekap tunai dan QRIS tidak dicampur sebagai uang laci | Rekonsiliasi shift kasir |
-| Stok | Koreksi manual hanya ADMIN, dengan alasan + audit; stok akhir tak boleh negatif | Uji koreksi naik/turun dan penjualan ditolak |
-| Keamanan | Backend mengizinkan operasi per role; renderer Electron tanpa akses DB/file/Node langsung | Uji penolakan bypass frontend dan IPC |
-| Perangkat | Satu PC Windows, barcode keyboard wedge kandidat; cetak hanya dari transaksi committed | Tes scanner, printer, restart/offline di PC tujuan |
-| Cloud | Sinkronisasi ditunda; tidak boleh jadi syarat checkout/restore lokal | Tes tanpa akses internet |
-| Cutover | Tidak boleh GO tanpa migrasi barang, SOP shift, data cadangan, dan tes pada perangkat asli | VAL-01–08 pada `SCOPE.md` |
-
-### 20.1 Siklus checkout QRIS manual — risiko pembayaran sudah masuk tetapi commit gagal
-
-1. Keranjang dan identitas upaya `attempt_key` disiapkan; simpan upaya lokal sebelum pembayaran diminta.
-2. Kasir menunjukkan QRIS merchant eksternal. **Tidak ada pemotongan stok atau `sale` committed pada tahap ini.**
-3. Kasir memeriksa status *berhasil* dan nominal transaksi pada perangkat merchant resmi. Identitas petugas dan waktu verifikasi dikirim ke backend dalam permintaan checkout.
-4. Backend memvalidasi isi upaya, total, shift, stok, dan otorisasi; lalu menyimpan `sales`, `sale_items`, `payments`, `inventory_movements` dan audit verifikasi secara atomik.
-5. Jika hasil commit tak jelas, cek `GET /api/v1/checkouts/{attemptKey}`. **Jangan meminta pelanggan membayar ulang.** Bila belum tersimpan tetapi pembayaran bank terkonfirmasi, butuh prosedur rekonsiliasi/manual yang disetujui pengelola (VAL-01).
-6. Cetak struk setelah commit; kegagalan printer tidak membatalkan pembayaran atau menggandakan penjualan.
-
-### 20.2 Persyaratan runtime Electron lokal
-
-Desain kandidat: Electron main process menjalankan server backend yang hanya bind `127.0.0.1`, dengan port acak/terkontrol, token sesi, pemeriksaan `Origin` dan CSRF sesuai model lokal, serta penutupan lifecycle saat aplikasi keluar. Renderer mengaktifkan `contextIsolation`, `sandbox`, menonaktifkan `nodeIntegration`; preload hanya mengekspos API terbatas. Jangan menyimpan database di ASAR atau direktori instalasi; gunakan `app.getPath('userData')`/lokasi persisten yang tervalidasi. Detail eksekusi adalah **usulan teknis**, bukan keputusan DEC-010/011 yang telah disahkan.
-
-### 20.3 Aturan prioritas desain dan masalah terbuka
-
-- `DATABASE.md` harus memodelkan koreksi stok ADMIN dan verifikasi QRIS manual sebelum dianggap siap implementasi.
-- Apabila REST API dipakai, kontrak error dan idempotency di `API_CONTRACT.md` berlaku sama ketika offline.
-- Bila PC terlalu terbatas menjalankan Electron, review alternatif packaging bersama tim sebelum mengubah DEC-011.
-- Hasil pemindaian perangkat, validasi SOP, dan tanggal lisensi tetap **PENDING** sampai ada bukti lapangan. Arsitektur ini tidak menyatakan telah diuji pada perangkat nyata.
+Versi lama tetap tersedia pada permalink commit di References; tidak dihapus atau ditimpa pada repository.
