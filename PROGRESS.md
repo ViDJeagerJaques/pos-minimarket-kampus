@@ -8,9 +8,9 @@
 | Atribut | Nilai |
 | --- | --- |
 | Project | SAM Mart POS (SAM Mart Universitas Muhammadiyah Riau) |
-| Version | `0.3.0` (Final Remediation Batch H: `H-01`–`H-08` & `REV-H-01`–`03`) |
+| Version | `0.4.0` (Batch H `DONE` — PR #62 merged ke `master` @ `487839e`) |
 | Last Updated | `2026-12-08` |
-| Active Branch | `docs/agent-memory-workflow` (kandidat PR; `master` tetap pada `09d990f56f157328da40327a3cff90b8c2cf4bc2`) |
+| Active Branch | `docs/batch-h-done` (pembaruan status `Batch H -> DONE`; `master` berada pada `487839e3e9693136e0bb1e5ef7b7850d767a4e5e`) |
 | Maintained By | Koordinator (David) & seluruh tim melalui PR terstruktur; lihat [AGENTS.md](AGENTS.md) |
 | Scope Note | Ringkasan operasional lintas sesi tanpa menyalin seluruh backlog/inventaris |
 
@@ -19,7 +19,7 @@
 ## 2. Current Project State
 
 - **Ringkasan Kondisi:** Aplikasi existing MVP (Electron + React + Vite + TypeScript + `node:http` loopback + SQLite lokal) telah berjalan untuk demonstrasi terbatas pada PR #59. Proyek sedang dalam fase **persiapan & konsolidasi V2** menuju target **Demo Sandbox (14 Desember 2026)** dan **Go-Live Produksi bersyarat (Januari 2027)** dengan target biaya langganan software **Rp0**.
-- **Fokus Aktif:** Penyelesaian **Batch H (`H-01`..`H-08`, termasuk remediasi `REV-H-01`–`03`)** pada branch `docs/agent-memory-workflow`, siap untuk persetujuan final koordinator & integrasi PR ke `master`. **Batch B–D (`B-01`..`D-05`) dan WP coding lainnya belum dimulai.**
+- **Fokus Aktif:** **Batch H (`H-01`..`H-08`) telah `DONE`** dan di-*squash merge* ke `master` melalui **PR #62** (`487839e3e9693136e0bb1e5ef7b7850d767a4e5e`). Pekerjaan berikutnya yang siap ditugaskan adalah **`B-01` (`PROJECT-CONTEXT.md`)**. **Batch B–D (`B-01`..`D-05`) dan WP coding lainnya belum dimulai.**
 
 ---
 
@@ -29,15 +29,15 @@
 | --- | --- |
 | Repository Remote (`origin`) | `https://github.com/ViDJeagerJaques/pos-minimarket-kampus` |
 | Branch Utama | `master` (`HEAD` == `origin/master`) |
-| Commit SHA Baseline (`master`) | `09d990f56f157328da40327a3cff90b8c2cf4bc2` (Merge PR #61: `docs/non-coding-report-template`) |
-| Commit Penting Sebelumnya | `d9db43b` (PR #60: `V2-WP-001`), `a30b184f8a4eedf10ba465530d3f3e62a089d5a7` (PR #59: `sandbox/production-redesign`) |
-| Working Tree Saat Ini | Branch kerja `docs/agent-memory-workflow`; mempertahankan item untracked pengguna (`.ua/`, `audit-input/`, `dist-demo-release/`, `set-sandi-qa.mjs`) |
+| Commit SHA Baseline (`master`) | `487839e3e9693136e0bb1e5ef7b7850d767a4e5e` (Squash Merge PR #62: `docs: Batch H — Persistent Agent Memory, Task Reporting Workflow & Planning Library v2.0`, dari HEAD PR `91c5f0388e66fc525dbac367923c637fb21af778`) |
+| Commit Penting Sebelumnya | `09d990f56f157328da40327a3cff90b8c2cf4bc2` (PR #61: `docs/non-coding-report-template`), `d9db43b` (PR #60: `V2-WP-001`), `a30b184f8a4eedf10ba465530d3f3e62a089d5a7` (PR #59: `sandbox/production-redesign`) |
+| Working Tree Saat Ini | Branch kerja `docs/batch-h-done` (dari `master` `487839e`); mempertahankan item untracked pengguna (`.ua/`, `audit-input/`, `dist-demo-release/`, `set-sandi-qa.mjs`) |
 
 ---
 
 ## 4. Current Development Phase
 
-- **Fase Aktif:** `PH-00` (Persiapan & Konsolidasi Dokumen V2) & `Batch H` (Agent Memory & Reporting Workflow).
+- **Fase Aktif:** `PH-00` (Persiapan & Konsolidasi Dokumen V2; **Batch H `DONE`** via PR #62 @ `487839e`, siap lanjut ke `B-01` setelah penugasan eksplisit).
 - **Status Fase Berikutnya:** `PH-01` s/d `PH-10` belum dieksekusi penuh; sebagian besar paket implementasi V2 masih berstatus `BLOCKED` / `CONDITIONAL` di [TASKS.md](docs/product/TASKS.md) menunggu pengesahan aturan bisnis pengelola dan penyelesaian Batch A–C.
 
 ---
@@ -46,11 +46,11 @@
 
 | Batch | Progres Dilaporkan | Status & Catatan |
 | --- | --- | --- |
-| **Batch A** (A-01..A-04) | `4/4` (diterima bersyarat untuk perencanaan; terintegrasi di branch `docs/agent-memory-workflow`) | Keempat dokumen (`OBSERVATION-RESULTS.md` v0.1.1, `FEATURE-INVENTORY.md` v0.1.0, `GAP-ANALYSIS.md` v0.2.0, `DECISION-REGISTER.md` v0.1.1) telah disalin & diverifikasi SHA-256 ke [docs/planning/v2/baseline/](docs/planning/v2/README.md) melalui **`H-05`** (masih di branch kerja, menunggu merge ke `master`). |
-| **Batch B** (Dokumentasi Teknis V2) | `0/13` (`B-01`..`B-13`) | Prompt v2.0 tersedia di [docs/planning/v2/prompts/](docs/planning/v2/README.md); menanti review Batch H, `H-08`, dan penugasan eksplisit `B-01`. |
+| **Batch A** (A-01..A-04) | `4/4` (diterima bersyarat untuk perencanaan; sudah tersedia di `master`) | Keempat dokumen (`OBSERVATION-RESULTS.md` v0.1.1, `FEATURE-INVENTORY.md` v0.1.0, `GAP-ANALYSIS.md` v0.2.0, `DECISION-REGISTER.md` v0.1.1) sudah tersedia pada `master` di [docs/planning/v2/baseline/](docs/planning/v2/README.md) melalui PR #62 (`487839e`). |
+| **Batch B** (Dokumentasi Teknis V2) | `0/13` (`B-01`..`B-13`) | Prompt v2.0 tersedia pada `master` di [docs/planning/v2/prompts/](docs/planning/v2/README.md); Batch H sudah `DONE`, **`B-01` siap dimulai** setelah penugasan eksplisit. |
 | **Batch C** (Konsolidasi Backlog & DAG) | `0/5` (`C-01`..`C-05`) | Prompt v2.0 tersedia; menunggu selesainya Batch B. Rekonsiliasi 52 WP `TASKS.md` vs 56 WP tracker ditangani di Batch C. |
 | **Batch D** (Finalisasi & Gate Rilis) | `0/5` (`D-01`..`D-05`) | Prompt v2.0 tersedia; menunggu implementasi, uji fisik perangkat, migrasi RitelTeam, UAT, & pilot. |
-| **Batch H** (Agent Memory & Workflow) | `H-01..H-07: REVIEW; H-08: PASS` | `H-01`–`H-07` selesai & diremediasi (`REV-H-01`–`03`); uji orientasi sesi baru **`H-08` PASS** (12 kriteria terpenuhi tanpa konteks percakapan sebelumnya). Status keseluruhan Batch H: **`REVIEW`** menunggu persetujuan final koordinator & integrasi PR. |
+| **Batch H** (Agent Memory & Workflow) | `H-01..H-08: DONE` | Disetujui koordinator dan di-*squash merge* ke `master` melalui PR #62 (`487839e3e9693136e0bb1e5ef7b7850d767a4e5e`, dari HEAD PR `91c5f0388e66fc525dbac367923c637fb21af778`). Status keseluruhan Batch H: **`DONE`**. |
 
 ---
 
@@ -58,9 +58,9 @@
 
 | Work Package | PIC | Branch | Status Kerja | Catatan |
 | --- | --- | --- | --- | --- |
-| `BATCH-H` (`H-01`..`H-08`) | David / AI Agent | `docs/agent-memory-workflow` | `REVIEW` (menunggu persetujuan final & integrasi PR) | `H-01`–`H-07` + `H-08 PASS` + remediasi `REV-H-01`–`03`. Lihat [docs/laporan/BATCH-H.md](docs/laporan/BATCH-H.md). |
+| *(Belum ada WP aktif)* | — | — | — | `BATCH-H` telah `DONE` via PR #62 (`487839e`); pekerjaan berikutnya yang siap ditugaskan adalah **`B-01` (`PROJECT-CONTEXT.md`)**. |
 
-*(Tidak ada WP coding V2 lain yang aktif dikerjakan pada branch ini.)*
+*(Tidak ada WP coding V2 atau Batch B–D yang aktif dikerjakan pada branch ini.)*
 
 ---
 
@@ -68,6 +68,7 @@
 
 | Work Package | Status Dilaporkan | Referensi | Catatan Verifikasi |
 | --- | --- | --- | --- |
+| `BATCH-H` (`H-01`..`H-08`) | **`DONE`** (PR #62 squash merged ke `master` @ `487839e3e9693136e0bb1e5ef7b7850d767a4e5e`) | [docs/laporan/BATCH-H.md](docs/laporan/BATCH-H.md) | `36` berkas terintegrasi, CI `ubuntu-latest` & `windows-latest` `PASS`, `H-08` `PASS` (12 kriteria), `REV-H-01`–`03` selesai. |
 | `V2-WP-001` | Dilaporkan selesai melalui PR #60 (`d9db43b` / `b05cae6`) | [TASKS.md](docs/product/TASKS.md) | Pembaruan 12 dokumen proyek; laporan formal terpisah `docs/laporan/V2-WP-001.md` belum tersedia di folder laporan. |
 
 ---
@@ -76,9 +77,8 @@
 
 | Item | Status Dilaporkan / Aktual | Keterangan |
 | --- | --- | --- |
-| `V2-WP-002` | Observasi & konsolidasi telah dilakukan; laporan formal & validasi bisnis masih perlu ditinjau | Keempat dokumen Batch A (termasuk `OBSERVATION-RESULTS.md`) **telah terintegrasi pada branch `docs/agent-memory-workflow`** (`docs/planning/v2/baseline/`), namun **belum tersedia pada `master`** sampai PR disetujui dan *merged*. `V2-WP-002` masih memerlukan laporan formal (`docs/laporan/V2-WP-002.md`) serta validasi aturan bisnis pengelola (`BIZ-01..25`), dan integrasi dokumentasi ini tidak berarti keputusan bisnis telah disahkan. |
+| `V2-WP-002` | Observasi & konsolidasi telah dilakukan; laporan formal & validasi bisnis masih perlu ditinjau | Keempat dokumen Batch A (termasuk `OBSERVATION-RESULTS.md`) **sudah tersedia pada `master`** (`docs/planning/v2/baseline/`, PR #62 @ `487839e`). `V2-WP-002` masih memerlukan laporan formal (`docs/laporan/V2-WP-002.md`) serta validasi aturan bisnis pengelola (`BIZ-01..25`), dan integrasi dokumentasi ini tidak berarti keputusan bisnis telah disahkan. |
 | `V2-WP-003` | Terakhir dilaporkan dalam `REVIEW` | Menunggu verifikasi kelengkapan laporan formal & uji fisik/sandbox di `docs/laporan/`. |
-| `BATCH-H` (`H-01`..`H-08`) | `REVIEW` (kandidat pada branch `docs/agent-memory-workflow`) | `H-01`–`H-07` selesai, `H-08` fungsional `PASS`, remediasi `REV-H-01`–`03` selesai; menunggu persetujuan final koordinator & integrasi PR ke `master`. |
 
 ---
 
@@ -98,7 +98,7 @@ Blocker utama menuju **Production Ready** (berdasarkan hasil audit historis A-03
 ## 10. Open Decisions
 
 - **Keputusan Historis (`DECISIONS.md` v0.2.3):** `DEC-001..008` dan sebagian `DEC-016`/`DEC-023` (`QRIS_MANUAL`) berstatus `ACCEPTED`; `DEC-009..021` masih `PROPOSED`/`PENDING` (termasuk `DEC-010` yang menyebut usulan Express sementara implementasi aktual memakai `node:http`).
-- **Keputusan Terbuka Batch A:** `25 BIZ`, `9 VAL`, `27 U`, `30 C-A02`/`OD-A02`, `30 DR-V2-*`, dan disposisi `52 vs 56 WP` (`V2-WP-053..056`, dengan akses tulis Manajer/`V2-WP-056` tetap ditahan sesuai `CT-04`). Keempat dokumen Batch A telah terintegrasi pada branch `docs/agent-memory-workflow` (`docs/planning/v2/baseline/`), namun belum berada di `master` sebelum PR di-*merge*, dan integrasi dokumentasi tidak berarti seluruh keputusan bisnis telah disahkan.
+- **Keputusan Terbuka Batch A:** `25 BIZ`, `9 VAL`, `27 U`, `30 C-A02`/`OD-A02`, `30 DR-V2-*`, dan disposisi `52 vs 56 WP` (`V2-WP-053..056`, dengan akses tulis Manajer/`V2-WP-056` tetap ditahan sesuai `CT-04`). Keempat dokumen Batch A sudah tersedia pada `master` (`docs/planning/v2/baseline/`, PR #62 @ `487839e`), namun integrasi dokumentasi tidak berarti seluruh keputusan bisnis telah disahkan.
 
 ---
 
@@ -127,8 +127,8 @@ Blocker utama menuju **Production Ready** (berdasarkan hasil audit historis A-03
 
 ## 13. Next Eligible Tasks
 
-1. **Persetujuan Final & Integrasi PR Branch `docs/agent-memory-workflow` (`BATCH-H`):** Review akhir & *merge* ke `master` atas `AGENTS.md`, `PROGRESS.md`, `docs/HANDOVER.md`, `docs/templates/TASK-REPORT.md`, `docs/laporan/README.md`, `docs/laporan/BATCH-H.md`, serta `docs/planning/v2/` (29 berkas + `MANIFEST.sha256`).
-2. **Pekerjaan Perencanaan Berikutnya — `B-01` (`PROJECT-CONTEXT.md`):** Dimulai **hanya setelah** Batch H disetujui & diintegrasikan serta mendapat penugasan eksplisit, menggunakan [MASTER-RESUME-PROMPT.md](docs/planning/v2/MASTER-RESUME-PROMPT.md) dan [prompts/B-01.md](docs/planning/v2/prompts/B-01.md). Jangan memulai `B-01` atau WP implementasi lain secara otomatis.
+1. **Pekerjaan Perencanaan Berikutnya — `B-01` (`PROJECT-CONTEXT.md`):** Batch H telah **`DONE`** dan terintegrasi pada `master` (PR #62 @ `487839e3e9693136e0bb1e5ef7b7850d767a4e5e`). Pekerjaan berikutnya yang siap dijalankan setelah mendapat penugasan eksplisit adalah **`B-01`** menggunakan [MASTER-RESUME-PROMPT.md](docs/planning/v2/MASTER-RESUME-PROMPT.md) dan [prompts/B-01.md](docs/planning/v2/prompts/B-01.md). Jangan memulai `B-01` atau WP implementasi lain secara otomatis.
+2. **Penutupan Review Existing:** Verifikasi laporan formal/uji fisik `V2-WP-002` & `V2-WP-003` di `docs/laporan/` serta penjadwalan pengesahan aturan bisnis `BIZ-01..25` oleh pengelola.
 
 ---
 
@@ -147,7 +147,8 @@ Sebelum mengambil atau melanjutkan pekerjaan apa pun, setiap AI agent (Antigravi
 
 | Tanggal | Aktivitas | Branch / SHA | Status |
 | --- | --- | --- | --- |
-| `2026-12-08` | Batch H Final Remediation (`H-08` & `REV-H-01`–`03`): uji orientasi sesi baru `H-08` `PASS` (12 kriteria), remediasi `PROGRESS.md` (§8/§10), `BATCH-H.md` (§7), dan `AGENTS.md` (§2/§3 `DECISIONS` v0.2.3, `PRD` v0.4.0, `node:http` aktual), serta staging terkontrol 7 target pada `docs/agent-memory-workflow`. | `docs/agent-memory-workflow` (dari `09d990f5...`) | `REVIEW` (siap persetujuan final & PR) |
+| `2026-12-08` | PR #62 (`BATCH-H` `H-01`..`H-08` & `REV-H-01`–`03`) di-*squash merge* ke `master` (CI `ubuntu-latest` & `windows-latest` `PASS`); pembaruan status `BATCH-H -> DONE` dan penandaan pekerjaan berikutnya `B-01`. | `master` @ `487839e3...` / `docs/batch-h-done` | `DONE` (merged PR #62; status update via PR) |
+| `2026-12-08` | Batch H Final Remediation (`H-08` & `REV-H-01`–`03`): uji orientasi sesi baru `H-08` `PASS` (12 kriteria), remediasi `PROGRESS.md` (§8/§10), `BATCH-H.md` (§7), dan `AGENTS.md` (§2/§3 `DECISIONS` v0.2.3, `PRD` v0.4.0, `node:http` aktual), serta staging terkontrol 7 target pada `docs/agent-memory-workflow`. | `docs/agent-memory-workflow` (`91c5f038...`) | `DONE` (merged via PR #62) |
 | `2026-12-08` | Batch H Part 02 (`H-05`–`H-07`): integrasi 4 baseline Batch A + 23 master prompt v2.0 + `MASTER-RESUME-PROMPT.md` + `README.md` + `MANIFEST.sha256` (29 berkas) ke `docs/planning/v2/`, sinkronisasi `AGENTS.md` & `docs/HANDOVER.md`, serta pembaruan `PROGRESS.md` & `BATCH-H.md`. | `docs/agent-memory-workflow` (dari `09d990f5...`) | `REVIEW` (`H-08` belum dijalankan) |
 | `2026-12-08` | Batch H Part 01 (`H-01`..`H-04`): penyusunan `PROGRESS.md`, revisi `AGENTS.md`, `TASK-REPORT.md`, `docs/laporan/README.md`, dan `docs/laporan/BATCH-H.md`. | `docs/agent-memory-workflow` (dari `09d990f5...`) | `REVIEW` (menunggu review koordinator) |
 | `2026-12-08` | Batch A (`A-03` & `A-04`): audit repository read-only (`GAP-ANALYSIS.md` v0.2.0) dan konsolidasi keputusan (`DECISION-REGISTER.md` v0.1.1) di luar repo. | `master` @ `09d990f5...` | `REVIEW` (menunggu integrasi `H-05`) |
