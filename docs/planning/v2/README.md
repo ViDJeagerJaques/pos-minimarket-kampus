@@ -11,7 +11,8 @@
 | --- | --- | --- |
 | [README.md](README.md) | Indeks & panduan pemakaian library v2.0 | Diadaptasi dari `README-HANDOVER.md` dengan penyesuaian path repository |
 | [MASTER-RESUME-PROMPT.md](MASTER-RESUME-PROMPT.md) | Prompt inisialisasi & handover lintas sesi | Wajib dibaca agent pada awal sesi baru (`H-08` & Batch B–D) |
-| [MANIFEST.sha256](MANIFEST.sha256) | Checksum SHA-256 seluruh 29 berkas di `docs/planning/v2/` | Dibuat ulang pasca-integrasi karena penyesuaian `README.md` |
+| [MANIFEST.sha256](MANIFEST.sha256) | Checksum SHA-256 deterministik representasi Git (`LF`) untuk seluruh 29 berkas di `docs/planning/v2/` | Lulus `29/29 PASS` lintas Windows & Linux (normalisasi `LF` / objek blob Git) |
+| [MANIFEST.archive.sha256](MANIFEST.archive.sha256) | Arsip checksum SHA-256 asli pra-integrasi Git (dari PR #62) | Bukti integritas sumber arsip asli (`27` berkas `LF` + `2` berkas `CRLF`) |
 | `baseline/` (4 dokumen) | [OBSERVATION-RESULTS.md](baseline/OBSERVATION-RESULTS.md) (`v0.1.1`), [FEATURE-INVENTORY.md](baseline/FEATURE-INVENTORY.md) (`v0.1.0`), [GAP-ANALYSIS.md](baseline/GAP-ANALYSIS.md) (`v0.2.0`), [DECISION-REGISTER.md](baseline/DECISION-REGISTER.md) (`v0.1.1`) | Identik *byte-for-byte* dengan arsip konsolidasi Batch A |
 | `prompts/` (23 prompt) | [B-01](prompts/B-01.md)–[B-13](prompts/B-13.md), [C-01](prompts/C-01.md)–[C-05](prompts/C-05.md), [D-01](prompts/D-01.md)–[D-05](prompts/D-05.md) | Seluruh 23 prompt v2.0 mandiri (*self-contained*), menggantikan library v1 |
 
@@ -78,3 +79,30 @@
 - Template laporan: [NON-CODING-REPORT.md](../../templates/NON-CODING-REPORT.md) (untuk paket perencanaan B–D / laporan non-coding) & [TASK-REPORT.md](../../templates/TASK-REPORT.md) (untuk WP implementasi coding)
 - Tracker tim (eksternal, tidak diubah otomatis): `HAHAHA` (`1D9luf6n2STOOsTSR3lOkdUTf2WmD4NPe7K51hcRqT9o`, tab `ROADMAP & TASK V2`, `PROMPT AI V2`, `V2 SIMPEL`)
 - Penyesuaian path terhadap `README-HANDOVER.md` arsip: `baseline/`, `prompts/`, `MASTER-RESUME-PROMPT.md`, dan `MANIFEST.sha256` dirujuk relatif di dalam `docs/planning/v2/`; dokumen tata kelola dirujuk relatif ke `../../../AGENTS.md`, `../../../PROGRESS.md`, `../../laporan/`, dan `../../templates/`.
+
+---
+
+## 6. Verifikasi Integritas & Manifest Lintas OS (Windows / Linux)
+
+1. **Penyebab Perbedaan Hash Working Tree:** Repository belum memakai `.gitattributes` khusus, sedangkan Git pada Windows umumnya memakai `core.autocrlf=true`. Akibatnya seluruh 29 berkas teks di indeks Git bertipe `i/lf`, namun saat *checkout* di Windows dikonversi ke `w/crlf`. Sementara itu, arsip sumber Batch A memiliki 27 berkas `LF` dan 2 berkas `CRLF` (`baseline/DECISION-REGISTER.md` dan `baseline/GAP-ANALYSIS.md`).
+2. **Pemisahan Manifest:**
+   - [MANIFEST.archive.sha256](MANIFEST.archive.sha256) menyimpan checksum asli sumber arsip/pra-Git (tetap dipertahankan tanpa diubah sebagai bukti integritas asli).
+   - [MANIFEST.sha256](MANIFEST.sha256) menyimpan checksum representasi Git kanonik (`LF`) untuk seluruh 29 berkas terintegrasi agar verifikasi deterministik menghasilkan `29/29 PASS` di Windows maupun Linux.
+3. **Metode Verifikasi Deterministik (Lintas OS):**
+   - **Linux / macOS / Git Bash:**
+     ```bash
+     cd docs/planning/v2 && while read -r h f; do actual=$(tr -d '\r' < "$f" | sha256sum | awk '{print $1}'); [ "$actual" = "$h" ] || echo "FAIL: $f"; done < MANIFEST.sha256
+     ```
+   - **Windows PowerShell (dari working tree dengan normalisasi `LF`, atau langsung dari objek blob Git `HEAD`):**
+     ```powershell
+     Push-Location docs/planning/v2
+     $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+     $sha = [System.Security.Cryptography.SHA256]::Create()
+     Get-Content MANIFEST.sha256 | ForEach-Object {
+       $h, $f = $_ -split '\s+', 2
+       $norm = ([System.IO.File]::ReadAllText((Resolve-Path $f.Trim())) -replace "`r`n", "`n")
+       $actual = ([BitConverter]::ToString($sha.ComputeHash($utf8NoBom.GetBytes($norm))) -replace '-', '').ToLower()
+       if ($actual -ne $h) { "FAIL: $f" }
+     }
+     Pop-Location
+     ```

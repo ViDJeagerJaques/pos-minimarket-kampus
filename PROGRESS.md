@@ -68,7 +68,7 @@
 
 | Work Package | Status Dilaporkan | Referensi | Catatan Verifikasi |
 | --- | --- | --- | --- |
-| `BATCH-H` (`H-01`..`H-08`) | **`DONE`** (PR #62 squash merged ke `master` @ `487839e3e9693136e0bb1e5ef7b7850d767a4e5e`) | [docs/laporan/BATCH-H.md](docs/laporan/BATCH-H.md) | `36` berkas terintegrasi, CI `ubuntu-latest` & `windows-latest` `PASS`, `H-08` `PASS` (12 kriteria), `REV-H-01`–`03` selesai. |
+| `BATCH-H` (`H-01`..`H-08`) | **`DONE`** (PR #62 squash merged ke `master` @ `487839e3e9693136e0bb1e5ef7b7850d767a4e5e`) | [docs/laporan/BATCH-H.md](docs/laporan/BATCH-H.md) | `36` berkas terintegrasi, CI `ubuntu-latest` & `windows-latest` `PASS`, `H-08` `PASS` (12 kriteria), `REV-H-01`–`03` selesai, serta manifest lintas OS `29/29 PASS` (`MANIFEST.sha256` + `MANIFEST.archive.sha256`). |
 | `V2-WP-001` | Dilaporkan selesai melalui PR #60 (`d9db43b` / `b05cae6`) | [TASKS.md](docs/product/TASKS.md) | Pembaruan 12 dokumen proyek; laporan formal terpisah `docs/laporan/V2-WP-001.md` belum tersedia di folder laporan. |
 
 ---
@@ -147,7 +147,8 @@ Sebelum mengambil atau melanjutkan pekerjaan apa pun, setiap AI agent (Antigravi
 
 | Tanggal | Aktivitas | Branch / SHA | Status |
 | --- | --- | --- | --- |
-| `2026-12-08` | PR #62 (`BATCH-H` `H-01`..`H-08` & `REV-H-01`–`03`) di-*squash merge* ke `master` (CI `ubuntu-latest` & `windows-latest` `PASS`); pembaruan status `BATCH-H -> DONE` dan penandaan pekerjaan berikutnya `B-01`. | `master` @ `487839e3...` / `docs/batch-h-done` | `DONE` (merged PR #62; status update via PR) |
+| `2026-12-08` | Finalisasi Batch H (PR #63): investigasi LF/CRLF (`core.autocrlf=true`, tanpa `.gitattributes`), pemisahan `MANIFEST.archive.sha256` & `MANIFEST.sha256` (`LF` kanonik), dokumentasi metode verifikasi di `docs/planning/v2/README.md` §6 (`29/29 PASS` lintas OS), dan penetapan status `BATCH-H -> DONE` (`B-01` berikutnya). | `docs/batch-h-done` (PR #63) | `DONE` (PR #63 siap merge) |
+| `2026-12-08` | PR #62 (`BATCH-H` `H-01`..`H-08` & `REV-H-01`–`03`) di-*squash merge* ke `master` (CI `ubuntu-latest` & `windows-latest` `PASS`); pembaruan status `BATCH-H -> DONE` dan penandaan pekerjaan berikutnya `B-01`. | `master` @ `487839e3...` / `docs/batch-h-done` | `DONE` (merged PR #62) |
 | `2026-12-08` | Batch H Final Remediation (`H-08` & `REV-H-01`–`03`): uji orientasi sesi baru `H-08` `PASS` (12 kriteria), remediasi `PROGRESS.md` (§8/§10), `BATCH-H.md` (§7), dan `AGENTS.md` (§2/§3 `DECISIONS` v0.2.3, `PRD` v0.4.0, `node:http` aktual), serta staging terkontrol 7 target pada `docs/agent-memory-workflow`. | `docs/agent-memory-workflow` (`91c5f038...`) | `DONE` (merged via PR #62) |
 | `2026-12-08` | Batch H Part 02 (`H-05`–`H-07`): integrasi 4 baseline Batch A + 23 master prompt v2.0 + `MASTER-RESUME-PROMPT.md` + `README.md` + `MANIFEST.sha256` (29 berkas) ke `docs/planning/v2/`, sinkronisasi `AGENTS.md` & `docs/HANDOVER.md`, serta pembaruan `PROGRESS.md` & `BATCH-H.md`. | `docs/agent-memory-workflow` (dari `09d990f5...`) | `REVIEW` (`H-08` belum dijalankan) |
 | `2026-12-08` | Batch H Part 01 (`H-01`..`H-04`): penyusunan `PROGRESS.md`, revisi `AGENTS.md`, `TASK-REPORT.md`, `docs/laporan/README.md`, dan `docs/laporan/BATCH-H.md`. | `docs/agent-memory-workflow` (dari `09d990f5...`) | `REVIEW` (menunggu review koordinator) |
