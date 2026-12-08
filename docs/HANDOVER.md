@@ -423,5 +423,15 @@ GLOBAL DOCUMENTATION INSTRUCTIONS dan teks terpisah PROMPT 07–12 tidak ditemuk
 | --- | --- | --- |
 | 0.1.0 | 3 Des 2026 | Panduan quick start, 18 template, workflow tracker dan validation register. |
 | 0.1.1 | 4 Des 2026 | Sinkronisasi TASKS v0.4.0, namespace paket dan prompt, 200 subtask legacy, workflow PR kecil dan validasi DAG. |
+| 0.1.2 | 8 Des 2026 | Sinkronisasi Batch H (`H-07`): integrasi `AGENTS.md` §16, `PROGRESS.md`, `docs/laporan/README.md`, `docs/templates/TASK-REPORT.md`, serta `docs/planning/v2/` (4 baseline Batch A + 23 master prompt v2.0). |
 
 Versi lama tetap tersedia pada permalink commit di References; tidak dihapus atau ditimpa pada repository.
+
+## 14. Addendum Batch H — Memori Persisten Agent & Library Perencanaan V2
+
+Sejak `Batch H` (`docs/agent-memory-workflow`), seluruh AI coding/planning agent wajib memadukan panduan ini dengan mekanisme kesinambungan lintas sesi berikut:
+
+- **Aturan Kerja & Checkpoint:** [AGENTS.md](../AGENTS.md) (§16 `A`–`G`) dan [PROGRESS.md](../PROGRESS.md) di root repository (dibaca wajib di awal sesi; diperbarui sebagai kandidat PR pada branch kerja masing-masing tanpa menimpa status anggota lain).
+- **Pelaporan & Bukti:** [docs/laporan/README.md](laporan/README.md), [TASK-REPORT.md](templates/TASK-REPORT.md) (*coding* -> `docs/laporan/V2-WP-XXX.md`), dan [NON-CODING-REPORT.md](templates/NON-CODING-REPORT.md) (*non-coding* / paket B–D -> `docs/laporan/<PAKET-ID>.md`).
+- **Library Perencanaan V2 Terintegrasi:** [docs/planning/v2/README.md](planning/v2/README.md), [MASTER-RESUME-PROMPT.md](planning/v2/MASTER-RESUME-PROMPT.md), `docs/planning/v2/baseline/` (4 dokumen konsolidasi Batch A), `docs/planning/v2/prompts/` (23 master prompt v2.0 `B-01`..`D-05`), dan [MANIFEST.sha256](planning/v2/MANIFEST.sha256).
+- **Batas Eksekusi:** Paket `B-01`..`D-05` merupakan pekerjaan perencanaan/dokumentasi, bukan izin coding otomatis semua WP; `C-05` wajib melakukan *preview* read-only sebelum perubahan tracker HAHAHA dengan izin terpisah. Jangan menyertakan `audit-input/`, `.ua/`, `dist-demo-release/`, `set-sandi-qa.mjs`, atau foto observasi mentah ke dalam commit Git.
