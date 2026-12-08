@@ -9,7 +9,7 @@ SAM MART POS V2 | Penerapan Pertama Workflow Laporan & Memori Persisten Agent
 - PIC: Koordinator (David) / AI Agent
 - Kategori: Non-Coding / Workflow, Dokumentasi Tata Kelola & Integrasi Perencanaan V2
 - Tanggal pengerjaan: 2026-12-08
-- Status hasil: `REVIEW` (`H-01`–`H-07` selesai, **`H-08` pengujian fungsional `PASS`**, remediasi `REV-H-01`–`03` selesai pada branch `docs/agent-memory-workflow`; menunggu persetujuan final koordinator & integrasi PR)
+- Status hasil: `DONE` (PR #62 di-*squash merge* ke `master` @ `487839e3e9693136e0bb1e5ef7b7850d767a4e5e` pada `2026-12-08`, dari commit PR `91c5f0388e66fc525dbac367923c637fb21af778`)
 
 ## 2. Tujuan dan ruang lingkup
 
@@ -52,6 +52,12 @@ Membangun mekanisme kesinambungan konteks dan pelaporan task yang agnostik terha
     - `REV-H-02`: Memperbarui §7 *Verifikasi manusia* di `BATCH-H.md` agar mencakup seluruh berkas hasil `H-01`–`H-08`.
     - `REV-H-03`: Memperbarui rujukan usang di `AGENTS.md` §2 & §3 (`DECISIONS.md` `v0.2.3`, `PRD.md` `v0.4.0`, dan implementasi aktual `node:http` vs rekomendasi arsitektur) tanpa menghapus aturan keselamatan/tata kelola.
 
+### Checkpoint 0.4.0 (Integrasi PR #62 ke `master` & Penetapan Status `DONE`)
+
+12. **Verifikasi & Squash Merge PR #62:** PR #62 (`docs/agent-memory-workflow`, HEAD `91c5f0388e66fc525dbac367923c637fb21af778`, `36` berkas) lulus pemeriksaan CI `test (ubuntu-latest)` (`PASS`, 36s) dan `test (windows-latest)` (`PASS`, 2m1s), lalu di-*squash merge* ke `master` menghasilkan commit **`487839e3e9693136e0bb1e5ef7b7850d767a4e5e`** (`2026-12-08T13:35:28Z`).
+13. **Verifikasi `master` & Rekonsiliasi Manifest Lintas OS (PR #63):** Seluruh `36` berkas Batch H terverifikasi ada di `master` (`36 checked, 0 missing`) tanpa menghapus berkas untracked lokal pengguna. Investigasi menunjukkan belum ada `.gitattributes`, sementara Git Windows memakai `core.autocrlf=true` (`i/lf` di indeks Git -> `w/crlf` di working tree Windows), sehingga hash mentah working tree hanya cocok `2/29` (`DECISION-REGISTER.md` & `GAP-ANALYSIS.md` `CRLF`) sedangkan objek blob `HEAD` cocok `27/29` (`LF`). Untuk menjaga bukti integritas arsip sekaligus verifikasi deterministik lintas Windows & Linux, manifest asli dipertahankan pada `docs/planning/v2/MANIFEST.archive.sha256`, `docs/planning/v2/MANIFEST.sha256` ditetapkan sebagai manifest representasi Git kanonik (`LF`), metode verifikasi didokumentasikan di `docs/planning/v2/README.md` §6, dan verifikasi ulang seluruh `29` berkas menghasilkan **`29/29 PASS, 0 FAIL`** tanpa mengubah substansi 4 dokumen baseline maupun 23 master prompt.
+14. **Pembaruan Status Akhir (`DONE`):** Menandai status `BATCH-H` menjadi **`DONE`** pada `PROGRESS.md` (`v0.4.0`) dan laporan ini (`0.4.0`) serta menetapkan **`B-01` (`PROJECT-CONTEXT.md`)** sebagai pekerjaan berikutnya yang siap ditugaskan melalui PR dokumentasi terpisah (`docs/batch-h-done`).
+
 Lingkungan:
 
 - Branch: `docs/agent-memory-workflow` (dibentuk dari `master`)
@@ -75,7 +81,7 @@ Seluruh 4 perubahan utama (`PROGRESS.md`, `AGENTS.md`, `docs/templates/TASK-REPO
 | Pengelolaan `docs/laporan/` | `README.md` dibuat, tanpa `docs/reports/`, tanpa 56 file kosong, MVP utuh | Sesuai syarat; 0 folder duplikat & 0 laporan fiktif | `PASS` |
 | Validitas seluruh tautan relatif baru | 100% tautan relatif mengarah ke berkas yang ada di repository | Diverifikasi dengan skrip pemeriksa tautan Markdown | `PASS` |
 | Verifikasi SHA-256 arsip v2.0 & 4 baseline | 30/30 `MANIFEST.sha256` arsip cocok; 4 baseline identik root `audit-input/` | 30/30 arsip cocok; 4 baseline identik *byte-for-byte* | `PASS` |
-| Integrasi `docs/planning/v2/` (4 baseline + 23 prompt + README + resume + manifest) | 29 berkas `.md` + `MANIFEST.sha256` baru tervalidasi | 29/29 berkas terverifikasi hash pada `docs/planning/v2/MANIFEST.sha256` | `PASS` |
+| Integrasi `docs/planning/v2/` (4 baseline + 23 prompt + README + resume + manifest) | 29 berkas `.md` + manifest deterministik tervalidasi lintas OS | `MANIFEST.archive.sha256` (asli) dipertahankan; `MANIFEST.sha256` (`LF` kanonik) lulus **`29/29 PASS, 0 FAIL`** lintas Windows/Linux | `PASS` |
 | Sinkronisasi `AGENTS.md` & `HANDOVER.md` (`H-07`) | Rujukan `docs/planning/v2/`, penamaan laporan B–D vs WP, & aturan `H` selaras | Keduanya diperbarui terarah tanpa mengubah ketentuan existing | `PASS` |
 | Tidak ada perubahan kode / DB / spreadsheet | 0 perubahan di `backend/`, `frontend/`, `desktop/`, `shared/`, DB, spreadsheet | Hanya file dokumentasi/template/planning di branch kerja | `PASS` |
 | Uji `H-08` (sesi agent baru tanpa konteks sebelumnya) | Agent memahami baseline, laporan, blocker, `B-01`, & tidak mengubah repo | **PASS (12 kriteria terpenuhi)** pada sesi Antigravity baru; memicu 3 temuan dokumentasi (`REV-H-01`–`03`) | `PASS` |
@@ -91,7 +97,7 @@ Seluruh 4 perubahan utama (`PROGRESS.md`, `AGENTS.md`, `docs/templates/TASK-REPO
 | 3 | [docs/templates/TASK-REPORT.md](../templates/TASK-REPORT.md) | Template laporan *coding task* (16 bagian) |
 | 4 | [docs/laporan/README.md](README.md) | Panduan pengelolaan folder laporan `docs/laporan/` |
 | 5 | [docs/HANDOVER.md](../HANDOVER.md) | Panduan serah terima dengan Addendum Batch H (`v0.1.2`) |
-| 6 | [docs/planning/v2/README.md](../planning/v2/README.md) & [MANIFEST.sha256](../planning/v2/MANIFEST.sha256) | Indeks & checksum 29 berkas terintegrasi (4 baseline + 23 prompt v2.0 + resume + README) |
+| 6 | [docs/planning/v2/README.md](../planning/v2/README.md), [MANIFEST.sha256](../planning/v2/MANIFEST.sha256), & [MANIFEST.archive.sha256](../planning/v2/MANIFEST.archive.sha256) | Indeks, dokumentasi verifikasi lintas OS (§6), checksum kanonik `LF` (`29/29 PASS`), & arsip checksum asli pra-Git |
 | 7 | `git diff --stat` & `git status --short` | Menunjukkan hanya file dokumentasi pada `docs/agent-memory-workflow` |
 
 ## 6. Temuan dan kendala
@@ -105,12 +111,12 @@ Seluruh 4 perubahan utama (`PROGRESS.md`, `AGENTS.md`, `docs/templates/TASK-REPO
 
 **Kesimpulan**
 
-Seluruh target **Batch H (`H-01`..`H-08` & remediasi `REV-H-01`–`03`)** telah terpenuhi pada branch `docs/agent-memory-workflow` dan siap untuk persetujuan final koordinator serta integrasi PR ke `master` (`REVIEW`). Belum ada commit, push, PR, atau merge yang dilakukan, dan **Batch B–D (`B-01`) belum dimulai**.
+Seluruh target **Batch H (`H-01`..`H-08` & remediasi `REV-H-01`–`03`)** telah **`DONE`** dan di-*squash merge* ke `master` melalui **PR #62** (`487839e3e9693136e0bb1e5ef7b7850d767a4e5e`, dari commit PR `91c5f0388e66fc525dbac367923c637fb21af778`). Seluruh `36` berkas Batch H telah tersedia di `master` dan **Batch B–D (`B-01`) belum dimulai**.
 
 **Tindak lanjut**
 
-1. Persetujuan final koordinator (David) dan *merge* PR branch `docs/agent-memory-workflow` ke `master`.
-2. Memulai paket perencanaan pertama **`B-01` (`PROJECT-CONTEXT.md`)** menggunakan [MASTER-RESUME-PROMPT.md](../planning/v2/MASTER-RESUME-PROMPT.md) dan [prompts/B-01.md](../planning/v2/prompts/B-01.md) setelah Batch H terintegrasi dan ditugaskan secara eksplisit.
+1. Review & merge PR pembaruan status `DONE` pada branch `docs/batch-h-done` ke `master`.
+2. Memulai paket perencanaan pertama **`B-01` (`PROJECT-CONTEXT.md`)** menggunakan [MASTER-RESUME-PROMPT.md](../planning/v2/MASTER-RESUME-PROMPT.md) dan [prompts/B-01.md](../planning/v2/prompts/B-01.md) setelah mendapat penugasan eksplisit.
 
 **Verifikasi manusia (`H-01`–`H-08`)**
 
@@ -132,3 +138,4 @@ Seluruh target **Batch H (`H-01`..`H-08` & remediasi `REV-H-01`–`03`)** telah 
 | `0.1.0` | `2026-12-08` | AI Agent (Batch H Part 01) | Penyusunan laporan pertama menggunakan workflow baru `H-01`..`H-04`. | `REVIEW` |
 | `0.2.0` | `2026-12-08` | AI Agent (Batch H Part 02) | Integrasi 4 baseline Batch A + 23 master prompt v2.0 (`docs/planning/v2/`), manifest baru, sinkronisasi `AGENTS.md` & `HANDOVER.md` (`H-05`–`H-07`). | `REVIEW` (`H-08` NOT RUN) |
 | `0.3.0` | `2026-12-08` | AI Agent (Final Remediation) | Pencatatan uji fungsional `H-08` (`PASS`), remediasi `REV-H-01`–`03`, serta persiapan staging terkontrol sebelum persetujuan final & PR. | `REVIEW` (siap integrasi PR) |
+| `0.4.0` | `2026-12-08` | AI Agent (Post-Merge Status Update) | Pencatatan hasil *squash merge* PR #62 ke `master` (`487839e3...`), verifikasi 36 file & manifest pasca-merge, serta penetapan status `DONE` & pekerjaan berikutnya `B-01`. | `DONE` |
