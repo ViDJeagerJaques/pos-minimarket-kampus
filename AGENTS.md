@@ -10,8 +10,8 @@ MVP melayani satu stasiun kasir dengan dua shift berurutan dalam satu aplikasi, 
 
 | Sumber | Gunakan untuk |
 | --- | --- |
-| [DECISIONS.md](docs/product/DECISIONS.md) v0.1.0 | Status, alasan, batas dan riwayat keputusan. Hormati keputusan `ACCEPTED` dalam cakupannya. |
-| [PRD.md](docs/product/PRD.md) v0.2.0 | Lingkup, alur, requirement `POS-*`, dan kriteria penerimaan `AC-*` di §5. |
+| [DECISIONS.md](docs/product/DECISIONS.md) v0.2.3 | Status, alasan, batas dan riwayat keputusan. Hormati keputusan `ACCEPTED` dalam cakupannya. |
+| [PRD.md](docs/product/PRD.md) v0.4.0 | Lingkup, alur, requirement `POS-*`, dan kriteria penerimaan `AC-*`. |
 | [CONTEXT.md](CONTEXT.md) v0.1.0 | Latar belakang, sumber kebutuhan awal, kendala dan pertanyaan lapangan. |
 | `AGENTS.md` dan dokumen teknis yang tersedia | Prosedur kerja agent dan detail implementasi sesuai dokumen produk. |
 
@@ -27,7 +27,7 @@ Baca versi aktif di repository dan periksa status keputusan sebelum memakai rinc
 | `SUPERSEDED` | Ikuti penggantinya pada cakupan yang dicatat dan pertahankan jejak historis. |
 | `REJECTED` | Keluarkan opsi dari implementasi. Tinjau ulang hanya lewat review dengan bukti baru. |
 
-P0 di PRD adalah target rilis draft. React/Vite/TypeScript dan Node.js/Express merupakan baseline usulan (DEC-010). Electron adalah kandidat wrapper (DEC-011) dan Supabase kandidat cloud fase lanjutan (DEC-020). SQLite lokal dan target desktop Windows berstatus `ACCEPTED` (DEC-004/005).
+P0 di PRD adalah target rilis draft. **Stack aktual terverifikasi:** React/Vite/TypeScript pada frontend, backend HTTP lokal memakai **native Node.js (`node:http`)** di `backend/src/http/app.ts` (sedangkan `DEC-010` sebelumnya mencatat `Express` sebagai usulan dan keputusan `DR-V2-001` merekomendasikan mempertahankan `node:http` hingga ada alasan teknis migrasi yang disetujui), Electron sebagai wrapper desktop (`DEC-011`), SQLite lokal sebagai database operasional (`DEC-004`, `ACCEPTED`), target distribusi desktop Windows `.exe` (`DEC-005`, `ACCEPTED`), serta Supabase kandidat cloud fase lanjutan (`DEC-020`).
 
 ## 4. Repository Structure and Ownership
 
@@ -84,7 +84,8 @@ Libatkan pemilik komponen terdampak saat mengubah skema, kontrak API, izin, atau
 - Jalankan pemeriksaan proyek dan skenario `AC-*` yang relevan melalui jalur yang dipakai pengguna. Gunakan database development terpisah dan data sintetis. Catat perintah atau langkah, lingkungan, hasil, dan bukti yang dapat diperiksa.
 - Pilih regresi berdasarkan risiko. Untuk akses, coba backend langsung dengan role atau kepemilikan yang salah. Untuk checkout dan stok, periksa data tersimpan setelah rollback, retry paralel, restart dan printer gagal. Untuk shift, uji pembukaan bersamaan, pemulihan shift aktif dan penutupan yang berbarengan dengan checkout.
 - Untuk perubahan offline, backup, restore, dan paket Windows, jalankan skenario terkait di PRD. Cantumkan perangkat yang dipakai dan bedakan simulasi dari uji di PC tujuan.
-- Tandai selesai bila perubahan berjalan melalui jalur normal, kriteria relevan terbukti, dan review yang diwajibkan sudah dipenuhi. Jika pengujian atau review wajib terhambat, catat hasil parsial, penyebab, dan langkah berikutnya. Kelulusan fixture pengembangan harus diikuti uji dengan SOP dan perangkat yang disahkan sebelum klaim siap pilot.
+- Sebelum mengakhiri pekerjaan, pastikan **laporan task** (`docs/laporan/V2-WP-XXX.md` atau laporan batch terkait) dan kandidat pembaruan **`PROGRESS.md`** telah diperbarui secara jujur.
+- Tandai selesai bila perubahan berjalan melalui jalur normal, kriteria relevan terbukti, laporan & checkpoint progres telah diperbarui, dan review yang diwajibkan sudah dipenuhi. Jika pengujian atau review wajib terhambat, catat hasil parsial, penyebab, dan langkah berikutnya. Kelulusan fixture pengembangan harus diikuti uji dengan SOP dan perangkat yang disahkan sebelum klaim siap pilot.
 
 ## 11. Git and Collaboration Rules
 
@@ -119,3 +120,93 @@ Libatkan pemilik komponen terdampak saat mengubah skema, kontrak API, izin, atau
 - **Ketertelusuran** — ID POS, AC, dan DEC yang relevan serta kriteria yang sudah atau belum terbukti.
 - **Verifikasi** — Perintah atau langkah yang benar-benar dijalankan, lingkungan, hasil lulus/gagal, serta uji yang belum dijalankan dan alasannya.
 - **Asumsi dan tindak lanjut** — Fixture, risiko, konflik sumber, keputusan terbuka, dan pekerjaan atau review yang masih diperlukan.
+
+## 16. Persistent Agent Memory & Task Reporting Workflow (Batch H)
+
+Aturan berikut wajib dipatuhi oleh semua AI agent (Antigravity, Codex, atau agent lainnya) agar kesinambungan konteks tetap terjaga lintas sesi dan lintas penyedia AI:
+
+### A. Session Initialization
+
+Sebelum mengerjakan task apa pun, agent wajib:
+1. Membaca `AGENTS.md`.
+2. Membaca `PROGRESS.md` di root repository.
+3. Memeriksa kondisi Git (`git status --short`, branch aktif, `git rev-parse HEAD` vs `origin/master`).
+4. Mengidentifikasi Task ID atau Work Package ID yang ditugaskan.
+5. Membaca spesifikasi pekerjaan terkait (mis. di [TASKS.md](docs/product/TASKS.md), kontrak terkait, atau [docs/planning/v2/README.md](docs/planning/v2/README.md) & [MASTER-RESUME-PROMPT.md](docs/planning/v2/MASTER-RESUME-PROMPT.md) untuk paket perencanaan B–D).
+6. Membaca laporan pekerjaan sebelumnya di `docs/laporan/` jika tersedia.
+7. Memeriksa dependensi paket, status keputusan di [DECISIONS.md](docs/product/DECISIONS.md), dan blocker relevan.
+8. Menentukan apakah pekerjaan aman dilanjutkan tanpa melanggar scope atau status `BLOCKED`/`DEFERRED`.
+
+*(Catatan efisiensi: agent tidak perlu membaca seluruh dokumentasi repository apabila tugas yang ditangani tidak membutuhkannya.)*
+
+### B. Task Execution Guardrails
+
+Selama eksekusi task, agent wajib:
+- Mempertahankan scope pekerjaan sesuai spesifikasi dan tidak memperluas scope diam-diam.
+- Mengikuti acceptance criteria dan menjaga integritas uang serta stok.
+- Menggunakan data sintetis untuk seluruh pengujian; dilarang memakai database produksi atau data pelanggan asli.
+- Mencatat setiap perubahan, keputusan, dan temuan secara transparan tanpa mengarang bukti pekerjaan atau hasil tes.
+- **Dilarang** otomatis mengambil task milik anggota lain atau memulai pekerjaan yang belum ditugaskan.
+
+### C. Mandatory Checkpoint
+
+Agent wajib memperbarui laporan task dan kandidat checkpoint `PROGRESS.md`:
+- Setelah menyelesaikan task.
+- Setelah menyelesaikan milestone penting di dalam task besar.
+- Ketika pekerjaan terhambat oleh blocker atau keputusan terbuka.
+- Sebelum mengakhiri sesi secara normal.
+- Sebelum menyerahkan pekerjaan (*handover*) kepada agent atau anggota lain.
+- Ketika pekerjaan belum selesai tetapi sesi harus dihentikan (mis. batas kuota/waktu).
+
+Gunakan checkpoint bertahap agar konteks tidak hilang ketika batas penggunaan AI tercapai atau sesi terputus.
+
+### D. Completion Reporting
+
+Setiap task harus menghasilkan laporan di `docs/laporan/` (menggunakan [docs/templates/TASK-REPORT.md](docs/templates/TASK-REPORT.md) untuk *coding* atau [docs/templates/NON-CODING-REPORT.md](docs/templates/NON-CODING-REPORT.md) untuk *non-coding* sesuai panduan [docs/laporan/README.md](docs/laporan/README.md)) dengan penamaan `docs/laporan/V2-WP-XXX.md` untuk Work Package atau `docs/laporan/<PAKET-ID>.md` untuk paket perencanaan B–D/batch, yang minimal mencatat:
+- Task ID / Work Package ID, PIC, branch, dan commit baseline.
+- Pekerjaan aktual, file terdampak, dan pemenuhan acceptance criteria.
+- Pengujian aktual (command, expected, actual, status) dan bukti pekerjaan.
+- Temuan, asumsi, blocker, serta instruksi pekerjaan berikutnya.
+
+### E. Status Governance
+
+Gunakan status pengerjaan baku berikut dan pisahkan dari kolom readiness (`READY`, `CONDITIONAL`, `BLOCKED`, `DEFERRED`) pada `TASKS.md`:
+
+| Status Kerja | Makna |
+| --- | --- |
+| `NOT STARTED` | Belum mulai dikerjakan |
+| `IN PROGRESS` | Sedang dikerjakan pada branch aktif |
+| `PARTIAL` | Sebagian pekerjaan selesai, sesi/milestone berhenti atau tertahan sebagian |
+| `BLOCKED` | Terhenti oleh blocker teknis, kontrak, atau keputusan bisnis |
+| `REVIEW` | Pekerjaan & pengujian relevan selesai oleh agent/PIC; menunggu review |
+| `CHANGES REQUESTED` | Reviewer meminta perbaikan sebelum diterima |
+| `DONE` | Diterima reviewer dan seluruh Definition of Done terpenuhi |
+| `DEFERRED` | Ditunda secara eksplisit berdasarkan keputusan scope |
+
+- **Jangan** menandai `DONE` hanya karena kode atau laporan berhasil dibuat; agent menandai **`REVIEW`** setelah pekerjaan & uji relevan selesai, sedangkan **`DONE`** memerlukan penerimaan reviewer dan pemenuhan Definition of Done.
+
+### F. Parallel Development Safety
+
+Proyek dikerjakan empat anggota pada branch terpisah. Setiap agent wajib:
+- Hanya memperbarui laporan pekerjaan (`docs/laporan/V2-WP-XXX.md`) yang menjadi tanggung jawabnya.
+- Tidak menimpa status pekerjaan anggota lain.
+- Mencatat perubahan `PROGRESS.md` pada branch kerja masing-masing sebagai **kandidat pembaruan** (bukan menimpa langsung di `master`).
+- Mempertahankan checkpoint pekerjaan anggota lain saat menyelesaikan *merge conflict*.
+- Koordinator merekonsiliasi `PROGRESS.md` pada `master` melalui proses review integrasi. Perubahan langsung di `master` tidak diperbolehkan.
+
+### G. Source of Truth Division
+
+| Sumber | Peran Resmi |
+| --- | --- |
+| `AGENTS.md` | Aturan kerja AI coding agent |
+| `PROGRESS.md` | Checkpoint dan kesinambungan konteks lintas sesi |
+| [TASKS.md](docs/product/TASKS.md) | Kontrak, AC, dan spesifikasi paket pekerjaan |
+| [DECISIONS.md](docs/product/DECISIONS.md) | Register keputusan yang berlaku |
+| [ROADMAP.md](docs/product/ROADMAP.md) | Arah dan fase pengembangan |
+| [HANDOVER.md](docs/HANDOVER.md) | Panduan serah terima dan perintah operasional |
+| `docs/laporan/` | Laporan resmi dan bukti pekerjaan |
+| [docs/planning/v2/](docs/planning/v2/README.md) | Baseline Batch A (`baseline/`), 23 master prompt v2.0 (`prompts/`), `MASTER-RESUME-PROMPT.md`, & `MANIFEST.sha256` |
+| Spreadsheet HAHAHA (eksternal) | Monitoring harian tim |
+| Git dan Pull Request | Bukti perubahan kode dan dokumen aktual |
+
+Apabila terjadi konflik antar-sumber, jangan menimpa sumber secara diam-diam; catat konflik, baseline, bukti, dan pemilik keputusannya.
