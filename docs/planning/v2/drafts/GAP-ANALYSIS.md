@@ -92,9 +92,9 @@ Audit terhadap [`ARCHITECTURE.md`](ARCHITECTURE.md) (`B-07`) dan [`AUTHORIZATION
 
 ## 8. Reliability / Hardware / Performance
 
-- **Skalabilitas & Performa (`GAP-V2-002` — `OPEN` / `HIGH`):** `ProductsPage.tsx` memuat penuh katalog secara berulang (`limit=100`), `listProducts` memakai `LIKE '%query%'` + subquery, dan `getDailyReport` memakai `LIMIT 101` + N+1 query (`GAP-V2-003`). Benchmark target `50.000`–`100.000` SKU, `200.000` barcode, `5.000.000` baris transaksi berstatus **`NOT RUN`** (`scripts/task-031_catalog_bench.mjs` baru `1.000` SKU).
+- **Skalabilitas & Performa (`GAP-V2-002` — `OPEN` / `HIGH`):** `ProductsPage.tsx` memuat penuh katalog secara berulang (`limit=100`), `listProducts` memakai `LIKE '%query%'` + subquery, dan `getDailyReport` memakai `LIMIT 101` + N+1 query. Benchmark target `50.000`–`100.000` SKU, `200.000` barcode, `5.000.000` baris transaksi berstatus **`NOT RUN`** (`scripts/task-031_catalog_bench.mjs` baru `1.000` SKU).
 - **Close Guard & Graceful Shutdown (`GAP-V2-004` — `OPEN` / `CRITICAL`):** Belum ada guard penutupan aplikasi Electron (`before-quit`) saat checkout/cetak/sync/opname berjalan, maupun penyimpanan draft pra-prepare tahan *crash*.
-- **Backup, Restore, & BCP/DRP (`GAP-V2-012` — `OPEN` / `CRITICAL`):** `VACUUM INTO` & `restoreBackupToTestCopy` tersedia untuk `11` tabel awal (`GAP-V2-006` perlu cakupan penuh tabel V2), namun belum ada jadwal otomatis, salinan eksternal otomatis, restore operasional teruji, maupun dokumen BCP/DRP/RPO/RTO (`REL-17` `NOT RUN`).
+- **Backup, Restore, & BCP/DRP (`GAP-V2-012`, `GAP-V2-017` — `OPEN` / `CRITICAL`/`HIGH`):** `VACUUM INTO` & `restoreBackupToTestCopy` tersedia untuk `11` tabel awal (`GAP-V2-017` perlu cakupan penuh tabel V2), namun belum ada jadwal otomatis, salinan eksternal otomatis, restore operasional teruji, maupun dokumen BCP/DRP/RPO/RTO (`REL-17` `NOT RUN`).
 - **Hardware & Migrasi:** Scanner USB HID, printer ESC/POS fisik, cash drawer (`VAL-04`), sampel RitelTeam (`VAL-03`), UAT (`REL-24`), & pilot (`REL-25`) seluruhnya **`NOT RUN`**.
 
 ## 9. Sync / DCC / Update
@@ -136,23 +136,24 @@ Seluruh **`16` gap baru (`GAP-V2-001`..`GAP-V2-016`)** dipertahankan dengan pemi
 | Gap ID | Ringkasan Celah | Severity | Status | INV / Sumber Terkait | Gate & Tindak Lanjut |
 | --- | --- | --- | --- | --- | --- |
 | `GAP-V2-001` | Ketidaksesuaian harga UI vs backend (diskon, promo, poin DEMO) | `CRITICAL` | **`OPEN`** | `INV-DOM03-005/007`, `INV-DOM08-006`, `GAP-019/042` | `M-DEMO` (mitigasi + regression test) & `M-PROD-CORE` (pricing engine backend) |
-| `GAP-V2-002` | Bottleneck performa katalog penuh & query non-indeks (50k–100k SKU) | `HIGH` | `OPEN` | `INV-DOM02-010`, `INV-DOM16-011`, `ProductsPage.tsx` | `M-PROD-CORE` (`task-031` 50k/100k benchmark) |
-| `GAP-V2-003` | `getDailyReport` memakai `LIMIT 101` & N+1 query | `HIGH` | `OPEN` | `INV-DOM13-002`, `reports/service.ts` | `M-PROD-CORE` (agregasi SQL penuh) |
+| `GAP-V2-002` | Bottleneck performa katalog penuh, query non-indeks (50k–100k SKU), & `getDailyReport` `LIMIT 101` + N+1 | `HIGH` | `OPEN` | `INV-DOM02-010`, `INV-DOM13-002/011`, `INV-DOM19-001..004`, `ProductsPage.tsx`, `reports/service.ts` | `M-PROD-CORE` (`task-031` 50k/100k benchmark & agregasi SQL penuh) |
+| `GAP-V2-003` | Asumsi *single-payment* (`LIMIT 1` / `MIN(id)`) pada `checkout/service.ts`, `print/service.ts`, & `reports/service.ts` | `HIGH` | `OPEN` | `INV-DOM08-011/013/018`, `INV-DOM11-006`, `INV-DOM13-002/014`, `DR-V2-005` | `M-PROD-CORE` (refaktor agregasi `1:N` `payments` sebelum split payment & rekonsiliasi keuangan) |
 | `GAP-V2-004` | Tidak ada close guard (`before-quit`) & graceful shutdown saat proses kritis | `CRITICAL` | **`OPEN`** | `INV-DOM16-009`, `DR-V2-006`, `V2-WP-053` | `M-PROD-CORE` (close guard, recovery attempt/draft, uji power-off) |
 | `GAP-V2-005` | Belum ada `SYSTEM_ADMIN`, `STOCK_CREW`, emergency recovery, & audit pemeliharaan | `HIGH` | `OPEN` | `INV-DOM01-002/003`, `INV-DOM17-001..005`, §11.5 | `M-PROD-CORE` (`BIZ-21`; recovery wajib siap sebelum produksi) |
-| `GAP-V2-006` | `restoreBackupToTestCopy` & cakupan tabel V2 baru pada backup/restore | `HIGH` | `OPEN` | `INV-DOM16-006/007`, `GAP-096/100` | `M-PROD-CORE` (restore operasional + verifikasi penuh seluruh tabel) |
+| `GAP-V2-006` | Belum ada registrasi instalasi unik, kredensial perangkat, portal DCC, & validasi `ToS Rp0` | `MEDIUM` | `OPEN` | `INV-DOM01-012`, `INV-DOM20-005..007`, `DR-V2-022` | `M-COMM` (diagnostik dasar kandidat `M-PROD-CORE`, `REV-A04-03`) |
 | `GAP-V2-007` | Updater tidak bertanda tangan (`signExecutable: false`) & tanpa rollback otomatis | `HIGH` | `OPEN` | `INV-DOM16-010`, `desktop/package.json` | `M-PROD-CORE` / `M-COMM` |
-| `GAP-V2-008` | Tidak ada hierarki departemen (`OBS2-015`), hanya kategori datar | `MEDIUM` | `OPEN` | `INV-DOM02-002`, `OBS2-015`, `VAL-07` | `M-PROD-DOC` (konfirmasi kebutuhan pengelola) |
-| `GAP-V2-009` | Laporan pembelian/mutasi nilai beli belum lengkap (`OBS1-012..014`, `OBS2-010`) | `MEDIUM` | `OPEN` | `INV-DOM05-004/009`, `INV-DOM13-004` | `M-PROD-CORE` / `VAL-07` |
-| `GAP-V2-010` | Audit log belum append-only & belum bebas celah mutasi | `HIGH` | `OPEN` | `INV-DOM06-003`, `INV-DOM16-003` | `M-PROD-CORE` |
-| `GAP-V2-011` | Belum ada komponen registrasi perangkat, portal teknis DCC, & validasi `ToS Rp0` | `MEDIUM` | `OPEN` | `INV-DOM20-001..008` | `M-COMM` (diagnostik dasar kandidat `M-PROD-CORE`, `REV-A04-03`) |
+| `GAP-V2-008` | Tidak ada hierarki departemen (`OBS2-015`), hanya kategori datar, & endpoint rename kategori/supplier | `MEDIUM` | `OPEN` | `INV-DOM02-002`, `INV-DOM04-001`, `OBS2-015`, `VAL-07` | `M-PROD-DOC` (konfirmasi kebutuhan pengelola) |
+| `GAP-V2-009` | Modul pengadaan/penerimaan (`supplier_id` FK, `unit_cost_rp`, faktur, tempo `WP-055`, konsinyasi `WP-054`, laporan pembelian `OBS1-012..014`, `OBS2-010`) | `HIGH` | `OPEN` | `INV-DOM05-004..009`, `INV-DOM11-008`, `INV-DOM13-004/005`, `DR-V2-014` | `M-PROD-CORE` / `M-PROD-DOC` (`U-09` konfirmasi tempo/konsinyasi & `VAL-07`) |
+| `GAP-V2-010` | Audit log belum append-only & belum ada API/UI penelusuran; laporan penjualan/QRIS masih `LIMIT 100/101` | `MEDIUM` | `OPEN` | `INV-DOM01-008`, `INV-DOM06-003`, `INV-DOM13-002/007/009`, `INV-DOM16-003` | `M-PROD-CORE` |
+| `GAP-V2-011` | Antrean `sheetsSync.ts#drainQueue` tersumbat error permanen (`SALE_CONFLICT`, `NAMESPACE_MISMATCH`, `REJECTED`), `sheetsReceiver.gs` O(N), & log/ack belum dirotasi | `HIGH` | `OPEN` | `INV-DOM17-001/002/007`, `INV-DOM20-002/003`, `DR-V2-030` | `M-PROD-CORE` / `M-DEMO` (`V2-WP-007`: `sync_outbox` + *dead-letter* & rotasi log) |
 | `GAP-V2-012` | Belum ada BCP/DRP, target RPO/RTO, petugas cadangan, & drill pemulihan | `CRITICAL` | **`OPEN`** | `INV-DOM16-012`, `ADD-026`, §11.5 | `M-PROD-GO` (wajib siap sebelum produksi) |
-| `GAP-V2-013` | Format struk & label rak/harga hardcoded DEMO; driver printer/drawer fisik belum diuji | `MEDIUM` | `OPEN` | `INV-DOM15-002..005`, `receipt.ts`, `VAL-04` | `M-PROD-CORE` / `M-PROD-GO` |
-| `GAP-V2-014` | Manajemen shortcut keyboard & preferensi kasir masih parsial | `LOW` | `OPEN` | `INV-DOM15-007`, `CashierPage.tsx` | `Post-Launch` / `M-PROD-CORE` |
-| `GAP-V2-015` | Tidak ada dukungan tempo supplier (`WP-055`) & konsinyasi (`WP-054`) | `HIGH` | `OPEN` | `INV-DOM05-006/007`, `INV-DOM11-001..006` | `M-PROD-DOC` (`U-09` konfirmasi wajib Hari-1 vs tunda) |
+| `GAP-V2-013` | Format struk & label rak/harga hardcoded DEMO; driver printer/drawer fisik belum diuji | `LOW` | `OPEN` | `INV-DOM15-002..005`, `receipt.ts`, `VAL-04` | `M-PROD-CORE` / `M-PROD-GO` |
+| `GAP-V2-014` | Manajemen shortcut keyboard & draft keranjang pra-prepare (`App.tsx`) masih di memori React | `MEDIUM` | `OPEN` | `INV-DOM08-004/017`, `INV-DOM15-007`, `INV-DOM16-001`, `CashierPage.tsx` | `M-PROD-CORE` / `Post-Launch` |
+| `GAP-V2-015` | Kontrol akses & keamanan lokal (`loginRateLimiter.ts` in-memory, `ADMIN` `GET /checkouts/:attemptKey` `CF-05`, NTFS ACL Windows, `npm audit`) | `MEDIUM` | `OPEN` | `INV-DOM01-006/009`, `INV-DOM19-006` | `M-PROD-CORE` (rate limiter persisten, scoping read `CF-05`, audit ACL & dependensi) |
 | `GAP-V2-016` | Induk gabungan Pareto & Multi-Outlet (dipertahankan sebagai parent ID; lihat `016A`/`016B`) | `MIXED` | `OPEN` | `INV-DOM07-001..005`, `INV-DOM14-001..004` | Dipisah ke `GAP-V2-016A` & `GAP-V2-016B` (`REV-A03-02/09`) |
 | `GAP-V2-016A` | Sub-disposisi `GAP-V2-016`: Analitik Pareto / ABC & Last Pareto (`U-16`) | `MEDIUM` | `OPEN` | `INV-DOM14-001..004`, `DR-V2-027` | `Post-Launch` / `M-PROD-CORE` (menunggu rumus resmi pengelola) |
 | `GAP-V2-016B` | Sub-disposisi `GAP-V2-016`: Multi-outlet, transfer antar-toko, & konsolidasi | `LOW` (Hari-1) / `HIGH` (`M-COMM`) | `OPEN` (`DEFERRED` Hari-1) | `INV-DOM07-001..005`, `DR-V2-028` | `M-COMM` / `FUTURE` (tidak masuk baseline 1 PC kasir UMRI) |
+| `GAP-V2-017` | *Split-out* pasca-`B-06`: `REQUIRED_BACKUP_TABLES` baru mencakup `11` tabel & `restoreBackupToTestCopy` belum mencakup tabel V2 / restore operasional | `HIGH` | `OPEN` | `INV-DOM16-006/007`, `GAP-096/100`, `backup/service.ts` | `M-PROD-CORE` (perluasan daftar tabel V2 + restore operasional §11.5) |
 
 ## 13. Review Finding Disposition
 
@@ -204,16 +205,16 @@ Rekonsiliasi artefak `A-01`: **`114 OBS`**, **`86 F`** (termasuk `F55` & `F69` y
 | --- | --- | --- | --- | --- |
 | `RSK-01` | Selisih tagihan UI vs backend | `GAP-V2-001`, `GAP-019`, `GAP-042` | Kerugian finansial / komplain pelanggan | `OPEN` — mitigasi demo & engine backend belum terbukti |
 | `RSK-02` | Korupsi draft/state saat tutup paksa | `GAP-V2-004`, `GAP-V2-012` | Transaksi menggantung, stok tak sinkron | `OPEN` — close guard & uji power-off `NOT RUN` |
-| `RSK-03` | Kegagalan pemulihan DB / BCP | `GAP-V2-006`, `GAP-V2-012` | Henti operasional toko pasca-insiden | `OPEN` — restore operasional & SOP darurat `NOT RUN` |
-| `RSK-04` | Race condition Excel sync | `GAP-083` | Data ekspor korup / terlewat | `OPEN` — perbaikan & uji lock `NOT RUN` |
-| `RSK-05` | Degradasi skala 50k+ SKU | `GAP-V2-002`, `GAP-V2-003` | Kasir/katalog lambat saat beban penuh | `OPEN` — benchmark 50k/100k `NOT RUN` |
-| `RSK-06` | Ketidakpastian ToS `Rp0` & updater | `GAP-V2-007`, `GAP-V2-011` | Gangguan monitoring/update komersial | `OPEN` — validasi ToS & signing tertunda |
+| `RSK-03` | Kegagalan pemulihan DB / BCP | `GAP-V2-012`, `GAP-V2-017` | Henti operasional toko pasca-insiden | `OPEN` — restore operasional & SOP darurat `NOT RUN` |
+| `RSK-04` | Race condition Excel sync & antrean Sheets | `GAP-083`, `GAP-V2-011` | Data ekspor korup / terlewat / tersumbat | `OPEN` — perbaikan, *dead-letter*, & uji lock `NOT RUN` |
+| `RSK-05` | Degradasi skala 50k+ SKU & rekonsiliasi 1:N | `GAP-V2-002`, `GAP-V2-003` | Kasir/katalog lambat atau pembayaran ke-2 hilang | `OPEN` — benchmark 50k/100k & refaktor `LIMIT 1` `NOT RUN` |
+| `RSK-06` | Ketidakpastian ToS `Rp0` & updater | `GAP-V2-006`, `GAP-V2-007` | Gangguan monitoring/update komersial | `OPEN` — validasi ToS & signing tertunda |
 
 ## 16. WP Crosswalk
 
-Crosswalk dari **`123` parent gap (`107` historis + `16` `GAP-V2`)** menuju **`52` WP repository (`V2-WP-001`..`052`)** dan **`4` kandidat spreadsheet (`V2-WP-053`..`056`)** dirinci operasionalnya di [`TASKS.md`](TASKS.md) (`B-10`) dan akan dikonsolidasikan final pada **Batch `C-01..03`**:
+Crosswalk dari **`123` parent gap (`107` historis + `16` `GAP-V2`) + `GAP-V2-017`** menuju **`52` WP repository (`V2-WP-001`..`052`)** dan **`4` kandidat spreadsheet (`V2-WP-053`..`056`)** dirinci operasionalnya di [`TASKS.md`](TASKS.md) (`B-10`) dan akan dikonsolidasikan final pada **Batch `C-01..03`**:
 - `V2-WP-053` (close guard & shutdown) → terikat ke `GAP-V2-004` (`M-PROD-CORE`, prioritas tinggi).
-- `V2-WP-054` (evaluasi konsinyasi) & `V2-WP-055` (pembelian tempo & utang supplier) → terikat ke `GAP-V2-015` (`U-09`, menunggu keputusan Hari-1).
+- `V2-WP-054` (evaluasi konsinyasi) & `V2-WP-055` (pembelian tempo & utang supplier) → terikat ke `GAP-V2-009` (`U-09`, menunggu keputusan Hari-1).
 - `V2-WP-056` (akses tulis Manajer) → **ditahan/ditolak** sesuai `CT-04` (`B-08`).
 
 ## 17. Release Readiness
@@ -221,14 +222,14 @@ Crosswalk dari **`123` parent gap (`107` historis + `16` `GAP-V2`)** menuju **`5
 | Release Target | Status Saat Ini | Syarat / Blocker Terbuka |
 | --- | --- | --- |
 | **Demo Sandbox** (target historis 14 Des 2026) | **`CONDITIONAL`** | Wajib menutup/memitigasi `GAP-V2-001` + regression test, serta menjaga isolasi sandbox (`8/8 PASS`). |
-| **Production Go-Live** (target bersyarat Jan 2027) | **`FAIL`** | Terblokir oleh `GAP-V2-001`, `GAP-V2-002/003`, `GAP-V2-004`, `GAP-V2-005/006`, `GAP-V2-012` (§11.5 pemulihan wajib siap), `GAP-083`, `14 BIZ + 8 VAL` Hari-1, `VAL-03/04` migrasi & perangkat, serta `REL-01..25` (`UAT` & `pilot`). |
-| **Commercial Release** | **`FAIL`** | Terblokir seluruh syarat produksi ditambah `GAP-V2-007` (signing & updater), `GAP-V2-011` (`ToS Rp0` & Support Bundle komprehensif), serta `GAP-V2-016B` (multi-outlet). |
+| **Production Go-Live** (target bersyarat Jan 2027) | **`FAIL`** | Terblokir oleh `GAP-V2-001`, `GAP-V2-002/003`, `GAP-V2-004`, `GAP-V2-005/015/017`, `GAP-V2-011/012` (§11.5 pemulihan wajib siap), `GAP-083`, `14 BIZ + 8 VAL` Hari-1, `VAL-03/04` migrasi & perangkat, serta `REL-01..25` (`UAT` & `pilot`). |
+| **Commercial Release** | **`FAIL`** | Terblokir seluruh syarat produksi ditambah `GAP-V2-006` (`ToS Rp0` & Support Bundle komprehensif), `GAP-V2-007` (signing & updater), serta `GAP-V2-016B` (multi-outlet). |
 
 ## 18. Remediation Strategy
 
 Urutan remediasi disusun berdasarkan **integritas uang, stok, & keselamatan data** (bukan mengejar tanggal dengan menurunkan standar):
-1. **Gelombang 1 (Demo & Harga):** Tutup konflik `GAP-V2-001` (UI/backend konsisten + regression test) dan stabilkan `GAP-083` (Excel sync lock).
-2. **Gelombang 2 (Keselamatan Data & Pemulihan §11.5):** Implementasi `GAP-V2-004` (close guard & graceful shutdown), `GAP-V2-005` (`SYSTEM_ADMIN` & emergency recovery), `GAP-V2-006` (backup/restore penuh), dan `GAP-V2-012` (SOP BCP/DRP & drill restore).
+1. **Gelombang 1 (Demo & Harga):** Tutup konflik `GAP-V2-001` (UI/backend konsisten + regression test) dan stabilkan `GAP-083` (Excel sync lock) & `GAP-V2-011` (outbox dead-letter).
+2. **Gelombang 2 (Keselamatan Data & Pemulihan §11.5):** Implementasi `GAP-V2-004` (close guard & graceful shutdown), `GAP-V2-005` (`SYSTEM_ADMIN` & emergency recovery), `GAP-V2-015` (keamanan akses lokal), `GAP-V2-017` (backup/restore penuh V2), dan `GAP-V2-012` (SOP BCP/DRP & drill restore).
 3. **Gelombang 3 (Skala, Keuangan Hari-1, & Validasi Lapangan):** Optimasi `GAP-V2-002/003` + benchmark 50k/100k SKU, fitur keuangan yang disahkan pengelola (`BIZ-01..25`), migrasi sampel RitelTeam (`VAL-03`), uji hardware fisik (`VAL-04`), UAT (`REL-24`), dan pilot (`REL-25`).
 
 ## 19. Limitations

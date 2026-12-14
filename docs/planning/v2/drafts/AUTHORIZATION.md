@@ -148,7 +148,7 @@ Mempertahankan **27 skenario existing `AUTH-01`..`AUTH-10` dan `AUTH-V2-01`..`AU
 
 | Test ID | Skenario Negatif / Positif | Hasil Diharapkan (`NOT RUN`) |
 | --- | --- | --- |
-| `AUTH-01`..`AUTH-10` | Login offline, bypass role kasir, lintas owner shift, replay token, restart, deaktivasi, admin checkout, spoof QRIS, audit tanpa secret, concurrent shift | Ditolak `401`/`403` tanpa mutasi atau bocor data (`v0.3.0` §9) |
+| `AUTH-01`..`AUTH-10` | Positif: `AUTH-01` (login user aktif valid) & `AUTH-10` (pembukaan 1 shift pertama). Negatif: bypass role kasir, lintas owner shift, replay token, restart, deaktivasi, admin checkout, spoof QRIS, audit tanpa secret, concurrent shift ke-2 | `AUTH-01` & pembukaan 1 shift pertama diizinkan; seluruh kasus negatif (termasuk pembukaan shift paralel ke-2) ditolak `401`/`403`/`409` tanpa mutasi atau bocor data (`v0.3.0` §9) |
 | `AUTH-V2-01`..`AUTH-V2-17` | Tanpa token, `STOCK_CREW` pra-approval, kru stok akses kasir, approval stale/self-approval, replay payload beda, diskon di atas batas, Owner akses dataset Manajer, remote write (`V2-WP-056`), IPC/path traversal, sandbox `REAL`, backup korup, Excel TOCTOU, reset sandi `CF-13`, redaksi audit, member/cash/refund | Seluruh akses tak sah ditolak `401`/`403`/`409` tanpa mutasi (`v0.3.0` §9) |
 | `AUTH-V2-18` | `SYSTEM_ADMIN` mencoba `POST /checkouts/commit`, `POST /inventory/adjustments`, atau edit `sales`/`payments` | Ditolak `403 Forbidden`; 0 mutasi pada tabel uang/stok |
 | `AUTH-V2-19` | Replay `emergency_recovery_tokens` yang sudah dipakai, kedaluwarsa, atau dicabut; atau uji login tanpa token recovery | Ditolak `401`/`403` dan tercatat di log keamanan; tidak ada backdoor |

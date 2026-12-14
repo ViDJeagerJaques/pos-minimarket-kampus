@@ -177,7 +177,10 @@ Sebuah WP berstatus `DONE` hanya jika: (1) seluruh AC terpenuhi, (2) uji unit/in
 | `GAP-V2-004` | Close guard & graceful shutdown | `V2-WP-053` (`DR-V2-006`) | `M-PROD-CORE` |
 | `GAP-V2-005`, `ADD-017/026` | `SYSTEM_ADMIN`, Control Center, & recovery darurat §11.5 | `V2-WP-013`, `015`, `CAND-WP-SYSADMIN-REC` (`DR-V2-019/020`) | `M-PROD-CORE` (recovery) / `CONDITIONAL` (`SYSTEM_ADMIN`) |
 | `GAP-V2-006`, `ADD-023` | Developer Control Center Rp0 | `CAND-WP-DCC` (`DR-V2-022`) | `M-COMM` |
+| `GAP-V2-011`, `DR-V2-030` | Antrean `sheetsSync.ts` tersumbat & rotasi log/ack | `V2-WP-007` | `M-PROD-CORE` / `M-DEMO` |
 | `GAP-V2-012`, `ADD-024/025/029/030` | BCP, DRP, restore operasional, teknisi cadangan §11.5 | `V2-WP-005`, `049`, `051`, `CAND-WP-BCP-DRP` (`DR-V2-024`) | `M-PROD-GO` |
+| `GAP-V2-015`, `CF-05` | Kontrol akses lokal, rate limiter persisten, NTFS ACL, `npm audit` | `V2-WP-013`, `015` | `M-PROD-CORE` |
+| `GAP-V2-017` | Perluasan `REQUIRED_BACKUP_TABLES` (11 → seluruh tabel V2) & restore | `V2-WP-005`, `CAND-WP-BCP-DRP` | `M-PROD-CORE` |
 | `GAP-083` | Excel TOCTOU `excelSync.ts` | `V2-WP-006` (`DR-V2-007`) | `M-DEMO` & `M-PROD-GO` |
 | `ADD-001..030` | Seluruh 30 `ADD` A-02/A-04 | Terpetakan eksplisit pada `FEATURES.md` §9.1 & WP di §4/§5 | Sesuai `A-04` §16 |
 
@@ -201,8 +204,8 @@ Seluruh `BIZ-01..25`, `VAL-01..09`, `A-B04-35..43` (termasuk `BIZ-21` pengesahan
 | §1 Document Control | Metadata `v0.4.0` | **Diganti draf ini** | §1 Document Control | Versi diperbarui ke `0.5.0-DRAFT`, baseline `01b3e0a`/`09d990f`. |
 | §2 Prinsip dan kondisi existing | Prinsip backlog & batasan | **Diganti draf ini** | §2 & §7 | Diperluas dengan pemisahan Batch B–D/H dan aturan `Contract -> DB/BE -> FE -> QA`. |
 | §3 Backlog utama | Tabel ringkasan 52 `V2-WP-001..052` | **Diganti draf ini** | §4 & §5 | Seluruh 52 WP dipertahankan + ditambah `V2-WP-053..056` & 4 kandidat baru Batch C. |
-| §4 Spesifikasi paket dan subtask | Rincian 52 WP & `V2-TASK-001..200` | **Dipertahankan** (dirujuk & diperbarui di C-01) | §3 & §6 | Detail 52 kartu WP & 200 subtask dipertahankan utuh di `v0.4.0` sampai `C-01` mengonsolidasi versi final. |
-| §5 Pemetaan seluruh 200 task V2 legacy | Tabel crosswalk `V2-TASK-001..200` | **Dipertahankan** | §3 Historical WP/Subtask Inventory | Seluruh 200 subtask historis dipertahankan tanpa dihapus saat integrasi. |
+| §4 Spesifikasi paket dan subtask | Rincian 52 WP & `V2-TASK-001..200` | **Dipertahankan** (wajib digabung sebelum ganti file aktif) | §3 & §6 | **Panduan integrasi wajib:** sebelum mengganti `docs/product/TASKS.md` `v0.4.0`, backlog rinci `52` kartu WP & crosswalk penuh `200` subtask (`V2-TASK-001..200`) **wajib digabungkan** ke draf/target (rentang ID saja tidak mempertahankan detail kartu maupun pemetaan subtask). |
+| §5 Pemetaan seluruh 200 task V2 legacy | Tabel crosswalk `V2-TASK-001..200` | **Dipertahankan** (wajib digabung sebelum ganti file aktif) | §3 Historical WP/Subtask Inventory | Seluruh `200` subtask historis beserta pemetaan detailnya wajib digabung dan dipertahankan utuh saat integrasi ke `docs/product/TASKS.md`. |
 | §6 Dependency graph dan perubahan edge | Grafik dependensi WP | **Dipertahankan** (dialihkan ke C-02) | §8 Dependency and Readiness Rules | DAG final menjadi pekerjaan `C-02` (`DEPENDENCY-AND-PRIORITY.md`). |
 | §7 Legacy 41 task MVP | Crosswalk `TASK-001..041` | **Dipertahankan** | §3 Historical WP/Subtask Inventory | Seluruh 41 ID MVP historis dipertahankan saat integrasi. |
 | §8 Traceability dan validasi cakupan | Crosswalk FR/FEAT/BIZ/GAP | **Diganti draf ini** | §15 Gap/INV Crosswalk | Diperbarui dengan `GAP-V2-001..016`, `GAP-083`, `ADD-001..030`, & §11.5. |
@@ -225,7 +228,7 @@ Seluruh `BIZ-01..25`, `VAL-01..09`, `A-B04-35..43` (termasuk `BIZ-21` pengesahan
 | `B-10-AC-02` | No fabricated completed task, evidence or owner availability. | Status `V2-WP-001..003` jujur sesuai `PROGRESS.md`; tidak ada klaim selesai palsu. | §3 mencatat `V2-WP-001` dilaporkan PR #60, `002` pending laporan/validasi, `003` review historis. | PASS |
 | `B-10-AC-03` | Critical gaps, ADD and unresolved business decisions have WP disposition. | §4, §5, §15, §17 memetakan `GAP-V2-001/004/012`, `GAP-083`, `ADD-001..030`, & `BIZ`. | §15 & §4 memetakan semua gap kritis & `30 ADD`; §5 mencakup pemulihan §11.5 & `SYSTEM_ADMIN`. | PASS |
 | `B-10-AC-04` | `WP054–056` remain evaluation unless explicit approval exists. | `V2-WP-054`, `055`, `056` berstatus `BLOCKED` / belum disetujui coding. | §4 & §17 menegaskan `V2-WP-054/055` menunggu `BIZ-10`/`DR-V2-014` dan `V2-WP-056` ditahan `CT-04`. | PASS |
-| `B-10-AC-05` | Each WP has contract, AC, dependencies, evidence, category and review gate. | §4 & §6 mendefinisikan kategori (`coding`/`noncoding`/`mixed`), readiness, PIC/reviewer, & 16 field kontrak. | §4 memuat 56 baris lengkap; §6–§14 mendefinisikan kontrak, DoR, DoD, transisi status, & bukti. | PASS |
+| `B-10-AC-05` | Each WP has contract, AC, dependencies, evidence, category and review gate. | §4 & §6 mendefinisikan kategori (`coding`/`noncoding`/`mixed`), readiness, PIC/reviewer, & 16 field kontrak. | §4 memuat 56 baris ringkasan (`V2-WP-001..056`) & §6 mendefinisikan template 16 field kontrak; kontrak rinci `V2-WP-001..052` tetap di `v0.4.0` §4 sedangkan kontrak per-WP `V2-WP-053..056` belum diisi penuh dan menunggu konsolidasi `C-01`. | PARTIAL (PENDING `C-01`) |
 | `B-10-AC-06` | Planning batches separated from actual implementation WP; `C-01–03` owns final consolidation. | §2 memisahkan Batch B–D/H dari `V2-WP-*`; §5/§8/§16 menyerahkan finalisasi ke `C-01..03`. | §2 & §16 memisahkan paket perencanaan dari coding WP dan menyerahkan DAG/alokasi ke `C-01..03`. | PASS |
 | `B-10-AC-07` | No tracker edits; candidate new IDs not treated as approved. | 0 perubahan `HAHAHA`; kandidat §5 memakai prefix `CAND-WP-*` sementara. | §5 melabeli 4 kandidat sebagai usulan untuk cek keunikan `C-01`; `HAHAHA` tidak diubah. | PASS |
 

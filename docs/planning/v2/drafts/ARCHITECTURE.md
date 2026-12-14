@@ -114,19 +114,20 @@ sequenceDiagram
     API-->>UI: Quote confirmed
     opt Nontunai (QRIS_MANUAL / EDC_MANUAL)
         UI->>EXT: Kasir cek status & nominal pada merchant/EDC
-        alt Status belum pasti / respons lokal terputus
-            UI->>API: Catat external_payment_claims (UNKNOWN/PENDING)
-            API-->>UI: Tahan transaksi, dilarang auto-retry debit
-        end
     end
-    UI->>API: POST /checkout/commit (attempt_key, payments[])
-    API->>DB: BEGIN IMMEDIATE -> recheck quote/stock -> insert sale, items, payments, movements -> COMMIT
-    DB-->>API: Committed (sale_no)
-    API-->>UI: 200 OK (sale_no)
-    UI->>PRT: Cetak struk (setelah commit)
-    alt Printer offline / gagal cetak
-        PRT-->>UI: Error cetak
-        UI-->>UI: Transaksi tetap sah; tampilkan tombol Cetak Ulang (tanpa sale baru)
+    alt Pembayaran belum pasti / respons lokal terputus
+        UI->>API: Catat external_payment_claims (UNKNOWN/PENDING)
+        API-->>UI: Tahan transaksi (FLOW-04, DB-INV-07); dilarang auto-retry / commit
+    else Pembayaran terverifikasi
+        UI->>API: POST /checkout/commit (attempt_key, payments[])
+        API->>DB: BEGIN IMMEDIATE -> recheck quote/stock -> insert sale, items, payments, movements -> COMMIT
+        DB-->>API: Committed (sale_no)
+        API-->>UI: 200 OK (sale_no)
+        UI->>PRT: Cetak struk (setelah commit)
+        alt Printer offline / gagal cetak
+            PRT-->>UI: Error cetak
+            UI-->>UI: Transaksi tetap sah; tampilkan tombol Cetak Ulang (tanpa sale baru)
+        end
     end
 ```
 

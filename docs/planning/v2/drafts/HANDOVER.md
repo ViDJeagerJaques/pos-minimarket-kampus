@@ -116,13 +116,13 @@ Berdasarkan manifest aktual `backend/package.json`, `frontend/package.json`, dan
 
 ## 10. Backup / Restore Runbook
 
-- **Mekanisme Lokal & Otomatis:** `VACUUM INTO` + verifikasi manifest SHA-256 + `restoreBackupToTestCopy` (wajib diperluas ke seluruh tabel V2, `GAP-V2-006`). Sesuai info koordinator 14 Des 2026, salinan backup terenkripsi ke Google Drive dijalankan **otomatis oleh aplikasi** tanpa interaksi manual kasir.
+- **Mekanisme Lokal & Usulan Otomatis (`REPORTED`):** `VACUUM INTO` + verifikasi manifest SHA-256 + `restoreBackupToTestCopy` berjalan lokal pada subset tabel (`GAP-V2-017` perlu perluasan ke seluruh tabel V2). Sesuai laporan koordinator 14 Des 2026 (`REPORTED`, **belum terverifikasi di kode maupun uji**), salinan backup terenkripsi ke Google Drive direncanakan berjalan otomatis oleh aplikasi tanpa interaksi manual kasir.
 - **Syarat Wajib Produksi (§11.5):** Target `RPO`/`RTO` masih `CANDIDATE` (`VAL-06`). Drill *restore operasional* ke lingkungan terisolasi, verifikasi `PRAGMA integrity_check` & rekonsiliasi saldo/shift/outbox, serta persetujuan pengelola **wajib lulus sebelum go-live**.
 
 ## 11. Update and Rollback
 
 - **Alur Aman (`GAP-V2-007`):** Verifikasi checksum/tanda tangan paket rilis → cek kompatibilitas skema → blokir pembaruan bila shift kasir masih terbuka (`DR-V2-006`) → buat backup pra-migrasi (`createPreMigrationBackup`) → jalankan update.
-- **Rollback:** Penurunan versi biner wajib dipasangkan dengan pemulihan snapshot DB pra-migrasi (karena skema SQLite baru tidak kompatibel mundur), diuji terlebih dahulu di VM bersih (`REL-18`, `REL-19` `NOT RUN`).
+- **Rollback:** Penurunan versi biner wajib dipasangkan dengan pemulihan snapshot DB pra-migrasi (karena skema SQLite baru tidak kompatibel mundur), **hanya apabila belum ada transaksi produksi setelah snapshot pra-migrasi**. Jika transaksi produksi sudah terjadi setelah snapshot, lakukan **rekonsiliasi terkontrol** sesuai [`DATABASE.md`](DATABASE.md) §14.5 dan amankan DB terbaru beserta bukti transaksi sebelum rollback, serta uji di VM bersih (`REL-18`, `REL-19` `NOT RUN`).
 
 ## 12. Incident Triage
 
@@ -130,7 +130,7 @@ Berdasarkan manifest aktual `backend/package.json`, `frontend/package.json`, dan
 | --- | --- | --- |
 | Selisih harga UI/backend (`GAP-V2-001`) | Cek total tersimpan di DB & struk; matikan fitur simulasi jika perlu. | Hentikan transaksi promo/diskon tak terdukung hingga backend & UI sinkron. |
 | Pembayaran QRIS/EDC/Transfer ambigu | Kasir cek HP QRIS BRI / bukti fisik merchant & nomor referensi; cek status transaksi lokal. | Jangan tekan bayar ulang sebelum memastikan status tersimpan. |
-| Crash / tutup paksa (`GAP-V2-004`) | Buka ulang aplikasi; cek status shift aktif, attemptKey, & `PRAGMA integrity_check`. | Jika DB tidak konsisten, hentikan kasir & jalankan SOP restore (§10). |
+| Crash / tutup paksa (`GAP-V2-004`) | Buka ulang aplikasi; cek status shift aktif, attemptKey, & `PRAGMA integrity_check`. | Jika DB tidak konsisten, hentikan kasir & jalankan langkah restore operasional pada [`BACKUP_RECOVERY.md`](../../../security/BACKUP_RECOVERY.md) §6 (dengan batas: **prosedur belum disahkan & belum tervalidasi untuk produksi**, lihat §10). |
 | Printer / scanner putus | Gunakan input SKU/barcode manual; simpan transaksi tersimpan & cetak ulang dengan nomor struk sama. | Jangan membuat transaksi ganda untuk mencetak ulang struk. |
 | Disk penuh / DB korup / terkunci | Cek sisa disk Windows; amankan salinan DB; jalankan `integrity_check`. | Stop transaksi; eskalasi ke `Rahmat` / `David` untuk restore dari backup terverifikasi. |
 | Sync backlog / Excel race (`GAP-083`) | Transaksi kasir tetap offline lokal; catat antrean gagal & log error. | Jangan menghapus antrean outbox manual sebelum rekonsiliasi. |
@@ -180,7 +180,7 @@ Berdasarkan manifest aktual `backend/package.json`, `frontend/package.json`, dan
   - **Batch B (selesai draf `13/13` menunggu integrasi):** `B-01`..`B-13`.
   - **Batch C (berikutnya setelah Batch B direview):** `C-01` (`WP Consolidation`), `C-02` (`Dependency & Critical Path`), `C-03` (`Sprint & Ownership Plan`), `C-04` (`Demo Readiness Pack`), `C-05` (`Production Gate Pack`).
   - **Batch D (validasi & rilis):** `D-01`..`D-05`.
-- **Protokol Resume:** Jika sesi terputus, baca checkpoint `PROGRESS.md` + `docs/laporan/<paket>.md` terakhir, verifikasi `git status --short`, lanjutkan hanya bagian yang belum `PASS` tanpa mengarang sumber yang hilang (`MISSING SOURCE`). Prompt reusable `v0.1.1` §6 tetap dipertahankan di library.
+- **Protokol Resume & Pelestarian `Template 01`:** Jika sesi terputus, baca checkpoint `PROGRESS.md` + `docs/laporan/<paket>.md` terakhir, verifikasi `git status --short`, lanjutkan hanya bagian yang belum `PASS` tanpa mengarang sumber yang hilang (`MISSING SOURCE`). Sebelum mengganti [`HANDOVER.md`](../../../HANDOVER.md) aktif, **pertahankan `Template 01 — Audit repository`** (dan `Template 02`–`06` dari [`HANDOVER.md`](../../../HANDOVER.md) §6 `v0.1.1`) pada lokasi yang dipertahankan (mis. `docs/planning/v2/prompts/TEMPLATES-LEGACY.md` atau lampiran §6 yang dipertahankan saat integrasi) dan tautkan dari bagian ini.
 
 ## 20. Known Blockers
 

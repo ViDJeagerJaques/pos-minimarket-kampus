@@ -121,7 +121,7 @@ Jalur kritis kandidat menuju `M-PROD-GO` (final DAG di `C-02`):
 
 Jika seluruh gate `M-PROD-GO` **belum lulus** menjelang target bersyarat Januari 2027:
 1. **Plan B1 — Tunda Cutover (`NO-GO` Terkendali):** Pertahankan RitelTeam dan konfirmasi opsi perpanjangan langganan (`VAL-08`, `DEC-021`).
-2. **Plan B2 — Staged Rollout Terbatas (Hanya Dengan Persetujuan Tertulis Pengelola):** Aktifkan hanya scope inti yang 100% lulus (`login`, `katalog`, `checkout tunai/QRIS manual`, `penerimaan dasar`, `shift`, `backup/restore`), sambil menunda modul kondisional (`kredit/alokasi`, `opname lanjutan`, `tempo/konsinyasi`) hingga gate-nya lulus.
+2. **Plan B2 — Staged Rollout Terbatas (Hanya Dengan Persetujuan Tertulis Pengelola):** Aktifkan hanya scope inti yang 100% lulus (`login`, `katalog`, `checkout tunai/QRIS manual`, `penerimaan dasar`, `shift`, `backup/restore`) sambil menunda modul kondisional (`kredit/alokasi`, `opname lanjutan`, `tempo/konsinyasi`). Apabila `M-PROD-GO` belum lulus, **pemeriksaan migrasi, hardware fisik, UAT, pilot, dan kontinuitas (§11.5) tetap wajib lulus sebelum rollout produksi apa pun**, meskipun fitur opsional ditunda.
 3. **Rollback Pasca-Cutover:** Bila gagal kritis setelah cutover, hentikan transaksi baru, amankan DB & bukti transaksi baru untuk rekonsiliasi, dan kembali ke sistem resmi sesuai SOP pengelola (dilarang restore buta yang menghapus transaksi berjalan).
 
 ## 14. Commercial and Future Roadmap

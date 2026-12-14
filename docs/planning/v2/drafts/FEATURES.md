@@ -121,7 +121,7 @@ Seluruh 103 `FEAT` dari `FEATURES.md` v0.1.1 §5 dan A-02 §20 dipertahankan. Ko
 | FEAT-CS-10 | Struk identitas SAM Mart | INV-DOM08-018, INV-DOM15-006 | Kasir & checkout | Enhancement | PARTIAL | RUNTIME VERIFIED | CLARIFY | multi-INV |
 | FEAT-CS-11 | Riwayat dan cetak ulang | INV-DOM08-018 | Kasir & checkout | Existing | PARTIAL | RUNTIME VERIFIED | PRESERVE |  |
 | FEAT-CS-12 | Pemulihan checkout | INV-DOM08-016 | Kasir & checkout | Existing | IMPLEMENTED VERIFIED | RUNTIME VERIFIED | PRESERVE |  |
-| FEAT-CS-13 | Retur void refund | INV-DOM09-001, INV-DOM09-002, INV-DOM09… | Retur & koreksi | Deferred | NOT IMPLEMENTED CONFIRMED | STATIC VERIFIED | DEFER | multi-INV; histori dipertahankan |
+| FEAT-CS-13 | Retur void refund | INV-DOM09-001, INV-DOM09-002, INV-DOM09 | Retur & koreksi | Deferred | NOT IMPLEMENTED CONFIRMED | STATIC VERIFIED | DEFER | multi-INV; histori dipertahankan |
 | FEAT-MB-01 | Master member | INV-DOM10-001 | Membership | New feature | NOT IMPLEMENTED CONFIRMED | STATIC VERIFIED | EXTEND |  |
 | FEAT-MB-02 | Identifikasi member | INV-DOM10-001 | Membership | New feature | NOT IMPLEMENTED CONFIRMED | STATIC VERIFIED | EXTEND |  |
 | FEAT-MB-03 | Pengelompokan member | INV-DOM10-002 | Membership | New feature | NOT IMPLEMENTED CONFIRMED | STATIC VERIFIED | EXTEND |  |
@@ -184,74 +184,74 @@ Katalog dikelompokkan menurut 20 domain sumber `INV-DOM01`..`INV-DOM20`, bukan s
 
 | FEAT | Kapabilitas | Aktor / UI target | Alur gagal (kandidat) | AC awal (sumber) | Aktual A-03 | Target A-04 |
 | --- | --- | --- | --- | --- | --- | --- |
-| FEAT-SP-12 | Konfirmasi UI tidak dianggap persetujuan SOP. | Admin Kru Stok — Penerimaan / Review. | SOP pemeriksaan, selisih dan peran kasir?; Batch, supplier ganda, retur… | Konfirmasi UI tidak dianggap persetujuan SOP; hanya pihak berizin dapat… | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
-| FEAT-FN-03 | Pengeluaran tanpa izin ditolak. | Admin Kasir — Keuangan / Review. | Otoritas, bukti, pembayaran parsial?; Matriks hak akses dan kasir memba… | Pengeluaran tanpa izin ditolak; pelaku dan persetujuan dapat ditelusuri. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
-| FEAT-SE-01 | Role baru hanya setelah matriks izin disahkan. | Admin Kasir Kru Stok — Pengaturan / Akun. | Matriks hak akses dan kasir membantu penerimaan?; Identifier teknis, pe… | Role baru hanya setelah matriks izin disahkan; backend menolak akses la… | IMPLEMENTED VERIFIED | DEMO REQUIRED / P0 |
-| FEAT-SE-06 | Aksi kritis mencatat pelaku dan waktu. | Admin — Pengaturan / Audit. | Retensi, akses laporan, kebijakan akun?; Matriks hak akses dan kasir me… | Aksi kritis mencatat pelaku dan waktu; tampilan audit khusus perlu izin. | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
+| FEAT-SP-12 | Konfirmasi UI tidak dianggap persetujuan SOP. | Admin Kru Stok — Penerimaan / Review. | SOP pemeriksaan, selisih dan peran kasir?; Batch, supplier ganda, retur penerimaan?; Matriks hak akses dan kasir membantu penerimaan? | Konfirmasi UI tidak dianggap persetujuan SOP; hanya pihak berizin dapat commit. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
+| FEAT-FN-03 | Pengeluaran tanpa izin ditolak. | Admin Kasir — Keuangan / Review. | Otoritas, bukti, pembayaran parsial?; Matriks hak akses dan kasir membantu penerimaan?; Modal, selisih, approval, faktur?; Kasir bantu stok, admin takeover, profil online? | Pengeluaran tanpa izin ditolak; pelaku dan persetujuan dapat ditelusuri. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
+| FEAT-SE-01 | Role baru hanya setelah matriks izin disahkan. | Admin Kasir Kru Stok — Pengaturan / Akun. | Matriks hak akses dan kasir membantu penerimaan?; Identifier teknis, perangkat, approval?; SOP reset sandi dan akun awal?; Kasir bantu stok, admin takeover, profil online? | Role baru hanya setelah matriks izin disahkan; backend menolak akses langsung terlarang. | IMPLEMENTED VERIFIED | DEMO REQUIRED / P0 |
+| FEAT-SE-06 | Aksi kritis mencatat pelaku dan waktu. | Admin — Pengaturan / Audit. | Retensi, akses laporan, kebijakan akun?; Matriks hak akses dan kasir membantu penerimaan?; Kebijakan stok negatif dan izin Kru Stok?; Apakah perlu approval tambahan? | Aksi kritis mencatat pelaku dan waktu; tampilan audit khusus perlu izin. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
 | FEAT-SE-10 | Akun aktif dapat login lokal. | Admin Kasir Kru Stok — Profil / Keamanan. | SOP reset sandi dan akun awal?; Retensi, akses laporan, kebijakan akun? | Akun aktif dapat login lokal; ganti sandi milik sendiri dan sesi aman. | IMPLEMENTED VERIFIED | DEMO REQUIRED / P0 |
-| FEAT-ON-01 | Profil rinci read-only hanya menampilkan data yang berwenang. | Manajer — Dashboard. | Dataset, frekuensi, kuota, histori?; Detail keuangan dan data pribadi y… | Profil rinci read-only hanya menampilkan data yang berwenang. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
-| FEAT-ON-02 | Profil ringkas read-only dengan akses terpisah dari Manajer. | Owner — Dashboard. | Dataset, frekuensi, kuota, histori?; Detail keuangan dan data pribadi y… | Profil ringkas read-only dengan akses terpisah dari Manajer. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
+| FEAT-ON-01 | Profil rinci read-only hanya menampilkan data yang berwenang. | Manajer — Dashboard. | Dataset, frekuensi, kuota, histori?; Detail keuangan dan data pribadi yang boleh terlihat?; Apakah dibutuhkan pada fase berikutnya? | Profil rinci read-only hanya menampilkan data yang berwenang. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
+| FEAT-ON-02 | Profil ringkas read-only dengan akses terpisah dari Manajer. | Owner — Dashboard. | Dataset, frekuensi, kuota, histori?; Detail keuangan dan data pribadi yang boleh terlihat?; Apakah dibutuhkan pada fase berikutnya? | Profil ringkas read-only dengan akses terpisah dari Manajer. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
 
 #### DOM-02 — Katalog
 
 | FEAT | Kapabilitas | Aktor / UI target | Alur gagal (kandidat) | AC awal (sumber) | Aktual A-03 | Target A-04 |
 | --- | --- | --- | --- | --- | --- | --- |
-| FEAT-PD-01 | Daftar dan detail konsisten dengan katalog lokal dan status a… | Admin Kru Stok — Barang / Daftar. | Definisi departemen dan kategori?; Apakah scan juga digunakan di gudang? | Daftar dan detail konsisten dengan katalog lokal dan status aktif. | IMPLEMENTED VERIFIED | DEMO REQUIRED / P0 |
-| FEAT-PD-02 | Barcode termasuk nol awal tetap utuh. | Admin Kru Stok Kasir — Barang / Pencarian. | Apakah scan juga digunakan di gudang?; Kolom informasi apa yang dibutuh… | Barcode termasuk nol awal tetap utuh; hasil tidak ambigu. | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-PD-03 | Kategori dapat dipilih dan dipakai untuk filter tanpa duplika… | Admin — Barang / Kategori. | Definisi departemen dan kategori? | Kategori dapat dipilih dan dipakai untuk filter tanpa duplikasi identit… | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-PD-04 | Produk tanpa satuan tambahan tetap dapat dijual. | Admin — Barang / Satuan. | Satuan yang diperlukan?; Berapa PCS per dus/paket? | Produk tanpa satuan tambahan tetap dapat dijual. | NOT IMPLEMENTED CONFIRMED | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-PD-05 | Harga dan barcode satuan tampil konsisten pada transaksi sesu… | Admin — Barang / Satuan. | Barcode unik atau pilihan manual?; Barcode tiap unit/varian? | Harga dan barcode satuan tampil konsisten pada transaksi sesuai aturan. | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-PD-06 | Kode paket unik dan komposisi yang disahkan menentukan mutasi… | Admin — Barang / Paket. | Paket gabungan atau kemasan?; Komponen atau stok paket mandiri?; Kompos… | Kode paket unik dan komposisi yang disahkan menentukan mutasi stok. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
-| FEAT-PD-07 | Varian terpilih menampilkan harga dan dampak persediaan sesua… | Admin — Barang / Varian. | Dampak bahan/biaya tambahan pada stok?; Komposisi dan biaya layanan? | Varian terpilih menampilkan harga dan dampak persediaan sesuai aturan. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
-| FEAT-IV-02 | Kuantitas stok dasar berkurang sesuai rasio dan pembulatan ya… | Admin Kru Stok Kasir — Inventaris / Konversi. | Rasio, pecahan dan pembulatan?; Berapa PCS per dus/paket? | Kuantitas stok dasar berkurang sesuai rasio dan pembulatan yang disahka… | NOT IMPLEMENTED CONFIRMED | PRODUCTION DAY-ONE REQUIRED /… |
+| FEAT-PD-01 | Daftar dan detail konsisten dengan katalog lokal dan status aktif. | Admin Kru Stok — Barang / Daftar. | Definisi departemen dan kategori?; Apakah scan juga digunakan di gudang? | Daftar dan detail konsisten dengan katalog lokal dan status aktif. | IMPLEMENTED VERIFIED | DEMO REQUIRED / P0 |
+| FEAT-PD-02 | Barcode termasuk nol awal tetap utuh. | Admin Kru Stok Kasir — Barang / Pencarian. | Apakah scan juga digunakan di gudang?; Kolom informasi apa yang dibutuhkan?; Barcode tiap unit/varian? | Barcode termasuk nol awal tetap utuh; hasil tidak ambigu. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-PD-03 | Kategori dapat dipilih dan dipakai untuk filter tanpa duplikasi identitas. | Admin — Barang / Kategori. | Definisi departemen dan kategori? | Kategori dapat dipilih dan dipakai untuk filter tanpa duplikasi identitas. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-PD-04 | Produk tanpa satuan tambahan tetap dapat dijual. | Admin — Barang / Satuan. | Satuan yang diperlukan?; Berapa PCS per dus/paket? | Produk tanpa satuan tambahan tetap dapat dijual. | NOT IMPLEMENTED CONFIRMED | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-PD-05 | Harga dan barcode satuan tampil konsisten pada transaksi sesuai aturan. | Admin — Barang / Satuan. | Barcode unik atau pilihan manual?; Barcode tiap unit/varian? | Harga dan barcode satuan tampil konsisten pada transaksi sesuai aturan. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-PD-06 | Kode paket unik dan komposisi yang disahkan menentukan mutasi stok. | Admin — Barang / Paket. | Paket gabungan atau kemasan?; Komponen atau stok paket mandiri?; Komposisi dan biaya layanan? | Kode paket unik dan komposisi yang disahkan menentukan mutasi stok. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
+| FEAT-PD-07 | Varian terpilih menampilkan harga dan dampak persediaan sesuai aturan. | Admin — Barang / Varian. | Dampak bahan/biaya tambahan pada stok?; Komposisi dan biaya layanan? | Varian terpilih menampilkan harga dan dampak persediaan sesuai aturan. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
+| FEAT-IV-02 | Kuantitas stok dasar berkurang sesuai rasio dan pembulatan yang disahkan. | Admin Kru Stok Kasir — Inventaris / Konversi. | Rasio, pecahan dan pembulatan?; Berapa PCS per dus/paket? | Kuantitas stok dasar berkurang sesuai rasio dan pembulatan yang disahkan. | NOT IMPLEMENTED CONFIRMED | PRODUCTION DAY-ONE REQUIRED / P0 |
 
 #### DOM-03 — Harga, diskon & pajak
 
 | FEAT | Kapabilitas | Aktor / UI target | Alur gagal (kandidat) | AC awal (sumber) | Aktual A-03 | Target A-04 |
 | --- | --- | --- | --- | --- | --- | --- |
-| FEAT-DB-04 | Harga beli berubah memicu pengingat tanpa mengubah harga jual. | Admin — Dashboard / Perhatian. | Ambang, penerima dan waktu pengingat?; Apakah perlu approval tambahan? | Harga beli berubah memicu pengingat tanpa mengubah harga jual. | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-PD-08 | Markup terhadap biaya dibedakan dari margin terhadap harga ju… | Admin — Barang / Harga. | Metode biaya dan pajak?; Weighted average atau metode lain?; Target per… | Markup terhadap biaya dibedakan dari margin terhadap harga jual. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
-| FEAT-PD-09 | Tidak menggunakan tarif ilustratif sebagai default produksi. | Admin — Barang / Harga. | Metode biaya dan pajak?; Status perpajakan dan perlakuan faktur? | Tidak menggunakan tarif ilustratif sebagai default produksi; parameter … | PARTIAL | PRODUCTION CONDITIONAL / P0 |
-| FEAT-PD-10 | Simulasi tidak mengubah harga sebelum disetujui. | Admin — Barang / Harga. | Metode biaya dan pajak?; Weighted average atau metode lain?; Target per… | Simulasi tidak mengubah harga sebelum disetujui. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
-| FEAT-PD-11 | Perubahan harga melalui tindakan berizin. | Admin — Barang / Review harga. | Ambang, penerima dan waktu pengingat?; Apakah perlu approval tambahan?;… | Perubahan harga melalui tindakan berizin; histori penjualan tidak berub… | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-PD-12 | Jenis dan batas diskon yang sah ditolak bila melampaui izin. | Admin Kasir — Barang / Kebijakan diskon. | Siapa memberi diskon dan batasnya?; Kumulasi diskon dan pembulatan?; Ba… | Jenis dan batas diskon yang sah ditolak bila melampaui izin. | CONFLICT | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-CS-03 | Diskon nominal/persen sesuai izin dan total diverifikasi back… | Kasir — Transaksi / Keranjang. | Siapa memberi diskon dan batasnya?; Kumulasi diskon dan pembulatan?; Ba… | Diskon nominal/persen sesuai izin dan total diverifikasi backend; promo… | CONFLICT | PRODUCTION DAY-ONE REQUIRED /… |
+| FEAT-DB-04 | Harga beli berubah memicu pengingat tanpa mengubah harga jual. | Admin — Dashboard / Perhatian. | Ambang, penerima dan waktu pengingat?; Apakah perlu approval tambahan? | Harga beli berubah memicu pengingat tanpa mengubah harga jual. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-PD-08 | Markup terhadap biaya dibedakan dari margin terhadap harga jual. | Admin — Barang / Harga. | Metode biaya dan pajak?; Weighted average atau metode lain?; Target persentase, pembulatan? | Markup terhadap biaya dibedakan dari margin terhadap harga jual. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
+| FEAT-PD-09 | Tidak menggunakan tarif ilustratif sebagai default produksi. | Admin — Barang / Harga. | Metode biaya dan pajak?; Status perpajakan dan perlakuan faktur? | Tidak menggunakan tarif ilustratif sebagai default produksi; parameter tervalidasi. | PARTIAL | PRODUCTION CONDITIONAL / P0 |
+| FEAT-PD-10 | Simulasi tidak mengubah harga sebelum disetujui. | Admin — Barang / Harga. | Metode biaya dan pajak?; Weighted average atau metode lain?; Target persentase, pembulatan?; Status perpajakan dan perlakuan faktur? | Simulasi tidak mengubah harga sebelum disetujui. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
+| FEAT-PD-11 | Perubahan harga melalui tindakan berizin. | Admin — Barang / Review harga. | Ambang, penerima dan waktu pengingat?; Apakah perlu approval tambahan?; Target persentase, pembulatan? | Perubahan harga melalui tindakan berizin; histori penjualan tidak berubah. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-PD-12 | Jenis dan batas diskon yang sah ditolak bila melampaui izin. | Admin Kasir — Barang / Kebijakan diskon. | Siapa memberi diskon dan batasnya?; Kumulasi diskon dan pembulatan?; Batas nominal/persen, approval? | Jenis dan batas diskon yang sah ditolak bila melampaui izin. | CONFLICT | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-CS-03 | Diskon nominal/persen sesuai izin dan total diverifikasi backend. | Kasir — Transaksi / Keranjang. | Siapa memberi diskon dan batasnya?; Kumulasi diskon dan pembulatan?; Batas nominal/persen, approval? | Diskon nominal/persen sesuai izin dan total diverifikasi backend; promo DEMO bukan bukti kebijakan. | CONFLICT | PRODUCTION DAY-ONE REQUIRED / P0 |
 
 #### DOM-04 — Supplier
 
 | FEAT | Kapabilitas | Aktor / UI target | Alur gagal (kandidat) | AC awal (sumber) | Aktual A-03 | Target A-04 |
 | --- | --- | --- | --- | --- | --- | --- |
-| FEAT-SP-01 | Supplier dapat dirujuk pada penerimaan dan produk. | Admin — Supplier / Master. | Identitas PT/supplier dan SKU pemasok?; SOP pemeriksaan, selisih dan pe… | Supplier dapat dirujuk pada penerimaan dan produk. | PARTIAL | DEMO OPTIONAL / P1 |
-| FEAT-SP-02 | Produk identik tidak diduplikasi karena pemasok berbeda. | Admin — Supplier / Relasi barang. | Identitas PT/supplier dan SKU pemasok?; Batch, supplier ganda, retur pe… | Produk identik tidak diduplikasi karena pemasok berbeda; relasi tervali… | PARTIAL | DEMO OPTIONAL / P1 |
+| FEAT-SP-01 | Supplier dapat dirujuk pada penerimaan dan produk. | Admin — Supplier / Master. | Identitas PT/supplier dan SKU pemasok?; SOP pemeriksaan, selisih dan peran kasir?; Definisi departemen dan kategori? | Supplier dapat dirujuk pada penerimaan dan produk. | PARTIAL | DEMO OPTIONAL / P1 |
+| FEAT-SP-02 | Produk identik tidak diduplikasi karena pemasok berbeda. | Admin — Supplier / Relasi barang. | Identitas PT/supplier dan SKU pemasok?; Batch, supplier ganda, retur penerimaan? | Produk identik tidak diduplikasi karena pemasok berbeda; relasi tervalidasi. | PARTIAL | DEMO OPTIONAL / P1 |
 | FEAT-SP-03 | Harga beli per item dapat ditelusuri ke pemasok dan waktu. | Admin Kru Stok — Supplier / Riwayat harga. | Harga termasuk pajak/ongkir? | Harga beli per item dapat ditelusuri ke pemasok dan waktu. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
-| FEAT-SP-04 | Harga penawaran dibedakan dari HPP aktual dan tanggal penawar… | Admin — Supplier / Perbandingan. | Harga termasuk pajak/ongkir?; Weighted average atau metode lain? | Harga penawaran dibedakan dari HPP aktual dan tanggal penawaran ditampi… | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
+| FEAT-SP-04 | Harga penawaran dibedakan dari HPP aktual dan tanggal penawaran ditampilkan. | Admin — Supplier / Perbandingan. | Harga termasuk pajak/ongkir?; Weighted average atau metode lain? | Harga penawaran dibedakan dari HPP aktual dan tanggal penawaran ditampilkan. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
 
 #### DOM-05 — Pengadaan
 
 | FEAT | Kapabilitas | Aktor / UI target | Alur gagal (kandidat) | AC awal (sumber) | Aktual A-03 | Target A-04 |
 | --- | --- | --- | --- | --- | --- | --- |
-| FEAT-SP-05 | Barcode menemukan barang yang benar tanpa commit sebelum konf… | Admin Kru Stok — Penerimaan / Input. | SOP pemeriksaan, selisih dan peran kasir?; Apakah scan juga digunakan d… | Barcode menemukan barang yang benar tanpa commit sebelum konfirmasi. | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-SP-06 | Jumlah aktual dan harga tersimpan atomik dengan mutasi terkai… | Admin Kru Stok — Penerimaan / Draft. | SOP pemeriksaan, selisih dan peran kasir?; Harga termasuk pajak/ongkir?… | Jumlah aktual dan harga tersimpan atomik dengan mutasi terkait. | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-SP-08 | Metadata faktur pembelian terpisah dari faktur pajak. | Admin Kru Stok — Penerimaan / Faktur. | Format, nomor, akses, retensi?; Siapa input dan lihat? | Metadata faktur pembelian terpisah dari faktur pajak. | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-SP-09 | Akses sesuai izin penerimaan, bukan menu kasir. | Admin Kru Stok — Penerimaan / Faktur pajak. | Format, nomor, akses, retensi?; Status perpajakan dan perlakuan faktur?… | Akses sesuai izin penerimaan, bukan menu kasir; perlakuan pajak tervali… | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-SP-10 | Foto/PDF valid dapat dibuka oleh pengguna berizin. | Admin Kru Stok — Penerimaan / Lampiran. | Ukuran, penyimpanan, retensi?; Retensi, akses laporan, kebijakan akun? | Foto/PDF valid dapat dibuka oleh pengguna berizin; file invalid ditolak. | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-SP-11 | Riwayat mereferensikan penerimaan tersimpan dan pelaku. | Admin Kru Stok — Penerimaan / Riwayat. | SOP pemeriksaan, selisih dan peran kasir?; Harga termasuk pajak/ongkir? | Riwayat mereferensikan penerimaan tersimpan dan pelaku. | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
+| FEAT-SP-05 | Barcode menemukan barang yang benar tanpa commit sebelum konfirmasi. | Admin Kru Stok — Penerimaan / Input. | SOP pemeriksaan, selisih dan peran kasir?; Apakah scan juga digunakan di gudang?; Batch, supplier ganda, retur penerimaan? | Barcode menemukan barang yang benar tanpa commit sebelum konfirmasi. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-SP-06 | Jumlah aktual dan harga tersimpan atomik dengan mutasi terkait. | Admin Kru Stok — Penerimaan / Draft. | SOP pemeriksaan, selisih dan peran kasir?; Harga termasuk pajak/ongkir?; Skenario pemulihan tiap metode baru? | Jumlah aktual dan harga tersimpan atomik dengan mutasi terkait. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-SP-08 | Metadata faktur pembelian terpisah dari faktur pajak. | Admin Kru Stok — Penerimaan / Faktur. | Format, nomor, akses, retensi?; Siapa input dan lihat? | Metadata faktur pembelian terpisah dari faktur pajak. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-SP-09 | Akses sesuai izin penerimaan, bukan menu kasir. | Admin Kru Stok — Penerimaan / Faktur pajak. | Format, nomor, akses, retensi?; Status perpajakan dan perlakuan faktur?; Siapa input dan lihat? | Akses sesuai izin penerimaan, bukan menu kasir; perlakuan pajak tervalidasi. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-SP-10 | Foto/PDF valid dapat dibuka oleh pengguna berizin. | Admin Kru Stok — Penerimaan / Lampiran. | Ukuran, penyimpanan, retensi?; Retensi, akses laporan, kebijakan akun? | Foto/PDF valid dapat dibuka oleh pengguna berizin; file invalid ditolak. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-SP-11 | Riwayat mereferensikan penerimaan tersimpan dan pelaku. | Admin Kru Stok — Penerimaan / Riwayat. | SOP pemeriksaan, selisih dan peran kasir?; Harga termasuk pajak/ongkir? | Riwayat mereferensikan penerimaan tersimpan dan pelaku. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
 
 #### DOM-06 — Inventaris
 
 | FEAT | Kapabilitas | Aktor / UI target | Alur gagal (kandidat) | AC awal (sumber) | Aktual A-03 | Target A-04 |
 | --- | --- | --- | --- | --- | --- | --- |
-| FEAT-DB-05 | Status menipis mengikuti ambang yang disahkan. | Admin Kru Stok — Dashboard / Perhatian. | Indikator final dan periode?; Filter dan akses Kru Stok? | Status menipis mengikuti ambang yang disahkan; fixture 5 bukan kebijaka… | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-DB-06 | Peringatkan batch yang mendekati kedaluwarsa sesuai ambang sa… | Admin Kru Stok — Dashboard / Perhatian. | Barang wajib batch dan metode pengeluaran?; Batch, supplier ganda, retu… | Batch mendekati tanggal kedaluwarsa muncul menurut ambang tervalidasi. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
-| FEAT-SP-07 | Tanggal dan identitas batch tersimpan sesuai SOP. | Admin Kru Stok — Penerimaan / Batch. | Barang wajib batch dan metode pengeluaran?; Batch, supplier ganda, retu… | Tanggal dan identitas batch tersimpan sesuai SOP; barang tanpa batch di… | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
+| FEAT-DB-05 | Status menipis mengikuti ambang yang disahkan. | Admin Kru Stok — Dashboard / Perhatian. | Indikator final dan periode?; Filter dan akses Kru Stok? | Status menipis mengikuti ambang yang disahkan; fixture 5 bukan kebijakan. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-DB-06 | Peringatkan batch yang mendekati kedaluwarsa sesuai ambang sah. | Admin Kru Stok — Dashboard / Perhatian. | Barang wajib batch dan metode pengeluaran?; Batch, supplier ganda, retur penerimaan? | Batch mendekati tanggal kedaluwarsa muncul menurut ambang tervalidasi. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
+| FEAT-SP-07 | Tanggal dan identitas batch tersimpan sesuai SOP. | Admin Kru Stok — Penerimaan / Batch. | Barang wajib batch dan metode pengeluaran?; Batch, supplier ganda, retur penerimaan? | Tanggal dan identitas batch tersimpan sesuai SOP; barang tanpa batch ditangani sesuai aturan. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
 | FEAT-IV-01 | Saldo cocok dengan mutasi pada data uji. | Admin Kru Stok — Inventaris / Saldo. | Filter dan akses Kru Stok?; Definisi departemen dan kategori? | Saldo cocok dengan mutasi pada data uji. | IMPLEMENTED VERIFIED | DEMO REQUIRED / P0 |
-| FEAT-IV-03 | Sesi hitung dan hasil fisik tersimpan. | Admin Kru Stok — Inventaris / Opname. | Jadwal, pembekuan stok, transaksi berjalan?; Siapa menyetujui dan menan… | Sesi hitung dan hasil fisik tersimpan; selisih belum mengubah stok sebe… | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
-| FEAT-IV-04 | Sebelum, sesudah, alasan, waktu dan pelaku tercatat. | Admin Kru Stok — Inventaris / Koreksi. | Kebijakan stok negatif dan izin Kru Stok?; Stok berjalan, stok negatif?… | Sebelum, sesudah, alasan, waktu dan pelaku tercatat; batal tidak mengub… | IMPLEMENTED VERIFIED | DEMO OPTIONAL / P0 |
-| FEAT-IV-05 | Mutasi dapat ditelusuri menurut sumber dan kuantitas. | Admin Kru Stok — Inventaris / Mutasi. | Filter dan akses Kru Stok?; Skenario pemulihan tiap metode baru? | Mutasi dapat ditelusuri menurut sumber dan kuantitas. | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-IV-06 | Identitas berasal dari sesi backend, bukan input bebas. | Admin Kru Stok — Inventaris / Mutasi. | Filter dan akses Kru Stok?; Kebijakan stok negatif dan izin Kru Stok?; … | Identitas berasal dari sesi backend, bukan input bebas. | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
+| FEAT-IV-03 | Sesi hitung dan hasil fisik tersimpan. | Admin Kru Stok — Inventaris / Opname. | Jadwal, pembekuan stok, transaksi berjalan?; Siapa menyetujui dan menangani selisih?; Stok berjalan, stok negatif? | Sesi hitung dan hasil fisik tersimpan; selisih belum mengubah stok sebelum persetujuan. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
+| FEAT-IV-04 | Sebelum, sesudah, alasan, waktu dan pelaku tercatat. | Admin Kru Stok — Inventaris / Koreksi. | Kebijakan stok negatif dan izin Kru Stok?; Stok berjalan, stok negatif?; Skenario pemulihan tiap metode baru? | Sebelum, sesudah, alasan, waktu dan pelaku tercatat; batal tidak mengubah saldo. | IMPLEMENTED VERIFIED | DEMO OPTIONAL / P0 |
+| FEAT-IV-05 | Mutasi dapat ditelusuri menurut sumber dan kuantitas. | Admin Kru Stok — Inventaris / Mutasi. | Filter dan akses Kru Stok?; Skenario pemulihan tiap metode baru? | Mutasi dapat ditelusuri menurut sumber dan kuantitas. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-IV-06 | Identitas berasal dari sesi backend, bukan input bebas. | Admin Kru Stok — Inventaris / Mutasi. | Filter dan akses Kru Stok?; Kebijakan stok negatif dan izin Kru Stok?; Retensi, akses laporan, kebijakan akun? | Identitas berasal dari sesi backend, bukan input bebas. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
 | FEAT-IV-07 | Alasan wajib untuk koreksi. | Admin Kru Stok — Inventaris / Koreksi. | Kebijakan stok negatif dan izin Kru Stok?; Stok berjalan, stok negatif? | Alasan wajib untuk koreksi; riwayat tidak hilang. | IMPLEMENTED VERIFIED | DEMO OPTIONAL / P0 |
-| FEAT-IV-08 | Daftar batch dapat difilter berdasarkan tanggal yang disahkan. | Admin Kru Stok — Inventaris / Kedaluwarsa. | Barang wajib batch dan metode pengeluaran?; Batch, supplier ganda, retu… | Daftar batch dapat difilter berdasarkan tanggal yang disahkan. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
-| FEAT-RP-04 | Saldo dan mutasi dapat direkonsiliasi per produk. | Admin — Laporan / Persediaan. | Filter dan akses Kru Stok?; Kebijakan stok negatif dan izin Kru Stok? | Saldo dan mutasi dapat direkonsiliasi per produk. | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
+| FEAT-IV-08 | Daftar batch dapat difilter berdasarkan tanggal yang disahkan. | Admin Kru Stok — Inventaris / Kedaluwarsa. | Barang wajib batch dan metode pengeluaran?; Batch, supplier ganda, retur penerimaan? | Daftar batch dapat difilter berdasarkan tanggal yang disahkan. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
+| FEAT-RP-04 | Saldo dan mutasi dapat direkonsiliasi per produk. | Admin — Laporan / Persediaan. | Filter dan akses Kru Stok?; Kebijakan stok negatif dan izin Kru Stok? | Saldo dan mutasi dapat direkonsiliasi per produk. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
 
 #### DOM-07 — Multi-outlet
 
@@ -261,17 +261,17 @@ Tidak ada `FEAT` historis yang menjadikan domain ini sebagai domain utama; cakup
 
 | FEAT | Kapabilitas | Aktor / UI target | Alur gagal (kandidat) | AC awal (sumber) | Aktual A-03 | Target A-04 |
 | --- | --- | --- | --- | --- | --- | --- |
-| FEAT-CS-01 | Scan valid menambah barang. | Kasir — Transaksi / Keranjang. | Apakah scan juga digunakan di gudang?; SOP uang kembalian dan stok?; QR… | Scan valid menambah barang; commit hanya pada shift aktif dan stok vali… | IMPLEMENTED VERIFIED | DEMO REQUIRED / P0 |
-| FEAT-CS-02 | Pilihan satuan/varian menghasilkan harga dan stok yang tepat. | Kasir — Transaksi / Keranjang. | Satuan yang diperlukan?; Barcode unik atau pilihan manual?; Dampak baha… | Pilihan satuan/varian menghasilkan harga dan stok yang tepat. | NOT IMPLEMENTED CONFIRMED | PRODUCTION DAY-ONE REQUIRED /… |
+| FEAT-CS-01 | Scan valid menambah barang. | Kasir — Transaksi / Keranjang. | Apakah scan juga digunakan di gudang?; SOP uang kembalian dan stok?; QRIS merchant punya konektivitas terpisah?; Skenario pemulihan tiap metode baru? | Scan valid menambah barang; commit hanya pada shift aktif dan stok valid. | IMPLEMENTED VERIFIED | DEMO REQUIRED / P0 |
+| FEAT-CS-02 | Pilihan satuan/varian menghasilkan harga dan stok yang tepat. | Kasir — Transaksi / Keranjang. | Satuan yang diperlukan?; Barcode unik atau pilihan manual?; Dampak bahan/biaya tambahan pada stok?; Komposisi dan biaya layanan? | Pilihan satuan/varian menghasilkan harga dan stok yang tepat. | NOT IMPLEMENTED CONFIRMED | PRODUCTION DAY-ONE REQUIRED / P0 |
 | FEAT-CS-04 | Uang kurang ditolak, kembalian benar, commit tidak ganda. | Kasir — Transaksi / Bayar. | SOP uang kembalian dan stok?; Override dan pergantian kasir? | Uang kurang ditolak, kembalian benar, commit tidak ganda. | IMPLEMENTED VERIFIED | DEMO REQUIRED / P0 |
 | FEAT-CS-05 | Kasir memeriksa sukses dan nominal merchant. | Kasir — Transaksi / Bayar. | Bukti merchant dan kegagalan jaringan?; Bukti merchant/EDC dan biaya? | Kasir memeriksa sukses dan nominal merchant; tidak ada kembalian QRIS. | IMPLEMENTED VERIFIED | DEMO REQUIRED / P0 |
-| FEAT-CS-06 | Hasil eksternal sukses sesuai SOP dicatat tanpa API bank otom… | Kasir — Transaksi / Bayar. | Bukti, jenis kartu, biaya dan rekonsiliasi?; Bukti merchant/EDC dan bia… | Hasil eksternal sukses sesuai SOP dicatat tanpa API bank otomatis. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
-| FEAT-CS-07 | Rp25.000 dapat dibagi Rp10.000 tunai dan Rp15.000 QRIS. | Kasir — Transaksi / Bayar. | Kembalian, pembatalan sebagian dan pemulihan?; Kembalian dan kegagalan … | Rp25.000 dapat dibagi Rp10.000 tunai dan Rp15.000 QRIS; total tepat dan… | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
-| FEAT-CS-08 | Penjualan kredit menghasilkan piutang, bukan kas masuk. | Kasir — Transaksi / Bayar. | Jatuh tempo, limit dan otorisasi?; Dosen/karyawan, identifikasi dan lim… | Penjualan kredit menghasilkan piutang, bukan kas masuk. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
-| FEAT-CS-09 | Penggunaan alokasi mengurangi ledger alokasi, tidak otomatis … | Kasir — Transaksi / Bayar. | Sumber, besaran, waktu dan jenis alokasi?; Carry-over, reset, prorata?;… | Penggunaan alokasi mengurangi ledger alokasi, tidak otomatis membuat pi… | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
-| FEAT-CS-10 | Logo dan tagline tervalidasi. | Kasir — Transaksi / Struk. | Aset resmi, ukuran dan format?; Izin cetak ulang dan model printer? | Logo dan tagline tervalidasi; struk tetap terbaca pada printer asli. | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-CS-11 | Cetak ulang memakai transaksi dan nomor yang sama tanpa mutas… | Kasir — Riwayat / Struk. | Izin cetak ulang dan model printer?; Matriks hak akses dan kasir memban… | Cetak ulang memakai transaksi dan nomor yang sama tanpa mutasi baru. | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-CS-12 | Retry identik mengembalikan hasil awal. | Kasir — Transaksi / Status. | Prosedur insiden pembayaran berhasil tetapi commit gagal?; Skenario pem… | Retry identik mengembalikan hasil awal; status tidak pasti tidak memicu… | IMPLEMENTED VERIFIED | DEMO OPTIONAL / P0 |
+| FEAT-CS-06 | Hasil eksternal sukses sesuai SOP dicatat tanpa API bank otomatis. | Kasir — Transaksi / Bayar. | Bukti, jenis kartu, biaya dan rekonsiliasi?; Bukti merchant/EDC dan biaya? | Hasil eksternal sukses sesuai SOP dicatat tanpa API bank otomatis. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
+| FEAT-CS-07 | Rp25.000 dapat dibagi Rp10.000 tunai dan Rp15.000 QRIS. | Kasir — Transaksi / Bayar. | Kembalian, pembatalan sebagian dan pemulihan?; Kembalian dan kegagalan sebagian?; Skenario pemulihan tiap metode baru? | Rp25.000 dapat dibagi Rp10.000 tunai dan Rp15.000 QRIS; total tepat dan tidak ganda. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
+| FEAT-CS-08 | Penjualan kredit menghasilkan piutang, bukan kas masuk. | Kasir — Transaksi / Bayar. | Jatuh tempo, limit dan otorisasi?; Dosen/karyawan, identifikasi dan limit?; Limit, jatuh tempo, pengecualian? | Penjualan kredit menghasilkan piutang, bukan kas masuk. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
+| FEAT-CS-09 | Penggunaan alokasi mengurangi ledger alokasi, tidak otomatis membuat piutang. | Kasir — Transaksi / Bayar. | Sumber, besaran, waktu dan jenis alokasi?; Carry-over, reset, prorata?; Alokasi dapat ditambah siapa dan kapan? | Penggunaan alokasi mengurangi ledger alokasi, tidak otomatis membuat piutang. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
+| FEAT-CS-10 | Logo dan tagline tervalidasi. | Kasir — Transaksi / Struk. | Aset resmi, ukuran dan format?; Izin cetak ulang dan model printer? | Logo dan tagline tervalidasi; struk tetap terbaca pada printer asli. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-CS-11 | Cetak ulang memakai transaksi dan nomor yang sama tanpa mutasi baru. | Kasir — Riwayat / Struk. | Izin cetak ulang dan model printer?; Matriks hak akses dan kasir membantu penerimaan? | Cetak ulang memakai transaksi dan nomor yang sama tanpa mutasi baru. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-CS-12 | Retry identik mengembalikan hasil awal. | Kasir — Transaksi / Status. | Prosedur insiden pembayaran berhasil tetapi commit gagal?; Skenario pemulihan tiap metode baru? | Retry identik mengembalikan hasil awal; status tidak pasti tidak memicu bayar ulang. | IMPLEMENTED VERIFIED | DEMO OPTIONAL / P0 |
 
 #### DOM-09 — Retur & koreksi
 
@@ -283,53 +283,53 @@ Tidak ada `FEAT` historis yang menjadikan domain ini sebagai domain utama; cakup
 
 | FEAT | Kapabilitas | Aktor / UI target | Alur gagal (kandidat) | AC awal (sumber) | Aktual A-03 | Target A-04 |
 | --- | --- | --- | --- | --- | --- | --- |
-| FEAT-MB-01 | Identitas member unik dan kelayakan dapat diperiksa sesuai SO… | Admin — Member / Master. | Dosen/karyawan, identifikasi dan limit?; Limit, jatuh tempo, pengecuali… | Identitas member unik dan kelayakan dapat diperiksa sesuai SOP. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
-| FEAT-MB-02 | Metode identifikasi sah menemukan member tepat tanpa kebocora… | Admin Kasir — Member / Cari. | Dosen/karyawan, identifikasi dan limit?; Limit, jatuh tempo, pengecuali… | Metode identifikasi sah menemukan member tepat tanpa kebocoran data. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
-| FEAT-MB-03 | Kelompok dosen/karyawan hanya diterapkan setelah definisi dis… | Admin — Member / Kelompok. | Dosen/karyawan, identifikasi dan limit? | Kelompok dosen/karyawan hanya diterapkan setelah definisi disahkan. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
-| FEAT-MB-04 | Alokasi periode tercatat terpisah dari piutang. | Admin — Member / Alokasi. | Sumber, besaran, waktu dan jenis alokasi?; Carry-over, reset, prorata?;… | Alokasi periode tercatat terpisah dari piutang. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
-| FEAT-MB-05 | Sisa alokasi sesuai ledger. | Admin Kasir — Member / Saldo. | Sumber, besaran, waktu dan jenis alokasi?; Carry-over, reset, prorata?;… | Sisa alokasi sesuai ledger; reset/carry-over mengikuti kebijakan. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
-| FEAT-MB-06 | Penambahan berizin tercatat dengan bukti dan periode. | Admin — Member / Alokasi. | Sumber, besaran, waktu dan jenis alokasi?; Alokasi dapat ditambah siapa… | Penambahan berizin tercatat dengan bukti dan periode. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
-| FEAT-MB-07 | Saldo piutang bertambah sesuai transaksi kredit, tidak tercam… | Admin — Member / Piutang. | Jatuh tempo, limit dan otorisasi?; Limit, jatuh tempo, pengecualian? | Saldo piutang bertambah sesuai transaksi kredit, tidak tercampur alokas… | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
+| FEAT-MB-01 | Identitas member unik dan kelayakan dapat diperiksa sesuai SOP. | Admin — Member / Master. | Dosen/karyawan, identifikasi dan limit?; Limit, jatuh tempo, pengecualian? | Identitas member unik dan kelayakan dapat diperiksa sesuai SOP. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
+| FEAT-MB-02 | Metode identifikasi sah menemukan member tepat tanpa kebocoran data. | Admin Kasir — Member / Cari. | Dosen/karyawan, identifikasi dan limit?; Limit, jatuh tempo, pengecualian? | Metode identifikasi sah menemukan member tepat tanpa kebocoran data. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
+| FEAT-MB-03 | Kelompok dosen/karyawan hanya diterapkan setelah definisi disahkan. | Admin — Member / Kelompok. | Dosen/karyawan, identifikasi dan limit? | Kelompok dosen/karyawan hanya diterapkan setelah definisi disahkan. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
+| FEAT-MB-04 | Alokasi periode tercatat terpisah dari piutang. | Admin — Member / Alokasi. | Sumber, besaran, waktu dan jenis alokasi?; Carry-over, reset, prorata?; Alokasi dapat ditambah siapa dan kapan? | Alokasi periode tercatat terpisah dari piutang. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
+| FEAT-MB-05 | Sisa alokasi sesuai ledger. | Admin Kasir — Member / Saldo. | Sumber, besaran, waktu dan jenis alokasi?; Carry-over, reset, prorata?; Alokasi dapat ditambah siapa dan kapan? | Sisa alokasi sesuai ledger; reset/carry-over mengikuti kebijakan. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
+| FEAT-MB-06 | Penambahan berizin tercatat dengan bukti dan periode. | Admin — Member / Alokasi. | Sumber, besaran, waktu dan jenis alokasi?; Alokasi dapat ditambah siapa dan kapan? | Penambahan berizin tercatat dengan bukti dan periode. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
+| FEAT-MB-07 | Saldo piutang bertambah sesuai transaksi kredit, tidak tercampur alokasi. | Admin — Member / Piutang. | Jatuh tempo, limit dan otorisasi?; Limit, jatuh tempo, pengecualian? | Saldo piutang bertambah sesuai transaksi kredit, tidak tercampur alokasi. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
 | FEAT-MB-08 | Pembayaran sah mengurangi piutang tepat satu kali. | Admin Kasir — Member / Pelunasan. | Cicilan, kanal, alokasi ke tagihan?; Tanggal 23/25, otoritas dan bukti? | Pembayaran sah mengurangi piutang tepat satu kali; cicilan sesuai SOP. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
-| FEAT-MB-09 | Riwayat menelusuri transaksi, alokasi dan pelunasan sesuai ha… | Admin Kasir — Member / Riwayat. | Dosen/karyawan, identifikasi dan limit?; Jatuh tempo, limit dan otorisa… | Riwayat menelusuri transaksi, alokasi dan pelunasan sesuai hak akses. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
-| FEAT-MB-10 | Transaksi melampaui limit sah ditolak. | Admin — Member / Kebijakan. | Dosen/karyawan, identifikasi dan limit?; Limit, jatuh tempo, pengecuali… | Transaksi melampaui limit sah ditolak; tanggal tidak dikarang. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
-| FEAT-MB-11 | Rekap cocok dengan saldo piutang per member dan periode. | Admin — Member / Tagihan. | Jatuh tempo, limit dan otorisasi?; Cicilan, kanal, alokasi ke tagihan?;… | Rekap cocok dengan saldo piutang per member dan periode. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
-| FEAT-MB-12 | Hanya bukti terkonfirmasi mengurangi piutang. | Admin — Member / Pelunasan. | Penagihan 23/penggajian 25 benar? siapa verifikasi?; Tanggal 23/25, oto… | Hanya bukti terkonfirmasi mengurangi piutang; tanggal 23/25 bukan trigg… | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
-| FEAT-RP-06 | Ringkasan alokasi sesuai ledger dan akses. | Admin — Laporan / Member. | Dosen/karyawan, identifikasi dan limit?; Sumber, besaran, waktu dan jen… | Ringkasan alokasi sesuai ledger dan akses. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
+| FEAT-MB-09 | Riwayat menelusuri transaksi, alokasi dan pelunasan sesuai hak akses. | Admin Kasir — Member / Riwayat. | Dosen/karyawan, identifikasi dan limit?; Jatuh tempo, limit dan otorisasi?; Cicilan, kanal, alokasi ke tagihan?; Sumber, besaran, waktu dan jenis alokasi? | Riwayat menelusuri transaksi, alokasi dan pelunasan sesuai hak akses. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
+| FEAT-MB-10 | Transaksi melampaui limit sah ditolak. | Admin — Member / Kebijakan. | Dosen/karyawan, identifikasi dan limit?; Limit, jatuh tempo, pengecualian? | Transaksi melampaui limit sah ditolak; tanggal tidak dikarang. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
+| FEAT-MB-11 | Rekap cocok dengan saldo piutang per member dan periode. | Admin — Member / Tagihan. | Jatuh tempo, limit dan otorisasi?; Cicilan, kanal, alokasi ke tagihan?; Limit, jatuh tempo, pengecualian? | Rekap cocok dengan saldo piutang per member dan periode. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
+| FEAT-MB-12 | Hanya bukti terkonfirmasi mengurangi piutang. | Admin — Member / Pelunasan. | Penagihan 23/penggajian 25 benar? siapa verifikasi?; Tanggal 23/25, otoritas dan bukti? | Hanya bukti terkonfirmasi mengurangi piutang; tanggal 23/25 bukan trigger. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
+| FEAT-RP-06 | Ringkasan alokasi sesuai ledger dan akses. | Admin — Laporan / Member. | Dosen/karyawan, identifikasi dan limit?; Sumber, besaran, waktu dan jenis alokasi?; Carry-over, reset, prorata? | Ringkasan alokasi sesuai ledger dan akses. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
 
 #### DOM-11 — Keuangan
 
 | FEAT | Kapabilitas | Aktor / UI target | Alur gagal (kandidat) | AC awal (sumber) | Aktual A-03 | Target A-04 |
 | --- | --- | --- | --- | --- | --- | --- |
-| FEAT-FN-01 | Kas fisik dipisahkan dari penjualan nonkas dan pengeluaran be… | Admin Kasir — Keuangan / Buku kas. | Otoritas, bukti, pembayaran parsial?; Format asli, modal, selisih, meto… | Kas fisik dipisahkan dari penjualan nonkas dan pengeluaran berreferensi. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
+| FEAT-FN-01 | Kas fisik dipisahkan dari penjualan nonkas dan pengeluaran berreferensi. | Admin Kasir — Keuangan / Buku kas. | Otoritas, bukti, pembayaran parsial?; Format asli, modal, selisih, metode rilis?; Modal, selisih, approval, faktur? | Kas fisik dipisahkan dari penjualan nonkas dan pengeluaran berreferensi. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
 | FEAT-FN-02 | Pembayaran supplier bukan penjualan negatif. | Admin Kasir — Keuangan / Kas keluar. | Otoritas, bukti, pembayaran parsial?; Modal, selisih, approval, faktur? | Pembayaran supplier bukan penjualan negatif; tercatat sekali. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
-| FEAT-FN-04 | Kas keluar dapat ditelusuri ke faktur/penerimaan yang sah. | Admin — Keuangan / Supplier. | Otoritas, bukti, pembayaran parsial?; Format, nomor, akses, retensi?; S… | Kas keluar dapat ditelusuri ke faktur/penerimaan yang sah. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
-| FEAT-FN-06 | Tunai, QRIS dan metode tambahan dalam scope tidak tercampur. | Admin Kasir — Shift / Rekap. | Format asli, modal, selisih, metode rilis?; Rumus setoran dan format fi… | Tunai, QRIS dan metode tambahan dalam scope tidak tercampur. | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
+| FEAT-FN-04 | Kas keluar dapat ditelusuri ke faktur/penerimaan yang sah. | Admin — Keuangan / Supplier. | Otoritas, bukti, pembayaran parsial?; Format, nomor, akses, retensi?; Siapa input dan lihat? | Kas keluar dapat ditelusuri ke faktur/penerimaan yang sah. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
+| FEAT-FN-06 | Tunai, QRIS dan metode tambahan dalam scope tidak tercampur. | Admin Kasir — Shift / Rekap. | Format asli, modal, selisih, metode rilis?; Rumus setoran dan format fisik?; Modal, selisih, approval, faktur? | Tunai, QRIS dan metode tambahan dalam scope tidak tercampur. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
 
 #### DOM-12 — Shift & setoran
 
 | FEAT | Kapabilitas | Aktor / UI target | Alur gagal (kandidat) | AC awal (sumber) | Aktual A-03 | Target A-04 |
 | --- | --- | --- | --- | --- | --- | --- |
 | FEAT-FN-05 | Modal awal tersimpan pada shift. | Kasir — Shift / Buka. | Modal awal dan alih shift?; Override dan pergantian kasir? | Modal awal tersimpan pada shift; nilai kosong/nol sesuai SOP. | IMPLEMENTED VERIFIED | PENDING DECISION / P0 |
-| FEAT-FN-07 | Kas hitung dibandingkan dengan kas ekspektasi menurut rumus s… | Admin Kasir — Shift / Hitung kas. | Format asli, modal, selisih, metode rilis?; Rumus setoran dan format fi… | Kas hitung dibandingkan dengan kas ekspektasi menurut rumus sah. | PARTIAL | PENDING DECISION / P0 |
-| FEAT-FN-08 | Tutup eksplisit, ringkasan tersimpan. | Kasir — Shift / Tutup. | Format asli, modal, selisih, metode rilis?; Rumus setoran dan format fi… | Tutup eksplisit, ringkasan tersimpan; retry tidak menutup dua kali. | PARTIAL | PENDING DECISION / P0 |
-| FEAT-FN-09 | Format mengikuti contoh asli dan mereferensikan shift tersimp… | Kasir — Shift / Cetak setoran. | Rumus setoran dan format fisik?; Format asli, modal, selisih, metode ri… | Format mengikuti contoh asli dan mereferensikan shift tersimpan. | NOT IMPLEMENTED CONFIRMED | PRODUCTION DAY-ONE REQUIRED /… |
+| FEAT-FN-07 | Kas hitung dibandingkan dengan kas ekspektasi menurut rumus sah. | Admin Kasir — Shift / Hitung kas. | Format asli, modal, selisih, metode rilis?; Rumus setoran dan format fisik?; Modal, selisih, approval, faktur? | Kas hitung dibandingkan dengan kas ekspektasi menurut rumus sah. | PARTIAL | PENDING DECISION / P0 |
+| FEAT-FN-08 | Tutup eksplisit, ringkasan tersimpan. | Kasir — Shift / Tutup. | Format asli, modal, selisih, metode rilis?; Rumus setoran dan format fisik?; Override dan pergantian kasir?; Modal, selisih, approval, faktur? | Tutup eksplisit, ringkasan tersimpan; retry tidak menutup dua kali. | PARTIAL | PENDING DECISION / P0 |
+| FEAT-FN-09 | Format mengikuti contoh asli dan mereferensikan shift tersimpan. | Kasir — Shift / Cetak setoran. | Rumus setoran dan format fisik?; Format asli, modal, selisih, metode rilis? | Format mengikuti contoh asli dan mereferensikan shift tersimpan. | NOT IMPLEMENTED CONFIRMED | PRODUCTION DAY-ONE REQUIRED / P0 |
 
 #### DOM-13 — Laporan
 
 | FEAT | Kapabilitas | Aktor / UI target | Alur gagal (kandidat) | AC awal (sumber) | Aktual A-03 | Target A-04 |
 | --- | --- | --- | --- | --- | --- | --- |
-| FEAT-DB-01 | Filter periode menghasilkan omzet yang cocok dengan laporan t… | Admin — Dashboard / Ringkasan. | Indikator final dan periode?; Filter supplier/departemen diperlukan? | Filter periode menghasilkan omzet yang cocok dengan laporan transaksi t… | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-DB-02 | Ukur jumlah dan nilai rata-rata transaksi pada periode yang s… | Admin — Dashboard / Ringkasan. | Indikator final dan periode?; Filter supplier/departemen diperlukan? | Jumlah cocok dengan transaksi; rata-rata memakai denominator yang disah… | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-DB-03 | Tampilkan laba kotor dan margin aktual berdasarkan HPP terval… | Admin — Dashboard / Profitabilitas. | Metode biaya dan pajak?; Weighted average atau metode lain?; Target per… | Nilai hanya tampil setelah HPP dan formula margin disahkan; rekonsilias… | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-DB-07 | Klik kartu membawa filter terkait ke rincian yang diizinkan. | Admin Kru Stok — Dashboard / Kartu. | Kartu dan platform mana?; Matriks hak akses dan kasir membantu penerima… | Klik kartu membawa filter terkait ke rincian yang diizinkan. | PARTIAL | PRODUCTION CONDITIONAL / P1 |
-| FEAT-RP-01 | Filter tanggal/shift cocok dengan transaksi lokal. | Admin — Laporan / Penjualan. | Filter supplier/departemen diperlukan?; Indikator final dan periode? | Filter tanggal/shift cocok dengan transaksi lokal. | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-RP-02 | Sajikan laporan laba kotor dan margin aktual yang dapat direk… | Admin — Laporan / Profitabilitas. | Metode biaya dan pajak?; Weighted average atau metode lain?; Target per… | Laba kotor menggunakan HPP tervalidasi, bukan harga supplier termurah. | NOT IMPLEMENTED CONFIRMED | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-RP-03 | Agregasi per supplier cocok dengan penerimaan yang disahkan. | Admin — Laporan / Pembelian. | Harga termasuk pajak/ongkir?; SOP pemeriksaan, selisih dan peran kasir? | Agregasi per supplier cocok dengan penerimaan yang disahkan. | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-RP-05 | Peringkat berdasarkan metrik dan periode yang disahkan. | Admin — Laporan / Penjualan. | Filter supplier/departemen diperlukan?; Indikator final dan periode? | Peringkat berdasarkan metrik dan periode yang disahkan; jumlah/omzet di… | NOT IMPLEMENTED CONFIRMED | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-RP-07 | Saldo awal, penambahan dan pelunasan dapat direkonsiliasi. | Admin — Laporan / Piutang. | Jatuh tempo, limit dan otorisasi?; Cicilan, kanal, alokasi ke tagihan?;… | Saldo awal, penambahan dan pelunasan dapat direkonsiliasi. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
-| FEAT-RP-08 | Kas fisik, nonkas dan pengeluaran disajikan terpisah. | Admin — Laporan / Keuangan. | Otoritas, bukti, pembayaran parsial?; Format asli, modal, selisih, meto… | Kas fisik, nonkas dan pengeluaran disajikan terpisah. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
-| FEAT-RP-09 | Rekap per shift cocok dengan ringkasan tersimpan. | Admin — Laporan / Setoran. | Rumus setoran dan format fisik?; Format asli, modal, selisih, metode ri… | Rekap per shift cocok dengan ringkasan tersimpan. | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
+| FEAT-DB-01 | Filter periode menghasilkan omzet yang cocok dengan laporan transaksi tersimpan. | Admin — Dashboard / Ringkasan. | Indikator final dan periode?; Filter supplier/departemen diperlukan? | Filter periode menghasilkan omzet yang cocok dengan laporan transaksi tersimpan. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-DB-02 | Ukur jumlah dan nilai rata-rata transaksi pada periode yang sama. | Admin — Dashboard / Ringkasan. | Indikator final dan periode?; Filter supplier/departemen diperlukan? | Jumlah cocok dengan transaksi; rata-rata memakai denominator yang disahkan, kosong bila nol. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-DB-03 | Tampilkan laba kotor dan margin aktual berdasarkan HPP tervalidasi, bukan simulasi harga. | Admin — Dashboard / Profitabilitas. | Metode biaya dan pajak?; Weighted average atau metode lain?; Target persentase, pembulatan?; Status perpajakan dan perlakuan faktur? | Nilai hanya tampil setelah HPP dan formula margin disahkan; rekonsiliasi ke laporan. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-DB-07 | Klik kartu membawa filter terkait ke rincian yang diizinkan. | Admin Kru Stok — Dashboard / Kartu. | Kartu dan platform mana?; Matriks hak akses dan kasir membantu penerimaan? | Klik kartu membawa filter terkait ke rincian yang diizinkan. | PARTIAL | PRODUCTION CONDITIONAL / P1 |
+| FEAT-RP-01 | Filter tanggal/shift cocok dengan transaksi lokal. | Admin — Laporan / Penjualan. | Filter supplier/departemen diperlukan?; Indikator final dan periode? | Filter tanggal/shift cocok dengan transaksi lokal. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-RP-02 | Sajikan laporan laba kotor dan margin aktual yang dapat direkonsiliasi. | Admin — Laporan / Profitabilitas. | Metode biaya dan pajak?; Weighted average atau metode lain?; Target persentase, pembulatan?; Status perpajakan dan perlakuan faktur? | Laba kotor menggunakan HPP tervalidasi, bukan harga supplier termurah. | NOT IMPLEMENTED CONFIRMED | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-RP-03 | Agregasi per supplier cocok dengan penerimaan yang disahkan. | Admin — Laporan / Pembelian. | Harga termasuk pajak/ongkir?; SOP pemeriksaan, selisih dan peran kasir? | Agregasi per supplier cocok dengan penerimaan yang disahkan. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-RP-05 | Peringkat berdasarkan metrik dan periode yang disahkan. | Admin — Laporan / Penjualan. | Filter supplier/departemen diperlukan?; Indikator final dan periode? | Peringkat berdasarkan metrik dan periode yang disahkan; jumlah/omzet dibedakan. | NOT IMPLEMENTED CONFIRMED | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-RP-07 | Saldo awal, penambahan dan pelunasan dapat direkonsiliasi. | Admin — Laporan / Piutang. | Jatuh tempo, limit dan otorisasi?; Cicilan, kanal, alokasi ke tagihan?; Penagihan 23/penggajian 25 benar? siapa verifikasi? | Saldo awal, penambahan dan pelunasan dapat direkonsiliasi. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P0 |
+| FEAT-RP-08 | Kas fisik, nonkas dan pengeluaran disajikan terpisah. | Admin — Laporan / Keuangan. | Otoritas, bukti, pembayaran parsial?; Format asli, modal, selisih, metode rilis?; Modal, selisih, approval, faktur? | Kas fisik, nonkas dan pengeluaran disajikan terpisah. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
+| FEAT-RP-09 | Rekap per shift cocok dengan ringkasan tersimpan. | Admin — Laporan / Setoran. | Rumus setoran dan format fisik?; Format asli, modal, selisih, metode rilis? | Rekap per shift cocok dengan ringkasan tersimpan. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
 
 #### DOM-14 — Analitik
 
@@ -339,37 +339,37 @@ Tidak ada `FEAT` historis yang menjadikan domain ini sebagai domain utama; cakup
 
 | FEAT | Kapabilitas | Aktor / UI target | Alur gagal (kandidat) | AC awal (sumber) | Aktual A-03 | Target A-04 |
 | --- | --- | --- | --- | --- | --- | --- |
-| FEAT-SE-02 | Identitas toko tervalidasi tampil konsisten tanpa mengubah tr… | Admin — Pengaturan / Identitas. | Aset resmi, ukuran dan format? | Identitas toko tervalidasi tampil konsisten tanpa mengubah transaksi la… | NOT IMPLEMENTED CONFIRMED | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-SE-03 | Aset lokal resmi dan tagline disetujui. | Admin — Pengaturan / Struk. | Aset resmi, ukuran dan format? | Aset lokal resmi dan tagline disetujui; uji hasil cetak. | NOT IMPLEMENTED CONFIRMED | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-SE-04 | Printer tujuan dapat dipilih/diuji sesuai desain. | Admin — Pengaturan / Perangkat. | Izin cetak ulang dan model printer?; Model, driver dan spesifikasi?; Sp… | Printer tujuan dapat dipilih/diuji sesuai desain; gagal cetak tidak mem… | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
+| FEAT-SE-02 | Identitas toko tervalidasi tampil konsisten tanpa mengubah transaksi lama. | Admin — Pengaturan / Identitas. | Aset resmi, ukuran dan format? | Identitas toko tervalidasi tampil konsisten tanpa mengubah transaksi lama. | NOT IMPLEMENTED CONFIRMED | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-SE-03 | Aset lokal resmi dan tagline disetujui. | Admin — Pengaturan / Struk. | Aset resmi, ukuran dan format? | Aset lokal resmi dan tagline disetujui; uji hasil cetak. | NOT IMPLEMENTED CONFIRMED | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-SE-04 | Printer tujuan dapat dipilih/diuji sesuai desain. | Admin — Pengaturan / Perangkat. | Izin cetak ulang dan model printer?; Model, driver dan spesifikasi?; Spesifikasi dan ambang waktu? | Printer tujuan dapat dipilih/diuji sesuai desain; gagal cetak tidak membatalkan sale. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
 
 #### DOM-16 — Keandalan
 
 | FEAT | Kapabilitas | Aktor / UI target | Alur gagal (kandidat) | AC awal (sumber) | Aktual A-03 | Target A-04 |
 | --- | --- | --- | --- | --- | --- | --- |
-| FEAT-SE-07 | Cadangan konsisten dapat diperiksa dan hasil gagal tampil jel… | Admin — Pengaturan / Cadangan. | Jadwal, media, RPO/RTO? | Cadangan konsisten dapat diperiksa dan hasil gagal tampil jelas. | PARTIAL | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-SE-08 | Restore test terisolasi. | Admin — Pengaturan / Pemulihan. | Jadwal, media, RPO/RTO?; Waktu henti dan penanggung jawab? | Restore test terisolasi; cadangan rusak tidak menimpa database aktif. | IMPLEMENTED VERIFIED | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-ON-08 | Simpan cadangan tambahan terenkripsi di Drive untuk pemulihan… | Admin — Pengaturan / Cadangan online. | Jadwal, media, RPO/RTO?; Retensi, akses laporan, kebijakan akun?; Batas… | Enkripsi, akses, kuota dan restore diuji; bukan pengganti backup lokal. | NOT IMPLEMENTED CONFIRMED | COMMERCIAL / P1 |
+| FEAT-SE-07 | Cadangan konsisten dapat diperiksa dan hasil gagal tampil jelas. | Admin — Pengaturan / Cadangan. | Jadwal, media, RPO/RTO? | Cadangan konsisten dapat diperiksa dan hasil gagal tampil jelas. | PARTIAL | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-SE-08 | Restore test terisolasi. | Admin — Pengaturan / Pemulihan. | Jadwal, media, RPO/RTO?; Waktu henti dan penanggung jawab? | Restore test terisolasi; cadangan rusak tidak menimpa database aktif. | IMPLEMENTED VERIFIED | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-ON-08 | Simpan cadangan tambahan terenkripsi di Drive untuk pemulihan yang teruji. | Admin — Pengaturan / Cadangan online. | Jadwal, media, RPO/RTO?; Retensi, akses laporan, kebijakan akun?; Batas pemakaian aktual? | Enkripsi, akses, kuota dan restore diuji; bukan pengganti backup lokal. | NOT IMPLEMENTED CONFIRMED | COMMERCIAL / P1 |
 
 #### DOM-17 — Monitoring online
 
 | FEAT | Kapabilitas | Aktor / UI target | Alur gagal (kandidat) | AC awal (sumber) | Aktual A-03 | Target A-04 |
 | --- | --- | --- | --- | --- | --- | --- |
-| FEAT-RP-10 | Workbook sesuai filter. | Admin — Laporan / Ekspor. | Filter supplier/departemen diperlukan?; QRIS merchant punya konektivita… | Workbook sesuai filter; kegagalan tulis tidak mengubah transaksi; uji f… | CONFLICT | PRODUCTION DAY-ONE REQUIRED /… |
-| FEAT-RP-11 | Antrean gagal dapat dipulihkan tanpa duplikasi. | Admin — Laporan / Sinkronisasi. | Dataset, frekuensi, kuota, histori?; SLA, frekuensi dan rekonsiliasi?; … | Antrean gagal dapat dipulihkan tanpa duplikasi; data lokal tetap otorit… | PARTIAL | PRODUCTION CONDITIONAL / P0 |
-| FEAT-SE-05 | Konfigurasi berizin, rahasia terlindungi, status uji berbeda … | Admin — Pengaturan / Integrasi. | Dataset, frekuensi, kuota, histori?; SLA, frekuensi dan rekonsiliasi?; … | Konfigurasi berizin, rahasia terlindungi, status uji berbeda dari statu… | PARTIAL | PRODUCTION CONDITIONAL / P1 |
-| FEAT-ON-03 | Grafik cocok dengan dataset, denominator jelas, nol tidak men… | Manajer Owner — Dashboard / Performa. | Dataset, frekuensi, kuota, histori?; Detail keuangan dan data pribadi y… | Grafik cocok dengan dataset, denominator jelas, nol tidak menimbulkan p… | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
-| FEAT-ON-04 | Periode pembanding konsisten dan data belum sinkron ditandai. | Manajer Owner — Performa. | Dataset, frekuensi, kuota, histori?; Detail keuangan dan data pribadi y… | Periode pembanding konsisten dan data belum sinkron ditandai. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
-| FEAT-ON-05 | Target hanya ditampilkan dari sumber yang disahkan. | Manajer Owner — Performa / Target. | Dataset, frekuensi, kuota, histori?; Detail keuangan dan data pribadi y… | Target hanya ditampilkan dari sumber yang disahkan; tidak ada remote wr… | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
-| FEAT-ON-06 | Waktu sukses terakhir dan data basi dibedakan dari waktu memb… | Manajer Owner Admin — Dashboard / Status data. | SLA, frekuensi dan rekonsiliasi?; Dataset, frekuensi, kuota, histori? | Waktu sukses terakhir dan data basi dibedakan dari waktu membuka dashbo… | PARTIAL | PRODUCTION CONDITIONAL / P1 |
-| FEAT-ON-07 | Kirim notifikasi operasional terpilih ke penerima Telegram be… | Manajer Owner — Notifikasi eksternal. | Retensi, akses laporan, kebijakan akun?; SLA, frekuensi dan rekonsilias… | Notifikasi hanya data yang diizinkan; tidak menghambat transaksi lokal. | NOT IMPLEMENTED CONFIRMED | COMMERCIAL / P2 |
-| FEAT-ON-09 | Evaluasi alternatif dashboard read-only ketika Looker Studio … | Manajer Owner — Alternatif monitoring. | Dataset, frekuensi, kuota, histori?; Detail keuangan dan data pribadi y… | Hanya dipilih jika Looker Studio tidak memenuhi kebutuhan dan review bi… | NOT IMPLEMENTED CONFIRMED | FUTURE / P3 |
+| FEAT-RP-10 | Workbook sesuai filter. | Admin — Laporan / Ekspor. | Filter supplier/departemen diperlukan?; QRIS merchant punya konektivitas terpisah? | Workbook sesuai filter; kegagalan tulis tidak mengubah transaksi; uji file terkunci. | CONFLICT | PRODUCTION DAY-ONE REQUIRED / P0 |
+| FEAT-RP-11 | Antrean gagal dapat dipulihkan tanpa duplikasi. | Admin — Laporan / Sinkronisasi. | Dataset, frekuensi, kuota, histori?; SLA, frekuensi dan rekonsiliasi?; Prosedur deployment dan akun tujuan? | Antrean gagal dapat dipulihkan tanpa duplikasi; data lokal tetap otoritatif. | PARTIAL | PRODUCTION CONDITIONAL / P0 |
+| FEAT-SE-05 | Konfigurasi berizin, rahasia terlindungi, status uji berbeda dari status sinkronisasi. | Admin — Pengaturan / Integrasi. | Dataset, frekuensi, kuota, histori?; SLA, frekuensi dan rekonsiliasi?; Prosedur deployment dan akun tujuan? | Konfigurasi berizin, rahasia terlindungi, status uji berbeda dari status sinkronisasi. | PARTIAL | PRODUCTION CONDITIONAL / P1 |
+| FEAT-ON-03 | Grafik cocok dengan dataset, denominator jelas, nol tidak menimbulkan persentase palsu. | Manajer Owner — Dashboard / Performa. | Dataset, frekuensi, kuota, histori?; Detail keuangan dan data pribadi yang boleh terlihat? | Grafik cocok dengan dataset, denominator jelas, nol tidak menimbulkan persentase palsu. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
+| FEAT-ON-04 | Periode pembanding konsisten dan data belum sinkron ditandai. | Manajer Owner — Performa. | Dataset, frekuensi, kuota, histori?; Detail keuangan dan data pribadi yang boleh terlihat?; Filter supplier/departemen diperlukan? | Periode pembanding konsisten dan data belum sinkron ditandai. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
+| FEAT-ON-05 | Target hanya ditampilkan dari sumber yang disahkan. | Manajer Owner — Performa / Target. | Dataset, frekuensi, kuota, histori?; Detail keuangan dan data pribadi yang boleh terlihat? | Target hanya ditampilkan dari sumber yang disahkan; tidak ada remote write. | NOT IMPLEMENTED CONFIRMED | PRODUCTION CONDITIONAL / P1 |
+| FEAT-ON-06 | Waktu sukses terakhir dan data basi dibedakan dari waktu membuka dashboard. | Manajer Owner Admin — Dashboard / Status data. | SLA, frekuensi dan rekonsiliasi?; Dataset, frekuensi, kuota, histori? | Waktu sukses terakhir dan data basi dibedakan dari waktu membuka dashboard. | PARTIAL | PRODUCTION CONDITIONAL / P1 |
+| FEAT-ON-07 | Kirim notifikasi operasional terpilih ke penerima Telegram berizin tanpa menghambat POS lokal. | Manajer Owner — Notifikasi eksternal. | Retensi, akses laporan, kebijakan akun?; SLA, frekuensi dan rekonsiliasi?; Batas pemakaian aktual? | Notifikasi hanya data yang diizinkan; tidak menghambat transaksi lokal. | NOT IMPLEMENTED CONFIRMED | COMMERCIAL / P2 |
+| FEAT-ON-09 | Evaluasi alternatif dashboard read-only ketika Looker Studio tidak mencukupi. | Manajer Owner — Alternatif monitoring. | Dataset, frekuensi, kuota, histori?; Detail keuangan dan data pribadi yang boleh terlihat?; Apakah dibutuhkan pada fase berikutnya?; Batas pemakaian aktual? | Hanya dipilih jika Looker Studio tidak memenuhi kebutuhan dan review biaya/keamanan lulus. | NOT IMPLEMENTED CONFIRMED | FUTURE / P3 |
 
 #### DOM-18 — Migrasi
 
 | FEAT | Kapabilitas | Aktor / UI target | Alur gagal (kandidat) | AC awal (sumber) | Aktual A-03 | Target A-04 |
 | --- | --- | --- | --- | --- | --- | --- |
-| FEAT-SE-09 | Data dan konfigurasi sandbox tidak menyentuh produksi. | Admin Kasir Kru Stok — Pengaturan / Lingkungan. | Prosedur deployment dan akun tujuan? | Data dan konfigurasi sandbox tidak menyentuh produksi; tidak ada toggle… | IMPLEMENTED VERIFIED | DEMO REQUIRED / P0 |
+| FEAT-SE-09 | Data dan konfigurasi sandbox tidak menyentuh produksi. | Admin Kasir Kru Stok — Pengaturan / Lingkungan. | Prosedur deployment dan akun tujuan? | Data dan konfigurasi sandbox tidak menyentuh produksi; tidak ada toggle yang melewati guard. | IMPLEMENTED VERIFIED | DEMO REQUIRED / P0 |
 
 #### DOM-19 — Performa & kualitas
 
@@ -764,7 +764,7 @@ Tabel di bawah memastikan tidak ada `INV` yang menjadi orphan tanpa disposisi. `
 | INV-DOM01-009 | — | NFR-03 | B-02: perluasan | PRODUCTION DAY-ONE REQUIRED | PARTIAL | tanpa FEAT historis |
 | INV-DOM01-010 | — | FR-078 | B-02: ID baru | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM01-011 | FEAT-ON-01, FEAT-ON-02 | FR-048, CT-04 | A-02 §19 | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | multi-FEAT |
-| INV-DOM01-012 | — | — | Non-requirement — kandidat komers… | COMMERCIAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
+| INV-DOM01-012 | — | — | Non-requirement — kandidat komers | COMMERCIAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM02-001 | FEAT-PD-01 | FR-001 | A-02 §19 | DEMO REQUIRED | IMPLEMENTED VERIFIED |  |
 | INV-DOM02-002 | FEAT-PD-03 | FR-001 | A-02 §19 | PRODUCTION DAY-ONE REQUIRED | PARTIAL |  |
 | INV-DOM02-003 | FEAT-PD-02, FEAT-PD-05 | FR-004, BR-02 | A-02 §19 | PRODUCTION DAY-ONE REQUIRED | PARTIAL | multi-FEAT |
@@ -776,7 +776,7 @@ Tabel di bawah memastikan tidak ada `INV` yang menjadi orphan tanpa disposisi. `
 | INV-DOM02-009 | — | FR-080 | B-02: ID baru | PRODUCTION DAY-ONE REQUIRED | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM02-010 | FEAT-PD-02 | FR-023 | A-02 §19 | DEMO OPTIONAL | PARTIAL |  |
 | INV-DOM02-011 | — | — | Non-requirement — fase pasca-rilis | POST-LAUNCH | PARTIAL | tanpa FEAT historis |
-| INV-DOM02-012 | — | — | Non-requirement — fase FUTURE (GA… | FUTURE | PARTIAL | tanpa FEAT historis |
+| INV-DOM02-012 | — | — | Non-requirement — fase FUTURE (GA | FUTURE | PARTIAL | tanpa FEAT historis |
 | INV-DOM03-001 | FEAT-PD-05 | FR-004 | A-02 §19 | PRODUCTION DAY-ONE REQUIRED | PARTIAL |  |
 | INV-DOM03-002 | — | FR-081 | B-02: ID baru | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM03-003 | — | FR-082 | B-02: ID baru | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
@@ -784,7 +784,7 @@ Tabel di bawah memastikan tidak ada `INV` yang menjadi orphan tanpa disposisi. `
 | INV-DOM03-005 | FEAT-PD-12, FEAT-CS-03 | FR-011, FR-012, BR-07 | A-02 §19 | PRODUCTION DAY-ONE REQUIRED | CONFLICT | multi-FEAT |
 | INV-DOM03-006 | — | FR-083 | B-02: ID baru | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM03-007 | — | FR-079 | B-02: ID baru | PRODUCTION CONDITIONAL | CONFLICT | tanpa FEAT historis |
-| INV-DOM03-008 | — | — | Non-requirement — fase FUTURE (DR… | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
+| INV-DOM03-008 | — | — | Non-requirement — fase FUTURE (DR | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM03-009 | FEAT-PD-08 | FR-008, BR-05 | A-02 §19 | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED |  |
 | INV-DOM03-010 | — | BR-04 | A-02 §19 | PRODUCTION DAY-ONE REQUIRED | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM03-011 | FEAT-PD-10 | FR-008 | A-02 §19 | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED |  |
@@ -801,7 +801,7 @@ Tabel di bawah memastikan tidak ada `INV` yang menjadi orphan tanpa disposisi. `
 | INV-DOM05-004 | FEAT-SP-06 | FR-085 | B-02: ID baru | PRODUCTION DAY-ONE REQUIRED | NOT IMPLEMENTED CONFIRMED |  |
 | INV-DOM05-005 | — | FR-085 | B-02: ID baru | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM05-006 | — | FR-086 | B-02: ID baru | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
-| INV-DOM05-007 | — | — | Non-requirement — fase FUTURE; V2… | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
+| INV-DOM05-007 | — | — | Non-requirement — fase FUTURE; V2 | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM05-008 | — | FR-087 | B-02: ID baru | PRODUCTION DAY-ONE REQUIRED | PARTIAL | tanpa FEAT historis |
 | INV-DOM05-009 | FEAT-SP-11 | FR-062 | B-02: perluasan | PRODUCTION DAY-ONE REQUIRED | PARTIAL |  |
 | INV-DOM06-001 | FEAT-IV-01 | FR-003, FR-019, NFR-02 | A-02 §19 | DEMO REQUIRED | IMPLEMENTED VERIFIED |  |
@@ -814,12 +814,12 @@ Tabel di bawah memastikan tidak ada `INV` yang menjadi orphan tanpa disposisi. `
 | INV-DOM06-008 | — | FR-020 | B-02: perluasan | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM06-009 | FEAT-IV-03 | FR-021, BR-10 | A-02 §19 | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED |  |
 | INV-DOM06-010 | — | FR-089 | B-02: ID baru | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
-| INV-DOM06-011 | — | — | Non-requirement — orphan: belum a… | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
-| INV-DOM07-001 | — | — | Non-requirement — fase FUTURE (DO… | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
-| INV-DOM07-002 | — | — | Non-requirement — fase FUTURE (DO… | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
-| INV-DOM07-003 | — | — | Non-requirement — fase FUTURE (DO… | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
-| INV-DOM07-004 | — | — | Non-requirement — fase FUTURE (DO… | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
-| INV-DOM07-005 | — | — | Non-requirement — fase FUTURE (DO… | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
+| INV-DOM06-011 | — | — | Non-requirement — orphan: belum a | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
+| INV-DOM07-001 | — | — | Non-requirement — fase FUTURE (DO | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
+| INV-DOM07-002 | — | — | Non-requirement — fase FUTURE (DO | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
+| INV-DOM07-003 | — | — | Non-requirement — fase FUTURE (DO | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
+| INV-DOM07-004 | — | — | Non-requirement — fase FUTURE (DO | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
+| INV-DOM07-005 | — | — | Non-requirement — fase FUTURE (DO | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM07-006 | — | CT-02 | A-02 §19 | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM08-001 | — | FR-031 | B-02: perluasan | DEMO REQUIRED | IMPLEMENTED VERIFIED | tanpa FEAT historis |
 | INV-DOM08-002 | FEAT-CS-01 | FR-023, FR-024 | A-02 §19 | DEMO REQUIRED | IMPLEMENTED VERIFIED |  |
@@ -850,8 +850,8 @@ Tabel di bawah memastikan tidak ada `INV` yang menjadi orphan tanpa disposisi. `
 | INV-DOM10-004 | FEAT-CS-08, FEAT-MB-07 | FR-035, BR-15 | A-02 §19 | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | multi-FEAT |
 | INV-DOM10-005 | FEAT-MB-08, FEAT-MB-12 | FR-036, FR-037, BR-16 | A-02 §19 | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | multi-FEAT |
 | INV-DOM10-006 | FEAT-MB-09, FEAT-MB-11, FEAT-RP-06 | FR-057, FR-058 | A-02 §19 | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | multi-FEAT |
-| INV-DOM10-007 | FEAT-CS-09, FEAT-MB-04, FEAT-MB-05,… | FR-038, FR-039, BR-15 | A-02 §19 | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | multi-FEAT |
-| INV-DOM10-008 | — | — | Non-requirement — DEFERRED ACTIVA… | FUTURE | CONFLICT | tanpa FEAT historis |
+| INV-DOM10-007 | FEAT-CS-09, FEAT-MB-04, FEAT-MB-05, | FR-038, FR-039, BR-15 | A-02 §19 | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | multi-FEAT |
+| INV-DOM10-008 | — | — | Non-requirement — DEFERRED ACTIVA | FUTURE | CONFLICT | tanpa FEAT historis |
 | INV-DOM11-001 | FEAT-FN-01, FEAT-FN-03 | FR-059 | A-02 §19 | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | multi-FEAT |
 | INV-DOM11-002 | FEAT-FN-02, FEAT-FN-04 | FR-040, BR-17 | A-02 §19 | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | multi-FEAT |
 | INV-DOM11-003 | — | FR-094 | B-02: ID baru | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
@@ -859,7 +859,7 @@ Tabel di bawah memastikan tidak ada `INV` yang menjadi orphan tanpa disposisi. `
 | INV-DOM11-005 | FEAT-FN-04 | FR-036 | B-02: perluasan | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED |  |
 | INV-DOM11-006 | FEAT-FN-06 | FR-095 | B-02: ID baru | PRODUCTION DAY-ONE REQUIRED | PARTIAL |  |
 | INV-DOM11-007 | — | FR-095 | B-02: ID baru | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
-| INV-DOM11-008 | — | — | Non-requirement — fase FUTURE; ko… | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
+| INV-DOM11-008 | — | — | Non-requirement — fase FUTURE; ko | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM11-009 | — | FR-096 | B-02: ID baru | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM12-001 | FEAT-FN-05 | FR-031, FR-060, BR-13, CT-01 | A-02 §19 | PENDING DECISION | IMPLEMENTED VERIFIED |  |
 | INV-DOM12-002 | FEAT-FN-06, FEAT-FN-07, FEAT-FN-08 | FR-032, FR-041, FR-061, BR-17 | A-02 §19 | PENDING DECISION | PARTIAL | multi-FEAT |
@@ -884,15 +884,15 @@ Tabel di bawah memastikan tidak ada `INV` yang menjadi orphan tanpa disposisi. `
 | INV-DOM13-015 | FEAT-DB-03, FEAT-RP-02 | FR-052 | A-02 §19 | PRODUCTION DAY-ONE REQUIRED | NOT IMPLEMENTED CONFIRMED | multi-FEAT |
 | INV-DOM13-016 | FEAT-RP-08 | FR-105 | B-02: ID baru | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED |  |
 | INV-DOM13-017 | FEAT-RP-06 | FR-064 | A-02 §19 | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED |  |
-| INV-DOM14-001 | — | — | Non-requirement — PENDING DECISIO… | PENDING DECISION | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
-| INV-DOM14-002 | — | — | Non-requirement — PENDING DECISIO… | PENDING DECISION | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
+| INV-DOM14-001 | — | — | Non-requirement — PENDING DECISIO | PENDING DECISION | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
+| INV-DOM14-002 | — | — | Non-requirement — PENDING DECISIO | PENDING DECISION | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM14-003 | — | — | Non-requirement — fase FUTURE | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM14-004 | — | — | Non-requirement — fase FUTURE | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM14-005 | — | — | Non-requirement — fase FUTURE | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM15-001 | FEAT-SP-05 | DM-05 | A-02 §19 | PRODUCTION DAY-ONE REQUIRED | PARTIAL |  |
 | INV-DOM15-002 | FEAT-SE-04 | FR-068, DM-05 | A-02 §19 | PRODUCTION DAY-ONE REQUIRED | PARTIAL |  |
 | INV-DOM15-003 | — | FR-030 | A-02 §19 | PRODUCTION DAY-ONE REQUIRED | PARTIAL | tanpa FEAT historis |
-| INV-DOM15-004 | — | — | Non-requirement — fase FUTURE (GA… | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
+| INV-DOM15-004 | — | — | Non-requirement — fase FUTURE (GA | FUTURE | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM15-005 | — | DM-05 | A-02 §19 | PRODUCTION DAY-ONE REQUIRED | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM15-006 | FEAT-CS-10, FEAT-SE-02, FEAT-SE-03 | FR-029, FR-067 | A-02 §19 | PRODUCTION DAY-ONE REQUIRED | NOT IMPLEMENTED CONFIRMED | multi-FEAT |
 | INV-DOM15-007 | — | FR-106 | B-02: ID baru | PRODUCTION DAY-ONE REQUIRED | PARTIAL | tanpa FEAT historis |
@@ -914,13 +914,13 @@ Tabel di bawah memastikan tidak ada `INV` yang menjadi orphan tanpa disposisi. `
 | INV-DOM17-001 | FEAT-RP-11 | NFR-01, NFR-04 | A-02 §19 | PRODUCTION CONDITIONAL | PARTIAL |  |
 | INV-DOM17-002 | FEAT-RP-11, FEAT-SE-05 | FR-047 | A-02 §19 | PRODUCTION CONDITIONAL | PARTIAL | multi-FEAT |
 | INV-DOM17-003 | FEAT-RP-10 | FR-066 | A-02 §19 | PRODUCTION DAY-ONE REQUIRED | CONFLICT |  |
-| INV-DOM17-004 | FEAT-ON-01, FEAT-ON-02, FEAT-ON-03,… | FR-047, FR-048, FR-070, FR-071, FR-072 | A-02 §19 | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | multi-FEAT |
+| INV-DOM17-004 | FEAT-ON-01, FEAT-ON-02, FEAT-ON-03, | FR-047, FR-048, FR-070, FR-071, FR-072 | A-02 §19 | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED | multi-FEAT |
 | INV-DOM17-005 | FEAT-ON-06 | NFR-04 | A-02 §19 | PRODUCTION CONDITIONAL | PARTIAL |  |
 | INV-DOM17-006 | FEAT-SE-05 | CT-04 | A-02 §19 | PRODUCTION CONDITIONAL | NOT IMPLEMENTED CONFIRMED |  |
 | INV-DOM17-007 | — | NFR-04 | B-02: perluasan | PRODUCTION CONDITIONAL | PARTIAL | tanpa FEAT historis |
 | INV-DOM17-008 | FEAT-ON-07 | FR-073 | A-02 §19 | COMMERCIAL | NOT IMPLEMENTED CONFIRMED |  |
 | INV-DOM17-009 | — | CT-03 | A-02 §19 | PRODUCTION CONDITIONAL | UNKNOWN | tanpa FEAT historis |
-| INV-DOM17-010 | — | — | Non-requirement — kandidat komers… | COMMERCIAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
+| INV-DOM17-010 | — | — | Non-requirement — kandidat komers | COMMERCIAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM17-011 | FEAT-ON-09 | FR-075 | A-02 §19 | FUTURE | NOT IMPLEMENTED CONFIRMED |  |
 | INV-DOM17-012 | — | CT-04 | A-02 §19 | FUTURE | NOT APPLICABLE | tanpa FEAT historis |
 | INV-DOM18-001 | — | DM-01 | A-02 §19 | PRODUCTION DAY-ONE REQUIRED | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
@@ -944,11 +944,11 @@ Tabel di bawah memastikan tidak ada `INV` yang menjadi orphan tanpa disposisi. `
 | INV-DOM20-002 | FEAT-SE-06 | FR-069 | A-02 §19 | PRODUCTION DAY-ONE REQUIRED | PARTIAL |  |
 | INV-DOM20-003 | — | NFR-03 | A-02 §19 | COMMERCIAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM20-004 | — | — | Non-requirement — fase pasca-rilis | POST-LAUNCH | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
-| INV-DOM20-005 | — | — | Non-requirement — kandidat komers… | COMMERCIAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
-| INV-DOM20-006 | — | — | Non-requirement — kandidat komers… | COMMERCIAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
-| INV-DOM20-007 | — | — | Non-requirement — kandidat komers… | COMMERCIAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
+| INV-DOM20-005 | — | — | Non-requirement — kandidat komers | COMMERCIAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
+| INV-DOM20-006 | — | — | Non-requirement — kandidat komers | COMMERCIAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
+| INV-DOM20-007 | — | — | Non-requirement — kandidat komers | COMMERCIAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM20-008 | — | NFR-07 | A-02 §19 | PRODUCTION DAY-ONE REQUIRED | PARTIAL | tanpa FEAT historis |
-| INV-DOM20-009 | — | — | Non-requirement — prosedur berizi… | COMMERCIAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
+| INV-DOM20-009 | — | — | Non-requirement — prosedur berizi | COMMERCIAL | NOT IMPLEMENTED CONFIRMED | tanpa FEAT historis |
 | INV-DOM20-010 | — | FR-110 | B-02: ID baru | PRODUCTION DAY-ONE REQUIRED | PARTIAL | tanpa FEAT historis |
 | INV-DOM20-011 | — | CT-03 | A-02 §19 | COMMERCIAL | UNKNOWN | tanpa FEAT historis |
 | INV-DOM20-012 | — | FR-109 | B-02: ID baru | PRODUCTION DAY-ONE REQUIRED | CONFLICT | tanpa FEAT historis |
@@ -997,57 +997,57 @@ Pertanyaan berikut berasal dari kolom "Aturan bisnis / pertanyaan pending" pada 
 
 | ID | Pertanyaan (sumber) | FEAT sumber | Pemilik usulan | Status |
 | --- | --- | --- | --- | --- |
-| Q-B03-01 | Alokasi dapat ditambah siapa dan kapan? | FEAT-CS-09, FEAT-MB-04, FEAT-MB-05, FEAT-MB… | Koordinator | PENDING VALIDATION |
+| Q-B03-01 | Alokasi dapat ditambah siapa dan kapan? | FEAT-CS-09, FEAT-MB-04, FEAT-MB-05, FEAT-MB | Koordinator | PENDING VALIDATION |
 | Q-B03-02 | Ambang, penerima dan waktu pengingat? | FEAT-DB-04, FEAT-PD-11 | Koordinator | PENDING VALIDATION |
 | Q-B03-03 | Apakah dibutuhkan pada fase berikutnya? | FEAT-ON-01, FEAT-ON-02, FEAT-ON-09 | Koordinator | PENDING VALIDATION |
 | Q-B03-04 | Apakah perlu approval tambahan? | FEAT-DB-04, FEAT-PD-11, FEAT-SE-06 | Koordinator | PENDING VALIDATION |
-| Q-B03-05 | Apakah scan juga digunakan di gudang? | FEAT-PD-01, FEAT-PD-02, FEAT-SP-05, FEAT-CS… | Koordinator | PENDING VALIDATION |
+| Q-B03-05 | Apakah scan juga digunakan di gudang? | FEAT-PD-01, FEAT-PD-02, FEAT-SP-05, FEAT-CS | Koordinator | PENDING VALIDATION |
 | Q-B03-06 | Aset resmi, ukuran dan format? | FEAT-CS-10, FEAT-SE-02, FEAT-SE-03 | Koordinator | PENDING VALIDATION |
 | Q-B03-07 | Barang wajib batch dan metode pengeluaran? | FEAT-DB-06, FEAT-SP-07, FEAT-IV-08 | Koordinator | PENDING VALIDATION |
 | Q-B03-08 | Barcode tiap unit/varian? | FEAT-PD-02, FEAT-PD-05 | Koordinator | PENDING VALIDATION |
 | Q-B03-09 | Barcode unik atau pilihan manual? | FEAT-PD-05, FEAT-CS-02 | Koordinator | PENDING VALIDATION |
 | Q-B03-10 | Batas nominal/persen, approval? | FEAT-PD-12, FEAT-CS-03 | Koordinator | PENDING VALIDATION |
 | Q-B03-11 | Batas pemakaian aktual? | FEAT-ON-07, FEAT-ON-08, FEAT-ON-09 | Koordinator | PENDING VALIDATION |
-| Q-B03-12 | Batch, supplier ganda, retur penerimaan? | FEAT-DB-06, FEAT-SP-02, FEAT-SP-05, FEAT-SP… | Pengelola | PENDING VALIDATION |
+| Q-B03-12 | Batch, supplier ganda, retur penerimaan? | FEAT-DB-06, FEAT-SP-02, FEAT-SP-05, FEAT-SP | Pengelola | PENDING VALIDATION |
 | Q-B03-13 | Berapa PCS per dus/paket? | FEAT-PD-04, FEAT-IV-02 | Koordinator | PENDING VALIDATION |
 | Q-B03-14 | Bukti merchant dan kegagalan jaringan? | FEAT-CS-05 | Koordinator | PENDING VALIDATION |
 | Q-B03-15 | Bukti merchant/EDC dan biaya? | FEAT-CS-05, FEAT-CS-06 | Pengelola | PENDING VALIDATION |
 | Q-B03-16 | Bukti, jenis kartu, biaya dan rekonsiliasi? | FEAT-CS-06 | Pengelola | PENDING VALIDATION |
-| Q-B03-17 | Carry-over, reset, prorata? | FEAT-CS-09, FEAT-MB-04, FEAT-MB-05, FEAT-RP… | Koordinator | PENDING VALIDATION |
-| Q-B03-18 | Cicilan, kanal, alokasi ke tagihan? | FEAT-MB-08, FEAT-MB-09, FEAT-MB-11, FEAT-RP… | Koordinator | PENDING VALIDATION |
+| Q-B03-17 | Carry-over, reset, prorata? | FEAT-CS-09, FEAT-MB-04, FEAT-MB-05, FEAT-RP | Koordinator | PENDING VALIDATION |
+| Q-B03-18 | Cicilan, kanal, alokasi ke tagihan? | FEAT-MB-08, FEAT-MB-09, FEAT-MB-11, FEAT-RP | Koordinator | PENDING VALIDATION |
 | Q-B03-19 | Dampak bahan/biaya tambahan pada stok? | FEAT-PD-07, FEAT-CS-02 | Pengelola | PENDING VALIDATION |
-| Q-B03-20 | Dataset, frekuensi, kuota, histori? | FEAT-RP-11, FEAT-SE-05, FEAT-ON-01, FEAT-ON… | Koordinator | PENDING VALIDATION |
-| Q-B03-21 | Definisi departemen dan kategori? | FEAT-PD-01, FEAT-PD-03, FEAT-SP-01, FEAT-IV… | Koordinator | PENDING VALIDATION |
-| Q-B03-22 | Detail keuangan dan data pribadi yang boleh terlihat? | FEAT-ON-01, FEAT-ON-02, FEAT-ON-03, FEAT-ON… | Koordinator | PENDING VALIDATION |
-| Q-B03-23 | Dosen/karyawan, identifikasi dan limit? | FEAT-CS-08, FEAT-MB-01, FEAT-MB-02, FEAT-MB… | Koordinator | PENDING VALIDATION |
-| Q-B03-24 | Filter dan akses Kru Stok? | FEAT-DB-05, FEAT-IV-01, FEAT-IV-05, FEAT-IV… | Koordinator | PENDING VALIDATION |
-| Q-B03-25 | Filter supplier/departemen diperlukan? | FEAT-DB-01, FEAT-DB-02, FEAT-RP-01, FEAT-RP… | Koordinator | PENDING VALIDATION |
-| Q-B03-26 | Format asli, modal, selisih, metode rilis? | FEAT-FN-01, FEAT-FN-06, FEAT-FN-07, FEAT-FN… | Koordinator | PENDING VALIDATION |
+| Q-B03-20 | Dataset, frekuensi, kuota, histori? | FEAT-RP-11, FEAT-SE-05, FEAT-ON-01, FEAT-ON | Koordinator | PENDING VALIDATION |
+| Q-B03-21 | Definisi departemen dan kategori? | FEAT-PD-01, FEAT-PD-03, FEAT-SP-01, FEAT-IV | Koordinator | PENDING VALIDATION |
+| Q-B03-22 | Detail keuangan dan data pribadi yang boleh terlihat? | FEAT-ON-01, FEAT-ON-02, FEAT-ON-03, FEAT-ON | Koordinator | PENDING VALIDATION |
+| Q-B03-23 | Dosen/karyawan, identifikasi dan limit? | FEAT-CS-08, FEAT-MB-01, FEAT-MB-02, FEAT-MB | Koordinator | PENDING VALIDATION |
+| Q-B03-24 | Filter dan akses Kru Stok? | FEAT-DB-05, FEAT-IV-01, FEAT-IV-05, FEAT-IV | Koordinator | PENDING VALIDATION |
+| Q-B03-25 | Filter supplier/departemen diperlukan? | FEAT-DB-01, FEAT-DB-02, FEAT-RP-01, FEAT-RP | Koordinator | PENDING VALIDATION |
+| Q-B03-26 | Format asli, modal, selisih, metode rilis? | FEAT-FN-01, FEAT-FN-06, FEAT-FN-07, FEAT-FN | Koordinator | PENDING VALIDATION |
 | Q-B03-27 | Format, nomor, akses, retensi? | FEAT-SP-08, FEAT-SP-09, FEAT-FN-04 | Koordinator | PENDING VALIDATION |
-| Q-B03-28 | Harga termasuk pajak/ongkir? | FEAT-SP-03, FEAT-SP-04, FEAT-SP-06, FEAT-SP… | Pengelola | PENDING VALIDATION |
+| Q-B03-28 | Harga termasuk pajak/ongkir? | FEAT-SP-03, FEAT-SP-04, FEAT-SP-06, FEAT-SP | Pengelola | PENDING VALIDATION |
 | Q-B03-29 | Identifier teknis, perangkat, approval? | FEAT-SE-01 | Koordinator | PENDING VALIDATION |
 | Q-B03-30 | Identitas PT/supplier dan SKU pemasok? | FEAT-SP-01, FEAT-SP-02 | Koordinator | PENDING VALIDATION |
-| Q-B03-31 | Indikator final dan periode? | FEAT-DB-01, FEAT-DB-02, FEAT-DB-05, FEAT-RP… | Koordinator | PENDING VALIDATION |
+| Q-B03-31 | Indikator final dan periode? | FEAT-DB-01, FEAT-DB-02, FEAT-DB-05, FEAT-RP | Koordinator | PENDING VALIDATION |
 | Q-B03-32 | Izin cetak ulang dan model printer? | FEAT-CS-10, FEAT-CS-11, FEAT-SE-04 | Koordinator | PENDING VALIDATION |
 | Q-B03-33 | Jadwal, media, RPO/RTO? | FEAT-SE-07, FEAT-SE-08, FEAT-ON-08 | Koordinator | PENDING VALIDATION |
 | Q-B03-34 | Jadwal, pembekuan stok, transaksi berjalan? | FEAT-IV-03 | Koordinator | PENDING VALIDATION |
-| Q-B03-35 | Jatuh tempo, limit dan otorisasi? | FEAT-CS-08, FEAT-MB-07, FEAT-MB-09, FEAT-MB… | Koordinator | PENDING VALIDATION |
+| Q-B03-35 | Jatuh tempo, limit dan otorisasi? | FEAT-CS-08, FEAT-MB-07, FEAT-MB-09, FEAT-MB | Koordinator | PENDING VALIDATION |
 | Q-B03-36 | Kartu dan platform mana? | FEAT-DB-07 | Koordinator | PENDING VALIDATION |
 | Q-B03-37 | Kasir bantu stok, admin takeover, profil online? | FEAT-FN-03, FEAT-SE-01 | Koordinator | PENDING VALIDATION |
-| Q-B03-38 | Kebijakan stok negatif dan izin Kru Stok? | FEAT-IV-04, FEAT-IV-06, FEAT-IV-07, FEAT-RP… | Koordinator | PENDING VALIDATION |
+| Q-B03-38 | Kebijakan stok negatif dan izin Kru Stok? | FEAT-IV-04, FEAT-IV-06, FEAT-IV-07, FEAT-RP | Koordinator | PENDING VALIDATION |
 | Q-B03-39 | Kembalian dan kegagalan sebagian? | FEAT-CS-07 | Koordinator | PENDING VALIDATION |
 | Q-B03-40 | Kembalian, pembatalan sebagian dan pemulihan? | FEAT-CS-07 | Koordinator | PENDING VALIDATION |
 | Q-B03-41 | Kolom informasi apa yang dibutuhkan? | FEAT-PD-02 | Koordinator | PENDING VALIDATION |
 | Q-B03-42 | Komponen atau stok paket mandiri? | FEAT-PD-06 | Koordinator | PENDING VALIDATION |
 | Q-B03-43 | Komposisi dan biaya layanan? | FEAT-PD-06, FEAT-PD-07, FEAT-CS-02 | Pengelola | PENDING VALIDATION |
 | Q-B03-44 | Kumulasi diskon dan pembulatan? | FEAT-PD-12, FEAT-CS-03 | Koordinator | PENDING VALIDATION |
-| Q-B03-45 | Limit, jatuh tempo, pengecualian? | FEAT-CS-08, FEAT-MB-01, FEAT-MB-02, FEAT-MB… | Koordinator | PENDING VALIDATION |
-| Q-B03-46 | Matriks hak akses dan kasir membantu penerimaan? | FEAT-DB-07, FEAT-SP-12, FEAT-CS-11, FEAT-FN… | Koordinator | PENDING VALIDATION |
-| Q-B03-47 | Metode biaya dan pajak? | FEAT-DB-03, FEAT-PD-08, FEAT-PD-09, FEAT-PD… | Pengelola | PENDING VALIDATION |
+| Q-B03-45 | Limit, jatuh tempo, pengecualian? | FEAT-CS-08, FEAT-MB-01, FEAT-MB-02, FEAT-MB | Koordinator | PENDING VALIDATION |
+| Q-B03-46 | Matriks hak akses dan kasir membantu penerimaan? | FEAT-DB-07, FEAT-SP-12, FEAT-CS-11, FEAT-FN | Koordinator | PENDING VALIDATION |
+| Q-B03-47 | Metode biaya dan pajak? | FEAT-DB-03, FEAT-PD-08, FEAT-PD-09, FEAT-PD | Pengelola | PENDING VALIDATION |
 | Q-B03-48 | Modal awal dan alih shift? | FEAT-FN-05 | Koordinator | PENDING VALIDATION |
-| Q-B03-49 | Modal, selisih, approval, faktur? | FEAT-FN-01, FEAT-FN-02, FEAT-FN-03, FEAT-FN… | Koordinator | PENDING VALIDATION |
+| Q-B03-49 | Modal, selisih, approval, faktur? | FEAT-FN-01, FEAT-FN-02, FEAT-FN-03, FEAT-FN | Koordinator | PENDING VALIDATION |
 | Q-B03-50 | Model, driver dan spesifikasi? | FEAT-SE-04 | Koordinator | PENDING VALIDATION |
-| Q-B03-51 | Otoritas, bukti, pembayaran parsial? | FEAT-FN-01, FEAT-FN-02, FEAT-FN-03, FEAT-FN… | Koordinator | PENDING VALIDATION |
+| Q-B03-51 | Otoritas, bukti, pembayaran parsial? | FEAT-FN-01, FEAT-FN-02, FEAT-FN-03, FEAT-FN | Koordinator | PENDING VALIDATION |
 | Q-B03-52 | Override dan pergantian kasir? | FEAT-CS-04, FEAT-FN-05, FEAT-FN-08 | Koordinator | PENDING VALIDATION |
 | Q-B03-53 | Paket gabungan atau kemasan? | FEAT-PD-06 | Koordinator | PENDING VALIDATION |
 | Q-B03-54 | Penagihan 23/penggajian 25 benar? siapa verifikasi? | FEAT-MB-12, FEAT-RP-07 | Koordinator | PENDING VALIDATION |
@@ -1056,27 +1056,27 @@ Pertanyaan berikut berasal dari kolom "Aturan bisnis / pertanyaan pending" pada 
 | Q-B03-57 | Prosedur insiden pembayaran berhasil tetapi commit gagal? | FEAT-CS-12 | Koordinator | PENDING VALIDATION |
 | Q-B03-58 | QRIS merchant punya konektivitas terpisah? | FEAT-CS-01, FEAT-RP-10 | Koordinator | PENDING VALIDATION |
 | Q-B03-59 | Rasio, pecahan dan pembulatan? | FEAT-IV-02 | Koordinator | PENDING VALIDATION |
-| Q-B03-60 | Retensi, akses laporan, kebijakan akun? | FEAT-SP-10, FEAT-IV-06, FEAT-SE-06, FEAT-SE… | Koordinator | PENDING VALIDATION |
-| Q-B03-61 | Rumus setoran dan format fisik? | FEAT-FN-06, FEAT-FN-07, FEAT-FN-08, FEAT-FN… | Pengelola | PENDING VALIDATION |
+| Q-B03-60 | Retensi, akses laporan, kebijakan akun? | FEAT-SP-10, FEAT-IV-06, FEAT-SE-06, FEAT-SE | Koordinator | PENDING VALIDATION |
+| Q-B03-61 | Rumus setoran dan format fisik? | FEAT-FN-06, FEAT-FN-07, FEAT-FN-08, FEAT-FN | Pengelola | PENDING VALIDATION |
 | Q-B03-62 | Satuan yang diperlukan? | FEAT-PD-04, FEAT-CS-02 | Koordinator | PENDING VALIDATION |
 | Q-B03-63 | Siapa input dan lihat? | FEAT-SP-08, FEAT-SP-09, FEAT-FN-04 | Koordinator | PENDING VALIDATION |
 | Q-B03-64 | Siapa memberi diskon dan batasnya? | FEAT-PD-12, FEAT-CS-03 | Koordinator | PENDING VALIDATION |
 | Q-B03-65 | Siapa menyetujui dan menangani selisih? | FEAT-IV-03 | Koordinator | PENDING VALIDATION |
-| Q-B03-66 | Skenario pemulihan tiap metode baru? | FEAT-SP-06, FEAT-IV-04, FEAT-IV-05, FEAT-CS… | Koordinator | PENDING VALIDATION |
-| Q-B03-67 | SLA, frekuensi dan rekonsiliasi? | FEAT-RP-11, FEAT-SE-05, FEAT-ON-06, FEAT-ON… | Koordinator | PENDING VALIDATION |
-| Q-B03-68 | SOP pemeriksaan, selisih dan peran kasir? | FEAT-SP-01, FEAT-SP-05, FEAT-SP-06, FEAT-SP… | Koordinator | PENDING VALIDATION |
+| Q-B03-66 | Skenario pemulihan tiap metode baru? | FEAT-SP-06, FEAT-IV-04, FEAT-IV-05, FEAT-CS | Koordinator | PENDING VALIDATION |
+| Q-B03-67 | SLA, frekuensi dan rekonsiliasi? | FEAT-RP-11, FEAT-SE-05, FEAT-ON-06, FEAT-ON | Koordinator | PENDING VALIDATION |
+| Q-B03-68 | SOP pemeriksaan, selisih dan peran kasir? | FEAT-SP-01, FEAT-SP-05, FEAT-SP-06, FEAT-SP | Koordinator | PENDING VALIDATION |
 | Q-B03-69 | SOP reset sandi dan akun awal? | FEAT-SE-01, FEAT-SE-10 | Koordinator | PENDING VALIDATION |
 | Q-B03-70 | SOP uang kembalian dan stok? | FEAT-CS-01, FEAT-CS-04 | Koordinator | PENDING VALIDATION |
 | Q-B03-71 | Spesifikasi dan ambang waktu? | FEAT-SE-04 | Koordinator | PENDING VALIDATION |
-| Q-B03-72 | Status perpajakan dan perlakuan faktur? | FEAT-DB-03, FEAT-PD-09, FEAT-PD-10, FEAT-SP… | Pengelola | PENDING VALIDATION |
+| Q-B03-72 | Status perpajakan dan perlakuan faktur? | FEAT-DB-03, FEAT-PD-09, FEAT-PD-10, FEAT-SP | Pengelola | PENDING VALIDATION |
 | Q-B03-73 | Stok berjalan, stok negatif? | FEAT-IV-03, FEAT-IV-04, FEAT-IV-07 | Koordinator | PENDING VALIDATION |
-| Q-B03-74 | Sumber, besaran, waktu dan jenis alokasi? | FEAT-CS-09, FEAT-MB-04, FEAT-MB-05, FEAT-MB… | Koordinator | PENDING VALIDATION |
+| Q-B03-74 | Sumber, besaran, waktu dan jenis alokasi? | FEAT-CS-09, FEAT-MB-04, FEAT-MB-05, FEAT-MB | Koordinator | PENDING VALIDATION |
 | Q-B03-75 | Tanggal 23/25, otoritas dan bukti? | FEAT-MB-08, FEAT-MB-12 | Koordinator | PENDING VALIDATION |
-| Q-B03-76 | Target persentase, pembulatan? | FEAT-DB-03, FEAT-PD-08, FEAT-PD-10, FEAT-PD… | Koordinator | PENDING VALIDATION |
+| Q-B03-76 | Target persentase, pembulatan? | FEAT-DB-03, FEAT-PD-08, FEAT-PD-10, FEAT-PD | Koordinator | PENDING VALIDATION |
 | Q-B03-77 | Ukuran, penyimpanan, retensi? | FEAT-SP-10 | Koordinator | PENDING VALIDATION |
 | Q-B03-78 | Wajib rilis atau ditunda? | FEAT-CS-13 | Koordinator | PENDING VALIDATION |
 | Q-B03-79 | Waktu henti dan penanggung jawab? | FEAT-SE-08 | Koordinator | PENDING VALIDATION |
-| Q-B03-80 | Weighted average atau metode lain? | FEAT-DB-03, FEAT-PD-08, FEAT-PD-10, FEAT-SP… | Koordinator | PENDING VALIDATION |
+| Q-B03-80 | Weighted average atau metode lain? | FEAT-DB-03, FEAT-PD-08, FEAT-PD-10, FEAT-SP | Koordinator | PENDING VALIDATION |
 
 ## 16. Quality Gate
 
@@ -1089,7 +1089,7 @@ Pertanyaan berikut berasal dari kolom "Aturan bisnis / pertanyaan pending" pada 
 | B-03-AC-03 | Menu tidak dianggap bukti RBAC; role aktual dan target berbeda. | §5 memisahkan keduanya dan merujuk B-08. | §5.1 memisahkan `ADMIN`/`CASHIER` aktual (`AUD-004/005`) dari `STOCK_CREW`, `SYSTEM_ADMIN`, dan profil online target; §5.2 tujuh actor; catatan eksplisit "menu bukan bukti RBAC". | PASS |
 | B-03-AC-04 | Promo/poin konflik, pending payment dan recovery ditandai. | §6 `pending`, §7.3 promo, §9 recovery. | State `pending` dan `conflict` di §6; promo/`BIZ-07` di §7.3 dan §13; sembilan baris recovery §9 termasuk FR-077/107/109 wajib produksi. | PASS |
 | B-03-AC-05 | ADD, hardware, Pareto, maintenance dan fitur deferred tetap tercakup. | §8, §9, §11, §14. | 30 `ADD` unik (`ADD-001`..`ADD-030`) dari A-02 §22 / A-04 §16 terpetakan eksplisit pada tabel §9.1; tujuh baris §14 (4 `FEAT` Deferred + 3 berdisposisi menunda); `DOM-14` kandidat di §4; tujuh aspek hardware di §8. | PASS |
-| B-03-AC-06 | Crosswalk ke B-02 dan A-04 valid serta tidak ada orphan tanpa disposisi. | §12 103 baris; §11 103 baris; §14 orphan. | §12 memakai `INV` A-02 §20 + requirement B-02 §11 + disposisi A-04 §21; §12.1 seluruh 201 INV berdisposisi, termasuk 73 tanpa `FEAT` historis. | PASS |
+| B-03-AC-06 | Crosswalk ke B-02 dan A-04 valid serta tidak ada orphan tanpa disposisi. | §12 103 baris; §11 103 baris; §14 orphan. | §12 memakai `INV` A-02 §20 + requirement B-02 §11 + disposisi A-04 §21; §12.1 seluruh 201 INV berdisposisi, termasuk 111 baris tanpa `FEAT` primer pada tabel 1:1 §12.1 (dibanding 73 pada pemetaan multi-`INV` A-02 §20). | PASS |
 
 Status di atas adalah penilaian mandiri agent berdasarkan verifikasi aktual dan menunggu review koordinator. Gate dokumen ini bukan gate produksi.
 
@@ -1102,7 +1102,7 @@ Status di atas adalah penilaian mandiri agent berdasarkan verifikasi aktual dan 
 | QG-03 | Tautan dan anchor | `node b03-verify.mjs` (tautan) | Tujuh tautan lokal valid (termasuk ke laporan `B-03.md` dan dua anchor antardokumen); 0 tautan eksternal. | PASS |
 | QG-04 | ID unik dan ketertelusuran | `node b03-verify.mjs` (ID) | 523 ID unik dari 24 namespace, seluruhnya ditemukan di sumber. `Q-B03-01..80` dan `B-03-AC-01..06` unik di kolom pertama. | PASS |
 | QG-05 | Hitungan register kunci | `node b03-verify.mjs` (hitungan) | §3 103, §4 20 domain/103 FEAT, §5.2 7 actor, §6 9 state, §11 103, §12 103, §12.1 201 INV, §15 80 pertanyaan, §16.1 6 AC. | PASS |
-| QG-06 | Integritas FEAT dan INV | `node b03-verify.mjs` (crosswalk) | 103 `FEAT` A-02 §20 = 103 draf = 103 kartu v0.1.1; 201 INV sumber = 201 muncul di draf; 73 INV tanpa `FEAT` tetap berdisposisi; urutan FEAT §3/§11/§12 identik. | PASS |
+| QG-06 | Integritas FEAT dan INV | `node b03-verify.mjs` (crosswalk) | 103 `FEAT` A-02 §20 = 103 draf = 103 kartu v0.1.1; 201 INV sumber = 201 muncul di draf; 111 `INV` tanpa `FEAT` primer di §12.1 tetap berdisposisi (73 pada pemetaan multi-`INV` A-02 §20); urutan FEAT §3/§11/§12 identik. | PASS |
 | QG-07 | Penanda sisa dan gaya | `node b03-verify.mjs` (marker) | 0 placeholder hasil generator tersisa; 0 kata berulang berdekatan. | PASS |
 | QG-08 | Data sensitif | `node b03-verify.mjs` (sensitif) | 0 pola kunci privat, token, email, telepon, atau kredensial. | PASS |
 | QG-09 | Baseline dan kebersihan working tree | `git rev-parse HEAD`, `git rev-parse origin/master`, `git status --short`, `git diff --stat` | HEAD `01b3e0a` = `origin/master` lokal; 0 berkas terlacak berubah; perubahan hanya draf dan laporan B-03 pada branch `docs/b-03-features`. | PASS |

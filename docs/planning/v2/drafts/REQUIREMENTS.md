@@ -225,7 +225,7 @@ Tabel A memuat 75 FR lama (pernyataan ringkas; versi lengkap pada RQM v0.1.1 dan
 | FR-010 | Harga, diskon & pajak | Simpan perubahan harga jual hanya setelah tindakan Admin dan audit. | Admin | P0 | B | READY | 03-012 |
 | FR-011 | Harga, diskon & pajak | Dukung diskon nominal pada item sesuai izin. | Kasir/Admin | P1 | P | BLOCKED | 03-005 |
 | FR-012 | Harga, diskon & pajak | Dukung diskon persentase pada item sesuai izin. | Kasir/Admin | P1 | P | BLOCKED | 03-005 |
-| FR-013 | Supplier | Hubungkan satu produk dengan beberapa supplier tanpa menggandakan identitas produk. Master supp… | Admin/Kru Stok | P1 | P | CONDITIONAL | 04-001, 04-002 |
+| FR-013 | Supplier | Hubungkan satu produk dengan beberapa supplier tanpa menggandakan identitas produk. Master supplier harus dapat dibuat dan dirujuk melalui identitas stabil; status aktif dan perubahan mengikuti izin. | Admin/Kru Stok | P1 | P | CONDITIONAL | 04-001, 04-002 |
 | FR-014 | Pengadaan | Catat barang, jumlah aktual, supplier, waktu dan petugas pada penerimaan. | Admin/Kru Stok | P0 | B | BLOCKED | 05-002 |
 | FR-015 | Supplier | Simpan harga beli per item penerimaan dan tampilkan riwayat menurut supplier, barang dan waktu. | Admin/Kru Stok | P1 | P | CONDITIONAL | 04-003 |
 | FR-016 | Inventaris | Catat batch dan kedaluwarsa bila diperlukan. | Kru Stok | P2 | U | BLOCKED | 06-006 |
@@ -299,7 +299,7 @@ Setiap kartu mencatat sumber ID, alasan, pemilik usulan, prioritas dan target ri
 | FR-077 | `INV-DOM01-003`, `ADD-026`; pemulihan akun darurat belum ada dan wajib sebelum produksi. | Rahmat, David | P0 / produksi hari-1 | Keputusan koordinator 2026-12-13 (B-01 §11.5); `DR-V2-020`; tanpa backdoor | FEATURES, PRD, AUTHORIZATION, BACKUP_RECOVERY |
 | FR-078 | `INV-DOM01-010`, `ADD-017`; role teknis terpisah untuk pemeliharaan, bukan superuser. | David, Rahmat | P0 / produksi kondisional | `BIZ-21`; `DR-V2-019`/`020`; migrasi skema | FEATURES, PRD, AUTHORIZATION, DATABASE |
 | FR-079 | `INV-DOM02-008`, `INV-DOM03-007`; master diskon/promo berkode belum ada; terkait mitigasi `GAP-V2-001`. | Syafroni, Rahmat | P1 / produksi kondisional | `BIZ-07`; `DR-V2-012`; backend satu sumber harga | FEATURES, PRD, DATABASE |
-| FR-080 | `INV-DOM02-009`; lokasi rak membantu opname dan penempatan barang. | Syafroni | P1 / produksi hari-1 | `BIZ-11` | FEATURES, PRD, DATABASE |
+| FR-080 | `INV-DOM02-009`; lokasi rak membantu opname dan penempatan barang. **AC terukur (`AC-B02-16`):** produk mendukung atribut opsional `rack_location` yang tampil pada layar opname & pencarian admin, dan perubahan lokasi rak tercatat di audit/riwayat. | Syafroni | P1 / produksi hari-1 | `BIZ-11` | FEATURES, PRD, DATABASE |
 | FR-081 | `INV-DOM03-002`; harga grosir bertingkat dilaporkan dipakai (`F10`, `F20`). | Pengelola + David | P1 / produksi kondisional | `BIZ-05`, `U-06` | FEATURES, PRD, DATABASE |
 | FR-082 | `INV-DOM03-003`; harga khusus kelompok member dilaporkan pada RitelTeam (`F30`). | Pengelola + David | P1 / produksi kondisional | `BIZ-12..16`; `DR-V2-016` | FEATURES, PRD, DATABASE |
 | FR-083 | `INV-DOM03-006`; diskon dan pajak pembelian per baris/faktur dilaporkan (`F04`). | Rahmat | P1 / produksi kondisional | `BIZ-10`; `DR-V2-014`; presisi `U-06` | FEATURES, PRD, DATABASE |
@@ -400,7 +400,7 @@ Seluruh aturan berstatus `PENDING VALIDATION`; tidak ada yang menjadi aturan fin
 | CT-03 | Target biaya layanan perangkat lunak Rp0 dalam kuota gratis. | PRESERVE (P1/K/CONDITIONAL) |
 | CT-04 | Monitoring awal read-only; persetujuan jarak jauh di luar scope awal. | PRESERVE (P2/K/BLOCKED) |
 | CT-05 | Go-live hanya setelah scope, AC, UAT, migrasi, dan perangkat disetujui. | PRESERVE (P0/K/BLOCKED) |
-| CT-06 | Data yang boleh keluar hanya telemetri teknis minimal (`installation_id`, versi, `last_seen`, status backup/disk/DB/sync/error/printer). Dilarang mengirim berkas SQLite, kredensial, PII member, atau detail transaksi. Token perangkat dapat dicabut; tenant terpisah. | BARU — `CANDIDATE` (`DR-V2-022`; `ADD-023`; draf B-01 §12.4) |
+| CT-06 | Khusus untuk **Developer Control Center (DCC)**, data keluar hanya telemetri teknis minimal (`installation_id`, versi, `last_seen`, status backup/disk/DB/sync/error/printer). Batas telemetri DCC ini terpisah dari ekspor data laporan yang disetujui ke Google Sheets (`FR-047`). Dilarang mengirim berkas SQLite, kredensial, PII member, atau detail transaksi melalui DCC; token perangkat dapat dicabut dan tenant terpisah. | BARU — `CANDIDATE` (`DR-V2-022`; `ADD-023`; draf B-01 §12.4) |
 
 ## 10. Acceptance Criteria Register
 
@@ -431,6 +431,7 @@ Berstatus `CANDIDATE`; seluruhnya `NOT RUN`. Kriteria fitur dipisahkan dari gate
 | AC-B02-13 | Migrasi dry-run dan rollback | Batch impor menghasilkan pratinjau dan log penolakan; rekonsiliasi jumlah/nilai 100% sebelum penerapan; rollback tersedia dan teruji. | DM-04/DM-06; `INV-DOM18-004/006`; `DR-V2-029` |
 | AC-B02-14 | Sinkronisasi tahan gangguan | Error permanen masuk dead-letter tanpa menyumbat antrean; baris valid tetap terkirim; `lastSuccessSyncAt` terlihat; gangguan tidak menghambat checkout. | `INV-DOM17-001`; `GAP-V2-011`; NFR-04; `DR-V2-030` |
 | AC-B02-15 | Pengamanan penutupan aplikasi | Menutup aplikasi saat attempt `PREPARED`, penerimaan aktif, atau shift terbuka menampilkan konfirmasi terarah dan tidak memutus paksa proses backend. | `INV-DOM20-012`; `GAP-V2-004`; FR-109; `DR-V2-006` |
+| AC-B02-16 | Atribut lokasi rak & kartu baru | Setiap kartu kebutuhan baru (`FR-076`..`FR-110`, `NFR-09`..`NFR-14`, `BR-20`..`BR-21`, `DM-06`, `CT-06`) memiliki kriteria verifikasi terukur pada `AC-B02-01..15` atau gate domain terkait (`FR-080`: atribut opsional `rack_location` tampil di opname & pencarian admin serta tercatat perubahannya). | `INV-DOM02-009`; `FR-076`..`FR-110`; `NFR-09`..`NFR-14` |
 
 ## 11. Requirement–INV Crosswalk
 

@@ -75,7 +75,7 @@ Baseline `A-01` yang direkonsiliasi dalam checklist ini (verifikasi jumlah terha
 | **B. Master Barang** (`B-01`..`B-08`) | `8` butir | `OBSERVED SUMMARY` / `PENDING` | `OBS1-002..007`, `OBS2-009..015`, `F03/10/16/19/20/26/72` | Rasio satuan resmi, paket komponen, varian, departemen (`OBS2-015`), batas diskon (`BIZ-01..03/07`) | David, Syafroni / `M-PROD-CORE` |
 | **C. Harga & Supplier** (`C-01`..`C-08`) | `8` butir | `OBSERVED SUMMARY` / `PENDING` | `OBS2-025..033`, `F04/09/14/18/22/24/81` | Formula HPP resmi, markup vs margin, status PPN, pembulatan (`U-06/07`, `BIZ-04..06`) | David, Rahmat / `M-PROD-CORE` |
 | **D. Penerimaan & Persediaan** (`D-01`..`D-10`) | `10` butir | `OBSERVED SUMMARY` / `PENDING` | `OBS1-012..014`, `OBS2-010/034..062`, `F02/39/44..46/70/71/83` | SOP terima tanpa/dengan PO, tempo/konsinyasi (`U-09`, `WP-054/055`), *freeze* opname (`BIZ-08..11`) | Rahmat, Naazmi / `M-PROD-CORE` |
-| **E. Kasir** (`E-01`..`E-09`) | `9` butir | `OBSERVED SUMMARY` / `REPORTED` | `OBS2-064..075`, `F32/33/59`, `NOT-001..015` | Bukti QRIS BRI / Transfer BRI / EDC sukses vs master, split parsial, SOP retur (`VAL-01/02`, `BIZ-25`) | Syafroni, Rahmat / `M-PROD-CORE` |
+| **E. Kasir** (`E-01`..`E-09`) | `9` butir | `OBSERVED SUMMARY` / `PENDING` / `NOT OBSERVED` | `OBS2-066`, `OBS2-068`..`070`, `OBS2-073`..`075`, `F32`, `F52`, `F53`, `F59`, `F62`, `F63`, `F65`, `NOT-005`..`010`, `NOT-013` | Bukti QRIS BRI / Transfer BRI / EDC sukses vs master, split parsial, modal awal buka shift, SOP retur (`VAL-01/02`, `BIZ-17/25`) | Syafroni, Rahmat / `M-PROD-CORE` |
 | **F. Membership** (`F-01`..`F-09`) | `9` butir | `REPORTED` / `PENDING` | `OBS1-015`, `OBS2-076..084`, `F30/55/57/63/64/69`, `NOT-010` | Wajib tidaknya kredit/alokasi Hari-1 (`VAL-02`), limit, carry-over/reset, potongan gaji (`BIZ-12..16`) | David, Rahmat / `M-PROD-CORE` |
 | **G. Keuangan & Setoran** (`G-01`..`G-08`) | `8` butir | `REPORTED` / `PENDING` | `OBS2-085..092`, `F67/76`, `NOT-035..044` | Contoh form setoran, modal awal, kas keluar supplier, persetujuan selisih (`VAL-05`, `BIZ-09/17`) | David, Naazmi / `M-PROD-CORE` |
 | **H. Dashboard & Laporan** (`H-01`..`H-06`) | `6` butir | `OBSERVED SUMMARY` / `NOT OBSERVED` | `OBS1-001`, `OBS2-051/093..099`, `F42/43` | Definisi Pareto/Last Pareto (`U-16`), laporan supplier/departemen (`VAL-07`), hak Manajer/Owner (`BIZ-22`) | David, Syafroni / `M-PROD-CORE` |
@@ -117,15 +117,15 @@ Baseline `A-01` yang direkonsiliasi dalam checklist ini (verifikasi jumlah terha
 | `D-08` | koreksi | `PENDING` | `OBS2-049..052`, `F83` | Sahkan prosedur & otorisasi koreksi penerimaan/stok (`BIZ-08/11`) |
 | `D-09` | opname | `OBSERVED SUMMARY` | `OBS2-053..058`, `F46` | Konfirmasi mekanisme *freeze* vs *reset* stok, frekuensi opname, & approval selisih (`BIZ-11`, `U-10`) |
 | `D-10` | mutasi dan audit | `OBSERVED SUMMARY` | `OBS1-012`, `OBS1-013`, `OBS2-010`, `OBS2-059..062`, `F83` | Konfirmasi kebutuhan riwayat mutasi & format laporan pembelian (`VAL-07`) |
-| `E-01` | Buka shift | `OBSERVED SUMMARY` | `OBS2-064`, `NOT-001..003` | Konfirmasi prosedur buka shift, input modal awal, & aturan 2 shift/hari (`BIZ-17`) |
-| `E-02` | scan dan pilih satuan | `OBSERVED SUMMARY` | `OBS2-065`, `OBS2-066`, `NOT-004..006` | Validasi alur scan, fallback manual, & pemilihan satuan jual di kasir (`BIZ-01/02`) |
-| `E-03` | keranjang/diskon | `OBSERVED SUMMARY` | `OBS2-067`, `OBS2-068`, `F32`, `NOT-007`, `NOT-008` | Konfirmasi penerapan diskon item/nota & batas otorisasi kasir (`BIZ-07`) |
-| `E-04` | tunai, QRIS, kartu EDC | `OBSERVED SUMMARY` | `OBS2-069..071`, `F33`, `NOT-009` | Verifikasi bukti transaksi sukses QRIS BRI / Transfer BRI / EDC vs master (`VAL-01`, `BIZ-25`) |
-| `E-05` | split payment | `PENDING` | `F59`, `NOT-010..012` | Konfirmasi praktik split payment & SOP jika salah satu metode gagal (`VAL-01`, `BIZ-25`) |
-| `E-06` | pembayaran member | `REPORTED` | `OBS2-072`, `F33`, `NOT-010` | Konfirmasi mekanisme potong alokasi/kredit member di kasir (`VAL-02`, `BIZ-12..14`) |
-| `E-07` | batal draft, gagal bayar, retry | `NOT OBSERVED` | `F59`, `NOT-013`, `NOT-014` | Sahkan SOP pembatalan draft, *timeout* pembayaran, & pencegahan *double-charge* |
-| `E-08` | retur/refund/void | `NOT OBSERVED` | `F59`, `NOT-015` | Konfirmasi apakah retur/void/refund wajib di Hari-1 & siapa yang menyetujui (`VAL-02`) |
-| `E-09` | cetak dan cetak ulang | `OBSERVED SUMMARY` | `OBS2-073..075`, `F32` | Verifikasi format struk pelanggan & aturan penandaan cetak ulang (`VAL-04`) |
+| `E-01` | Buka shift | `PENDING` | `OBS2-070`, `F52`, `NOT-013` | `OBS2-070`/`F52` hanya konfirmasi tanggal/shift & `NOT-013` 2 shift/hari (belum membuktikan input modal awal buka shift); konfirmasi SOP buka shift (`BIZ-17`) |
+| `E-02` | scan dan pilih satuan | `PENDING` | `OBS2-071`, `OBS2-072`, `F60`, `F61`, `NOT-002` | Validasi alur scan (`F60`), cari nama (`F61`), fallback manual, & pemilihan satuan jual di kasir (`BIZ-01/02`) |
+| `E-03` | keranjang/diskon | `PENDING` | `OBS2-068`, `OBS2-073`, `F53`, `F62`, `NOT-005` | `OBS2-073`/`NOT-005` mencakup kuantitas keranjang; penerapan & batas otorisasi diskon di kasir tetap `PENDING` (`BIZ-07`) |
+| `E-04` | tunai, QRIS, kartu EDC | `OBSERVED SUMMARY` | `OBS2-069`, `F32`, `F59`, `NOT-008`, `NOT-009` | Verifikasi bukti transaksi sukses QRIS BRI / Transfer BRI / EDC vs master (`VAL-01`, `BIZ-25`) |
+| `E-05` | split payment | `PENDING` | `F59` | Konfirmasi praktik split payment & SOP jika salah satu metode gagal (`VAL-01`, `BIZ-25`) |
+| `E-06` | pembayaran member | `REPORTED` | `OBS2-074`, `F63`, `NOT-003`, `NOT-004`, `NOT-010` | Konfirmasi mekanisme potong alokasi/kredit member di kasir (`VAL-02`, `BIZ-12..14`) |
+| `E-07` | batal draft, gagal bayar, retry | `NOT OBSERVED` | — | Sahkan SOP pembatalan draft, *timeout* pembayaran, & pencegahan *double-charge* |
+| `E-08` | retur/refund/void | `PENDING` | `OBS2-075`, `F65`, `NOT-006` | `OBS2-075`/`F65`/`NOT-006` menunjukkan pencarian/kebutuhan retur jual; konfirmasi wajib Hari-1 & approval (`VAL-02`) |
+| `E-09` | cetak dan cetak ulang | `PENDING` | — | Verifikasi format struk pelanggan & aturan penandaan cetak ulang (`VAL-04`) |
 | `F-01` | Jenis dan identifikasi member | `REPORTED` | `OBS1-015`, `OBS2-076`, `F30` | Konfirmasi kategori member & nomor pengenal unik (`BIZ-12`) |
 | `F-02` | sumber/besaran alokasi | `REPORTED` | `OBS2-077`, `F55`, `F57` | Konfirmasi sumber & besaran alokasi belanja bulanan serta penanggung jawab (`BIZ-13`) |
 | `F-03` | tambah alokasi | `PENDING` | `OBS2-078`, `F55` | Konfirmasi prosedur penambahan alokasi di tengah bulan (`BIZ-13`) |
@@ -233,9 +233,10 @@ Bank pertanyaan tindak lanjut mencakup **`18` pertanyaan dasar (`Q-01..18` dari 
 
 ## 12. Field Test Plan
 
-Seluruh pengujian lapangan dan perangkat berikut berstatus **`NOT RUN`** (tidak ada pengujian pada DB produksi tanpa izin):
-1. **Checklist Uji Hardware (`VAL-04`, `DM-05`):** Cold offline startup → login → scan USB HID (termasuk *leading zero*) → fallback manual → checkout tunai → cetak struk thermal ESC/POS + uji putus printer & cetak ulang → buka cash drawer pasca-commit → uji matikan daya terkontrol (*power-off*).
+Seluruh pengujian lapangan dan perangkat berikut berstatus **`NOT RUN`** dan **wajib menggunakan database terisolasi yang hanya berisi data sintetis (dilarang keras menguji pada database produksi, bahkan dengan izin)**:
+1. **Checklist Uji Hardware (`VAL-04`, `DM-05`):** Pada database terisolasi berisi data sintetis: cold offline startup → login → scan USB HID (termasuk *leading zero*) → fallback manual → checkout tunai → cetak struk thermal ESC/POS + uji putus printer & cetak ulang → buka cash drawer pasca-commit → uji matikan daya terkontrol (*power-off*).
 2. **Validasi Pemulihan & Kontinuitas (§11.5):** Drill backup & restore operasional ke salinan terotorisasi (`FR-107`), simulasi *emergency account recovery* (`FR-077`) pada lingkungan terisolasi, rehearsal migrasi RitelTeam (`VAL-03`), UAT tertulis, dan pilot paralel.
+3. **Jadwal Observasi Terbatas (`v0.1.1` §11):** Skenario kunjungan `30 menit` (kasir/setoran & cek perangkat dasar), `60 menit` (+ penerimaan/opname/membership), dan `120 menit` (end-to-end seluruh modul + sampel ekspor) dipertahankan sebagai referensi kunjungan lanjutan.
 
 ## 13. WP002 Subtask Status
 
