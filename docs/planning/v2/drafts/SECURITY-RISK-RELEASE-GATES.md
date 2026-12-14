@@ -68,7 +68,7 @@ Keempat gap kritis wajib tetap berstatus **`OPEN`** hingga perbaikan kode, regre
 ## 5. Financial / Stock Integrity
 
 - **Representasi Uang & Presisi:** Fixed-point skala `100` berstatus **`CANDIDATE`** (`REV-A04-05`), belum final sebelum evaluasi harga pecahan, HPP, konversi kemasan, dan batas safe integer.
-- **Checkout `1:N` & Ambiguitas Eksternal:** `GAP-V2-003` (`LIMIT 1`/`MIN(id)` pada `payments`) wajib diganti `1:N` `payments` dengan invarian `SUM(payments) == sales.total_rp` (`V2-WP-027`). Status QRIS/EDC `UNKNOWN`/`PENDING` wajib menahan commit (`FLOW-04` / `DB-INV-07`).
+- **Checkout `1:N` & Ambiguitas Eksternal:** `GAP-V2-003` (`LIMIT 1`/`MIN(id)` pada `payments`) wajib diganti `1:N` `payments` (`V2-WP-027`). Setiap baris `payments.amount_rp` mencatat **nominal yang diterapkan** ke transaksi sehingga invarian `SUM(payments.amount_rp) == sales.total_rp` (`DB-INV-03`) selalu terpenuhi, sedangkan uang tunai yang diterima (`cash_received_rp`) dan kembalian (`change_rp = cash_received_rp - cash_applied_rp`) dicatat terpisah pada `checkout_attempt_quotes`/struk. Status QRIS/EDC `UNKNOWN`/`PENDING` wajib menahan commit (`FLOW-04` / `DB-INV-07`).
 - **Pajak `11%`, Kredit Hari-1, Tempo, & Kas Supplier:** Seluruhnya berstatus **`REPORTED` (`14 Des 2026`) / `PENDING`** pengesahan tertulis pengelola (`BIZ-06, 09, 12..17, 25`). Retur/void/refund tetap **`DEFERRED`** (`V2-WP-050`).
 
 ---
@@ -180,7 +180,15 @@ Keempat gap kritis wajib tetap berstatus **`OPEN`** hingga perbaikan kode, regre
 
 ---
 
-## 19. Residual Risks and Approvals
+### 18.1 Matriks Uji Negatif Wajib (`D-03-AC-02`)
+
+| Domain | Skenario Negatif | Hasil Diharapkan | WP Terkait |
+| --- | --- | --- | --- |
+| Keuangan (`1:N` & `GAP-V2-001`) | `SUM(payments.amount_rp) != sales.total_rp`, harga/diskon UI != server, atau status QRIS `UNKNOWN` | Commit ditolak (`400`/`409`), `0` mutasi `sales`/`payments`, retry payload beda ditolak | `V2-WP-009`, `019`, `027` |
+| Atomisitas Stok | Gagal simpan faktur penerimaan atau selisih opname stale (watermark berubah) | Rollback penuh transaksi SQLite (`BEGIN IMMEDIATE`), saldo ledger tidak berubah | `V2-WP-023`, `025` |
+| Kredit Member | Transaksi kredit melebihi limit atau memakai member nonaktif/diblokir | Checkout ditolak (`400`/`403`), saldo piutang tidak bertambah | `V2-WP-030`, `033` |
+| Shift | Penutupan shift bersamaan dengan checkout, atau kasir lain menutup shift | Transaksi terserialisasi; tutup shift oleh non-pemilik ditolak (`403`) | `V2-WP-037`, `038` |
+| Autentikasi & RBAC | Akses endpoint tanpa sesi (`401`) atau role tidak sah / `SYSTEM_ADMIN` ubah uang/stok (`403`) | Ditolak `401`/`403` di backend dengan `0` mutasi data & tercatat di `audit_log` | `V2-WP-004`, `015`, `058` |
 
 - **Persetujuan Tertulis Belum Ada:** `BIZ-21` (`SYSTEM_ADMIN`) baru lisan (`David`, 14 Des 2026); `8` fakta 14 Des 2026 berstatus `REPORTED`.
 - **Risiko Tata Kelola:** Beban reviewer `C-03` timpang (`Naazmi` 24/23 vs `Syafroni` 3); `FND-03` (`REQUIREMENTS.md` 12 elipsis & `DECISIONS.md:295`) dan `C-05` (`NOT RUN`) masih terbuka.
@@ -200,7 +208,7 @@ Keempat gap kritis wajib tetap berstatus **`OPEN`** hingga perbaikan kode, regre
 | ID | Kriteria | Expected | Actual / Evidence | Status |
 | --- | --- | --- | --- | --- |
 | `D-03-AC-01` | Critical gaps have evidence-backed status and explicit retest; no false closure. | `GAP-V2-001/004/012` & `GAP-083` `OPEN` dengan rencana retest. | §4 & §18 mempertahankan keempatnya `OPEN` dengan syarat retest & reviewer. | `PASS` |
-| `D-03-AC-02` | Financial/stock/credit/shift and auth negative cases covered in risk/test plan. | Kasus negatif uang, stok, kredit, shift, & auth tercakup. | §3, §5, §6, & §18 merinci skenario gagal dan uji negatif `401`/`403`/atomik/`1:N`. | `PASS` |
+| `D-03-AC-02` | Financial/stock/credit/shift and auth negative cases covered in risk/test plan. | Kasus negatif uang, atomisitas stok, kredit, shift, & auth (`401`/`403`) tercakup lengkap. | §3, §5, §6, & §18.1 merinci seluruh kasus negatif keuangan, atomisitas stok, kredit, shift, `401`, dan `403` beserta hasil yang diharapkan. | `PASS` |
 | `D-03-AC-03` | All three gates separately scored; hardware, migration, UAT, pilot, restore not claimed PASS without proof. | 3 gate terpisah; item fisik/migrasi/restore tetap `NOT RUN`/`FAIL`. | §14–§17 menilai terpisah: Demo `CONDITIONAL`, Produksi `FAIL`, Komersial `FAIL`. | `PASS` |
 | `D-03-AC-04` | BCP/DRP, minimum emergency recovery and alternate technician remain production requirements. | Syarat §11.5 wajib sebelum `M-PROD-GO`. | §4, §8, & §16 mengunci `V2-WP-005/058/059` sebagai syarat wajib produksi. | `PASS` |
 | `D-03-AC-05` | Cloud/Rp0 feasibility accurately labeled; no unsafe remote access. | Rp0 berlabel `UNKNOWN`/`UNVERIFIED`; `CT-04` terjaga. | §6, §9, & §13 melabeli ToS/kuota `UNKNOWN` & melarang remote write. | `PASS` |

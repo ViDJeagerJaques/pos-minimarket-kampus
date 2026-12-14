@@ -39,36 +39,49 @@
 
 ## 3. Version and Hash Manifest
 
-Checksum `SHA-256` (`12` karakter awal, metode **LF-normalized** sesuai [`docs/planning/v2/README.md`](../README.md)) pada `e8aeba7934465ecd5cf3dcd98f681f297494fdb1` (tidak mencakup `FINAL-HANDOVER-BASELINE.md` sendiri):
+Checksum `SHA-256` (`12` karakter awal, metode **LF-normalized** sesuai [`docs/planning/v2/README.md`](../README.md)) dipisahkan tegas antara artefak yang sudah berada pada commit `master` `e8aeba7934465ecd5cf3dcd98f681f297494fdb1` dan draf lokal Batch D (PR #68, tidak dapat direproduksi dari `e8aeba7`):
 
-| Artefak | Path Relatif dari `docs/planning/v2/` | Versi | SHA-256 (12, LF) |
+### 3.1 Artefak pada Commit `e8aeba7` (`Batch H`, `Batch A`, `Batch B`, `Batch C`)
+
+| Artefak | Path Relatif dari Root Repo | Versi | SHA-256 (12, LF) |
 | --- | --- | --- | --- |
-| `A-01` `OBSERVATION-RESULTS.md` | `baseline/OBSERVATION-RESULTS.md` | `0.1.1` | `4bce7ec3a747` |
-| `A-02` `FEATURE-INVENTORY.md` | `baseline/FEATURE-INVENTORY.md` | `0.1.0` | `1b8088c0bba8` |
-| `A-03` `GAP-ANALYSIS.md` | `baseline/GAP-ANALYSIS.md` | `0.2.0` | `ee49dcf7f860` |
-| `A-04` `DECISION-REGISTER.md` | `baseline/DECISION-REGISTER.md` | `0.1.1` | `881fef2243b0` |
-| `B-01` `PROJECT-CONTEXT.md` | `drafts/PROJECT-CONTEXT.md` | `0.2.0-DRAFT` | `d5834fee57bb` |
-| `B-02` `REQUIREMENTS.md` | `drafts/REQUIREMENTS.md` | `0.2.0-DRAFT` | `c0656f1e5056` |
-| `B-03` `FEATURES.md` | `drafts/FEATURES.md` | `0.2.0-DRAFT` | `57292676aee0` |
-| `B-04` `DECISIONS.md` | `drafts/DECISIONS.md` | `0.2.0-DRAFT` | `80017449ac1e` |
-| `B-05` `PRD.md` | `drafts/PRD.md` | `0.5.0-DRAFT` | `0f918a12c73d` |
-| `B-06` `DATABASE.md` | `drafts/DATABASE.md` | `0.4.0-DRAFT` | `84d2f33e8a4e` |
-| `B-07` `ARCHITECTURE.md` | `drafts/ARCHITECTURE.md` | `0.4.0-DRAFT` | `e50113c7e923` |
-| `B-08` `AUTHORIZATION.md` | `drafts/AUTHORIZATION.md` | `0.4.0-DRAFT` | `f7dede66f220` |
-| `B-09` `ROADMAP.md` | `drafts/ROADMAP.md` | `0.2.0-DRAFT` | `53d55ac47e93` |
-| `B-10` `TASKS.md` | `drafts/TASKS.md` | `0.5.0-DRAFT` | `2df666cc384a` |
-| `B-11` `OBSERVATION-CHECKLIST.md` | `drafts/OBSERVATION-CHECKLIST.md` | `0.2.1-DRAFT` | `613c3b70ef8a` |
-| `B-12` `GAP-ANALYSIS.md` | `drafts/GAP-ANALYSIS.md` | `0.3.0-DRAFT` | `db4f4f929bcd` |
-| `B-13` `HANDOVER.md` | `drafts/HANDOVER.md` | `0.2.0-DRAFT` | `3659cdd15e81` |
-| `C-01` `WORK-PACKAGE-CONSOLIDATION.md` | `drafts/WORK-PACKAGE-CONSOLIDATION.md` | `0.1.0-DRAFT` | `968652700445` |
-| `C-02` `DEPENDENCY-AND-PRIORITY.md` | `drafts/DEPENDENCY-AND-PRIORITY.md` | `0.1.0-DRAFT` | `90c8fa43565c` |
-| `C-03` `TEAM-ALLOCATION.md` | `drafts/TEAM-ALLOCATION.md` | `0.1.0-DRAFT` | `46136bebfd60` |
-| `C-04` `AI-PROMPT-REGISTER.md` + `60` prompt | `drafts/AI-PROMPT-REGISTER.md` | `0.1.0-DRAFT` | `7f109323b08a` |
-| `C-05` `TRACKER-SYNC-PLAN.md` | `drafts/TRACKER-SYNC-PLAN.md` | `0.1.0-DRAFT` | `5dd69d5e85e4` |
-| `D-01` `CROSS-DOCUMENT-AUDIT.md` | `drafts/CROSS-DOCUMENT-AUDIT.md` | `0.1.0-DRAFT` | `dfd22e1677a5` |
-| `D-02` `TRACEABILITY-AUDIT.md` | `drafts/TRACEABILITY-AUDIT.md` | `0.1.0-DRAFT` | `8c40c7be84ea` |
-| `D-03` `SECURITY-RISK-RELEASE-GATES.md` | `drafts/SECURITY-RISK-RELEASE-GATES.md` | `0.1.0-DRAFT` | `b8a85115842a` |
-| `D-04` `V2-WP-002-OBSERVATION-REPORT.md` | `drafts/V2-WP-002-OBSERVATION-REPORT.md` | `0.1.0-DRAFT` | `5c59c17fab01` |
+| `H` `AGENTS.md` | `AGENTS.md` | Aktif | `325e23188dcf` |
+| `H` `PROGRESS.md` | `PROGRESS.md` | `0.4.0` | `f3657b462199` |
+| `H` `HANDOVER.md` | `docs/HANDOVER.md` | `0.1.1` | `83871a075021` |
+| `H` `TASK-REPORT.md` | `docs/templates/TASK-REPORT.md` | Aktif | `4e5d711b24cb` |
+| `H` `docs/laporan/README.md` | `docs/laporan/README.md` | Aktif | `0abee5a929e8` |
+| `H` `BATCH-H.md` | `docs/laporan/BATCH-H.md` | `DONE` | `4832c7d41a9c` |
+| `A-01` `OBSERVATION-RESULTS.md` | `docs/planning/v2/baseline/OBSERVATION-RESULTS.md` | `0.1.1` | `4bce7ec3a747` |
+| `A-02` `FEATURE-INVENTORY.md` | `docs/planning/v2/baseline/FEATURE-INVENTORY.md` | `0.1.0` | `1b8088c0bba8` |
+| `A-03` `GAP-ANALYSIS.md` | `docs/planning/v2/baseline/GAP-ANALYSIS.md` | `0.2.0` | `ee49dcf7f860` |
+| `A-04` `DECISION-REGISTER.md` | `docs/planning/v2/baseline/DECISION-REGISTER.md` | `0.1.1` | `881fef2243b0` |
+| `B-01` `PROJECT-CONTEXT.md` | `docs/planning/v2/drafts/PROJECT-CONTEXT.md` | `0.2.0-DRAFT` | `d5834fee57bb` |
+| `B-02` `REQUIREMENTS.md` | `docs/planning/v2/drafts/REQUIREMENTS.md` | `0.2.0-DRAFT` | `c0656f1e5056` |
+| `B-03` `FEATURES.md` | `docs/planning/v2/drafts/FEATURES.md` | `0.2.0-DRAFT` | `57292676aee0` |
+| `B-04` `DECISIONS.md` | `docs/planning/v2/drafts/DECISIONS.md` | `0.2.0-DRAFT` | `80017449ac1e` |
+| `B-05` `PRD.md` | `docs/planning/v2/drafts/PRD.md` | `0.5.0-DRAFT` | `0f918a12c73d` |
+| `B-06` `DATABASE.md` | `docs/planning/v2/drafts/DATABASE.md` | `0.4.0-DRAFT` | `84d2f33e8a4e` |
+| `B-07` `ARCHITECTURE.md` | `docs/planning/v2/drafts/ARCHITECTURE.md` | `0.4.0-DRAFT` | `e50113c7e923` |
+| `B-08` `AUTHORIZATION.md` | `docs/planning/v2/drafts/AUTHORIZATION.md` | `0.4.0-DRAFT` | `f7dede66f220` |
+| `B-09` `ROADMAP.md` | `docs/planning/v2/drafts/ROADMAP.md` | `0.2.0-DRAFT` | `53d55ac47e93` |
+| `B-10` `TASKS.md` | `docs/planning/v2/drafts/TASKS.md` | `0.5.0-DRAFT` | `2df666cc384a` |
+| `B-11` `OBSERVATION-CHECKLIST.md` | `docs/planning/v2/drafts/OBSERVATION-CHECKLIST.md` | `0.2.1-DRAFT` | `613c3b70ef8a` |
+| `B-12` `GAP-ANALYSIS.md` | `docs/planning/v2/drafts/GAP-ANALYSIS.md` | `0.3.0-DRAFT` | `db4f4f929bcd` |
+| `B-13` `HANDOVER.md` | `docs/planning/v2/drafts/HANDOVER.md` | `0.2.0-DRAFT` | `3659cdd15e81` |
+| `C-01` `WORK-PACKAGE-CONSOLIDATION.md` | `docs/planning/v2/drafts/WORK-PACKAGE-CONSOLIDATION.md` | `0.1.0-DRAFT` | `968652700445` |
+| `C-02` `DEPENDENCY-AND-PRIORITY.md` | `docs/planning/v2/drafts/DEPENDENCY-AND-PRIORITY.md` | `0.1.0-DRAFT` | `90c8fa43565c` |
+| `C-03` `TEAM-ALLOCATION.md` | `docs/planning/v2/drafts/TEAM-ALLOCATION.md` | `0.1.0-DRAFT` | `46136bebfd60` |
+| `C-04` `AI-PROMPT-REGISTER.md` (memuat hash 60 prompt `prompts/V2-WP-001..060.md` di §4) | `docs/planning/v2/drafts/AI-PROMPT-REGISTER.md` | `0.1.0-DRAFT` | `7f109323b08a` |
+| `C-05` `TRACKER-SYNC-PLAN.md` | `docs/planning/v2/drafts/TRACKER-SYNC-PLAN.md` | `0.1.0-DRAFT` | `5dd69d5e85e4` |
+
+### 3.2 Draf Lokal Batch D (Branch `docs/batch-d-drafts`, Bukan dari `e8aeba7`; Tidak Termasuk `FINAL-HANDOVER-BASELINE.md`)
+
+| Artefak | Path Relatif dari Root Repo | Versi | SHA-256 (12, LF) |
+| --- | --- | --- | --- |
+| `D-01` `CROSS-DOCUMENT-AUDIT.md` | `docs/planning/v2/drafts/CROSS-DOCUMENT-AUDIT.md` | `0.1.0-DRAFT` | `d7400cc34f38` |
+| `D-02` `TRACEABILITY-AUDIT.md` | `docs/planning/v2/drafts/TRACEABILITY-AUDIT.md` | `0.1.0-DRAFT` | `cd470f937675` |
+| `D-03` `SECURITY-RISK-RELEASE-GATES.md` | `docs/planning/v2/drafts/SECURITY-RISK-RELEASE-GATES.md` | `0.1.0-DRAFT` | `a463dc0edad2` |
+| `D-04` `V2-WP-002-OBSERVATION-REPORT.md` | `docs/planning/v2/drafts/V2-WP-002-OBSERVATION-REPORT.md` | `0.1.0-DRAFT` | `e73c1888abdf` |
 
 ---
 
@@ -123,7 +136,7 @@ Dari `12` temuan `D-01` (`FND-01..12`), `1` sudah **`RESOLVED`** (`FND-02` — `
 - **Pelestarian Status Sah:** `V2-WP-001` (PR #60, perlu `.md`), `V2-WP-002` (`PARTIAL`/`REVIEW` via `D-04`), dan `V2-WP-003` (`REVIEW` historis, `task-033` menunggu).
 - **Antrean Aman Berikutnya (Wave 0, paralel):**
   1. `Naazmi`: `V2-WP-009` (regression test `GAP-V2-001`), tutup `V2-WP-003`, lanjut `V2-WP-008`, `039`, `051`.
-  2. `Rahmat`: `V2-WP-006` (`GAP-083`), `V2-WP-007` (`GAP-V2-011`), bersama `Syafroni` pada `V2-WP-053` (`GAP-V2-004`).
+  2. `Rahmat`: `V2-WP-006` (`GAP-083`, `CONDITIONAL` — prasyarat `V2-WP-003`), `V2-WP-007` (`GAP-V2-011`, `CONDITIONAL`), bersama `Syafroni` pada `V2-WP-053` (`GAP-V2-004`, `CONDITIONAL` — prasyarat `V2-WP-003`).
   3. `David`: remediasi `FND-01/03/04/07`, kejar pengesahan tertulis pengelola (`V2-WP-002`), & siapkan kontrak `V2-WP-010..013`.
 
 ---
@@ -204,7 +217,7 @@ Baca AGENTS.md dan PROGRESS.md pada root repo. Jalankan `git status --short`, `g
 
 | ID | Kriteria | Expected | Actual / Evidence | Status |
 | --- | --- | --- | --- | --- |
-| `D-05-AC-01` | Every package and file accounted for with actual status/path/version/hash or missing source. | Inventaris lengkap `A`, `B`, `C`, `D`, `H` + SHA-256 aktual. | §2 & §3 mencatat seluruh paket dengan path, versi, dan SHA-256 (12, LF) aktual. | `PASS` |
+| `D-05-AC-01` | Every package and file accounted for with actual status/path/version/hash or missing source. | Inventaris lengkap `A`, `B`, `C`, `D`, `H`, & `60` prompt + pemisahan hash commit vs draf lokal. | §2 & §3 memisahkan artefak commit `e8aeba7` (`H`, `A`, `B`, `C`, plus `AI-PROMPT-REGISTER.md` §4 yang memuat hash `60` prompt) dari draf lokal `D-01..04`. | `PASS` |
 | `D-05-AC-02` | Manifest reproducible and original baseline preserved; no secret/PII committed. | `29/29` manifest PASS; `0` secret/PII; `4` baseline A utuh. | §14 memverifikasi `29/29` LF-normalized & `0` secret/PII. | `PASS` |
 | `D-05-AC-03` | Critical risks and business approvals remain explicit; no false production readiness. | `4` gap kritis, §11.5, `BIZ-21`, & `NO-GO` produksi eksplisit. | §5–§7 & §10 menjaga seluruh blocker terbuka & gate produksi `FAIL`. | `PASS` |
 | `D-05-AC-04` | Tracker readback vs preview distinguished; no false sync claim. | `C-05` Stage 1–3 dicatat `NOT RUN`. | §8 menegaskan hanya `LOCAL SYNC PLAN` (`NOT RUN`). | `PASS` |

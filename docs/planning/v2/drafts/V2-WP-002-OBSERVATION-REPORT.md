@@ -118,7 +118,7 @@ Menyiapkan izin/checklist observasi serta melaksanakan validasi lapangan atas pr
 
 ## 3. Pekerjaan yang dilakukan
 
-1. Konsolidasi ringkasan observasi 4 Desember 2026 (14 foto tahap 1 + 1 catatan member) dan 7 Desember 2026 (99 ID tahap 2) pada OBSERVATION-RESULTS.md v0.1.1.
+1. Konsolidasi ringkasan observasi 4 Desember 2026 (14 ID foto tahap 1 yang tercatat — bukan foto teraudit + 1 catatan member) dan 7 Desember 2026 (99 ID tahap 2) pada OBSERVATION-RESULTS.md v0.1.1.
 2. Penyusunan 69 butir cek (A-01..I-05) dan 30 pertanyaan lanjutan (Q-01..Q-18 + 12 Q-V2) pada OBSERVATION-CHECKLIST.md v0.2.1-DRAFT tanpa menyertakan PII pelanggan.
 3. Pemetaan dependensi, keterlacakan 6 OBS belum terpetakan, serta pencatatan 8 fakta baru 14 Desember 2026 berstatus REPORTED.
 

@@ -67,7 +67,7 @@ Pemetaan dibedakan menjadi **7 status semantik**: `VERIFIED` (terbukti kode/uji/
 | `OBS` (`114`), `F01..F86` (`86`), `NOT` (`44`) | `OBSERVATION-CHECKLIST.md` (`B-11`), `REQUIREMENTS.md` (`B-02`) | `PARTIAL` / `CANDIDATE` | Foto lapangan asli belum diverifikasi independen; `6 OBS` ditandai eksplisit di §7 |
 | `ADD-001..030` (`30`) | `FEATURES.md`, `C-01` §10, `V2-WP-003..060` | `CANDIDATE` | `30/30` terpetakan ke WP & gate (§8) |
 | `BIZ-01..25`, `U-01..27`, `VAL-01..09` | `DECISIONS.md` (`B-04`), `C-02` `GATE-*` | `PARTIAL` / `BLOCKED` | `14 BIZ + 8 VAL` memblokir Hari-1; `BIZ-21` baru lisan (`FND-08`) |
-| `112` Req + `45` V2 -> `103 FEAT` + `201 INV` | `GAP-ANALYSIS.md` (`B-12`), `C-01` | `CANDIDATE` / `PARTIAL` | `19 INV` `VERIFIED`, sisanya dipetakan ke `V2-WP-004..060` atau `DEFERRED` |
+| `112` Req + `45` V2 -> `103 FEAT` + `201 INV` | `GAP-ANALYSIS.md` (`B-12`), `C-01` | `CANDIDATE` / `PARTIAL` | `19 INV` `VERIFIED`; tautan multi-hop mengandung tepi `CANDIDATE` (mis. `GAP-083` / `V2-WP-006` berasal dari `FR-066 -> FEAT-RP-10 -> INV-DOM17-003`, terpisah dari `FR-049 -> FEAT-RP-01/DB-01 -> INV-DOM13-002`) |
 | `107 GAP` + `16 GAP-V2` + `GAP-V2-017` | `V2-WP-003..060` & `prompts/V2-WP-*.md` | `CANDIDATE` | `GAP-V2-001/004/012` & `GAP-083` tetap **`OPEN`** |
 | `60 WP` + `200 V2-TASK` + `41 TASK` | `60` prompt `prompts/V2-WP-*.md` & `TRACKER-SYNC-PLAN.md` | `CANDIDATE` / `NOT RUN` | Live sync `HAHAHA` Stage 1–3 **`NOT RUN`** (`FND-05`) |
 
@@ -77,7 +77,11 @@ Pemetaan dibedakan menjadi **7 status semantik**: `VERIFIED` (terbukti kode/uji/
 
 Audit balik memastikan tidak ada WP atau tes tanpa alasan sumber:
 - **`V2-WP-001..052` (`52` WP):** Seluruhnya memiliki sumber `FR`/`BR`/`CT`/`DM`/`NFR`/`FEAT`/`GAP` pada kartu `TASKS.md` `v0.4.0` §4 dan `200` `V2-TASK-*`.
-- **`V2-WP-053..056` (`4` Kandidat Tracker):** `V2-WP-053` <- `GAP-V2-004`/`DR-V2-006`/`FR-109`; `V2-WP-054` <- `BIZ-10`/`DR-V2-014`; `V2-WP-055` <- `U-09`/`GAP-V2-009` (plus info `REPORTED` 14 Des 2026); `V2-WP-056` <- `CT-04`/`DR-V2-021`.
+- **`V2-WP-053..056` (`4` Kandidat Tracker):**
+  - `V2-WP-053` <- `GAP-V2-004` (`CANDIDATE` — defect terbuka pada `A-03`/`B-12`), `DR-V2-006` (`CANDIDATE` — keputusan close guard pada `B-04`), `FR-109` (`CANDIDATE` — requirement baru V2 pada `B-02` `0.2.0-DRAFT`);
+  - `V2-WP-054` <- `BIZ-10` (`PARTIAL` — menunggu pengesahan tertulis), `DR-V2-014` (`CANDIDATE` — evaluasi saja);
+  - `V2-WP-055` <- `U-09` (`PARTIAL` — evaluasi tempo + info `REPORTED` 14 Des 2026), `GAP-V2-009` (`CANDIDATE`);
+  - `V2-WP-056` <- `CT-04` (`VERIFIED` — aturan mutlak read-only), `DR-V2-021` (`CANDIDATE` — ditahan).
 - **`V2-WP-057..060` (`4` `PROPOSED`):** `V2-WP-057` <- `GAP-V2-002`/`NFR-09`/`ADD-006`; `V2-WP-058` <- `GAP-V2-005`/`FR-077`/`FR-108`/`ADD-010/017/018/026`/§11.5; `V2-WP-059` <- `GAP-V2-012`/`FR-107/110`/`ADD-024/025/029/030`/§11.5; `V2-WP-060` <- `GAP-V2-006`/`ADD-021/023`/`DR-V2-022`.
 
 ---
