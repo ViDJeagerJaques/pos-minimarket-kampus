@@ -94,7 +94,7 @@ Setiap aksi berisiko tinggi (perubahan harga jual, diskon di luar batas/pengecua
 ## 9. Emergency Recovery
 
 Sesuai keputusan koordinator 2026-12-13 (`PROJECT-CONTEXT.md` §11.5), pemulihan akun admin darurat (`FR-077`, `INV-DOM01-003`, `ADD-026`) **wajib tersedia sebelum produksi**:
-- **Mekanisme:** Menggunakan `emergency_recovery_tokens` (hash SHA-256, kedaluwarsa singkat, sekali pakai, terikat ke `target_user_id`), dibuat/disimpan aman saat serah terima oleh pengelola/teknisi berizin dan dicatat ke `audit_log`.
+- **Mekanisme & Penerbitan Offline Terotorisasi:** Menggunakan `emergency_recovery_tokens` (hash SHA-256, kedaluwarsa singkat, sekali pakai, terikat ke `target_user_id`), dicatat ke `audit_log`. Pemulihan **tidak boleh** bergantung hanya pada token serah terima yang kedaluwarsa: apabila akun `ADMIN` tidak dapat login dalam mode offline, penerbitan atau pembaruan token darurat dilakukan secara **lokal offline oleh `SYSTEM_ADMIN` / operator berwenang dengan kehadiran fisik & otorisasi pengelola** (melalui alur terotorisasi atau CLI lokal teraudit) tanpa membuka akses ubah uang/stok.
 - **Larangan Mutlak (`B-08-AC-03`):** Dilarang keras membuat *backdoor*, *password universal*, akun tersembunyi, atau bypass login. Token yang sudah dipakai atau dicabut (`revoked_at_ms`) langsung tidak berlaku, dan tersedia prosedur fallback offline lokal bila portal tidak aktif.
 
 ## 10. SYSTEM_ADMIN Boundaries

@@ -709,7 +709,7 @@ Aplikasi kasir offline tidak bergantung pada layanan di atas. Gangguan layanan t
 
 - **Data laporan yang disetujui** dari SQLite ke Google Sheets (FR-047).
 - **Telemetri teknis minimal** bila Developer Control Center dibangun: `installation_id`, versi aplikasi, `last_seen`, status backup, disk, database, sinkronisasi, jumlah error, dan printer.
-- **Dilarang keluar**: berkas SQLite, kredensial, token, PII member, dan detail transaksi penjualan (A-04 §12).
+- **Dilarang keluar**: berkas SQLite pada telemetri DCC maupun ekspor tak berizin lainnya (pengecualian hanya untuk jalur **backup terenkripsi ke Google Drive** yang diizinkan pada §12.3 `FR-074`), kredensial, token, PII member, dan detail transaksi penjualan (A-04 §12).
 - Token perangkat per instalasi harus dapat dicabut; tenant dipisah; monitoring tidak pernah menghambat transaksi offline.
 - Catatan identitas member dari observasi wajib disamarkan sebelum disimpan atau dibagikan (`F31`; A-01 §14).
 

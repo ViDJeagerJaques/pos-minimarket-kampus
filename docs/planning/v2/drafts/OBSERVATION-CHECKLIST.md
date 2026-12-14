@@ -233,9 +233,9 @@ Bank pertanyaan tindak lanjut mencakup **`18` pertanyaan dasar (`Q-01..18` dari 
 
 ## 12. Field Test Plan
 
-Seluruh pengujian lapangan dan perangkat berikut berstatus **`NOT RUN`** dan **wajib menggunakan database terisolasi yang hanya berisi data sintetis (dilarang keras menguji pada database produksi, bahkan dengan izin)**:
-1. **Checklist Uji Hardware (`VAL-04`, `DM-05`):** Pada database terisolasi berisi data sintetis: cold offline startup → login → scan USB HID (termasuk *leading zero*) → fallback manual → checkout tunai → cetak struk thermal ESC/POS + uji putus printer & cetak ulang → buka cash drawer pasca-commit → uji matikan daya terkontrol (*power-off*).
-2. **Validasi Pemulihan & Kontinuitas (§11.5):** Drill backup & restore operasional ke salinan terotorisasi (`FR-107`), simulasi *emergency account recovery* (`FR-077`) pada lingkungan terisolasi, rehearsal migrasi RitelTeam (`VAL-03`), UAT tertulis, dan pilot paralel.
+Seluruh pengujian lapangan dan perangkat berikut berstatus **`NOT RUN`**. **Dilarang keras menguji pada database produksi.** Semua pengujian checkout, *power-off*, & fungsi kasir wajib menggunakan **database terisolasi berisi data sintetis saja**, kecuali *rehearsal* migrasi RitelTeam (`VAL-03`) yang diizinkan memakai **salinan terisolasi & berizin dari ekspor toko** khusus untuk rekonsiliasi SKU dan saldo:
+1. **Checklist Uji Hardware (`VAL-04`, `DM-05`):** Pada database terisolasi berisi data sintetis saja: cold offline startup → login → scan USB HID (termasuk *leading zero*) → fallback manual → checkout tunai → cetak struk thermal ESC/POS + uji putus printer & cetak ulang → buka cash drawer pasca-commit → uji matikan daya terkontrol (*power-off*).
+2. **Validasi Pemulihan & Kontinuitas (§11.5):** Drill backup & restore operasional ke salinan terotorisasi (`FR-107`), simulasi *emergency account recovery* (`FR-077`) pada lingkungan terisolasi berdata sintetis, rehearsal migrasi RitelTeam (`VAL-03`) pada salinan ekspor terisolasi & berizin, UAT tertulis, dan pilot paralel.
 3. **Jadwal Observasi Terbatas (`v0.1.1` §11):** Skenario kunjungan `30 menit` (kasir/setoran & cek perangkat dasar), `60 menit` (+ penerimaan/opname/membership), dan `120 menit` (end-to-end seluruh modul + sampel ekspor) dipertahankan sebagai referensi kunjungan lanjutan.
 
 ## 13. WP002 Subtask Status

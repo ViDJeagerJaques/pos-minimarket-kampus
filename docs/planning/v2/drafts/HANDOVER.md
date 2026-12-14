@@ -138,7 +138,7 @@ Berdasarkan manifest aktual `backend/package.json`, `frontend/package.json`, dan
 
 ## 13. Emergency Account Recovery
 
-- **Kesiapan Wajib Produksi (§11.5):** Mekanisme *emergency account recovery* (`INV-DOM01-003`, `ADD-026`) apabila seluruh akun `ADMIN` terkunci **wajib siap sebelum produksi**.
+- **Kesiapan Wajib Produksi (§11.5):** Mekanisme *emergency account recovery* (`INV-DOM01-003`, `ADD-026`) apabila seluruh akun `ADMIN` terkunci **wajib siap sebelum produksi**. *Batas saat ini (`FR-077` belum terimplementasi):* prosedur langkah-demi-langkah operator dan *stop condition* resminya masih **menunggu implementasi & pengesahan** (`INCOMPLETE` — akan dilengkapi setelah kontrak `FR-077` selesai).
 - **Tata Kelola `SYSTEM_ADMIN`:** Hak teknis dipegang tim pengembang dengan prinsip *least-privilege*, pencatatan `audit_log` append-only, mekanisme pencabutan akses lokal, dan **tanpa password universal atau backdoor**. Persetujuan `SYSTEM_ADMIN` saat ini berstatus **persetujuan lisan yang dilaporkan `David` (14 Des 2026)** dan **tetap memerlukan pengesahan tertulis pengelola (`BIZ-21`)**.
 
 ## 14. System Maintenance and DCC
@@ -191,8 +191,8 @@ Blocker kritis yang masih terbuka: **`GAP-V2-001`** (harga UI/backend), **`GAP-V
 | Gate | Status Saat Ini | Syarat Lulus Minimum |
 | --- | --- | --- |
 | `M-DEMO` (Demo Sandbox) | **`CONDITIONAL`** | Mitigasi `GAP-V2-001` + regression test, isolasi sandbox terjaga (`8/8 PASS`). |
-| `M-PROD-CORE` / `M-PROD-MIG` / `M-PROD-DOC` / `M-PROD-GO` | **`FAIL`** | Tutup `GAP-V2-001/002/003/004/005/006/012` & `GAP-083`; siap pemulihan §11.5; pengesahan tertulis pengelola; migrasi, hardware, UAT, & pilot lulus. |
-| `M-COMM` (Commercial) | **`FAIL`** | Seluruh syarat produksi + `GAP-V2-007` (signing & updater), `GAP-V2-011` (`ToS Rp0` & Support Bundle komprehensif), & `GAP-V2-016B`. |
+| `M-PROD-CORE` / `M-PROD-MIG` / `M-PROD-DOC` / `M-PROD-GO` | **`FAIL`** | Tutup `GAP-V2-001/002/003/004/005/011/012/015/017` & `GAP-083`; siap pemulihan §11.5; pengesahan tertulis pengelola; migrasi, hardware, UAT, & pilot lulus. |
+| `M-COMM` (Commercial) | **`FAIL`** | Seluruh syarat produksi + `GAP-V2-007` (signing & updater), `GAP-V2-006` (`ToS Rp0` & Support Bundle komprehensif), & `GAP-V2-016B`. |
 
 ## 22. Handover Acceptance
 
@@ -208,7 +208,7 @@ Skenario penerimaan serah terima:
 | --- | --- | --- | --- | --- |
 | `B-13-AC-01` | New agent can locate actual sources, assigned task & checkpoint without old chat. | §2, §4, §18, & §19 memberi jalur orientasi lengkap & terverifikasi. | Urutan baca, lokasi baseline/draf/laporan, & resume protokol tercatat eksplisit. | PASS |
 | `B-13-AC-02` | Commands derived from manifests & marked tested/not tested honestly. | §5 mencantumkan skrip persis dari `package.json` + pemisahan `TESTED` vs `GUIDANCE / NOT RUN`. | Semua perintah berasal langsung dari 3 `package.json` & ditandai jujur. | PASS |
-| `B-13-AC-03` | Recovery, incident, backup, update, migration & support include evidence & stop conditions. | §9–§16 mencantumkan langkah, bukti wajib, & *stop condition*. | Setiap runbook & tabel triase §12 memiliki *stop condition* eksplisit. | PASS |
+| `B-13-AC-03` | Recovery, incident, backup, update, migration & support include evidence & stop conditions. | §9–§16 mencantumkan langkah, bukti wajib, & *stop condition*. | §9–§16 memiliki *stop condition* untuk insiden/backup/update/migrasi, namun langkah operator & *stop condition* resmi *emergency account recovery* (`FR-077`) di §13 masih menunggu implementasi/pengesahan. | PARTIAL (INCOMPLETE — §13 pending `FR-077`) |
 | `B-13-AC-04` | No production secret, unsafe remote access or universal recovery credential. | §7, §8, §13, & §14 melarang secret/backdoor/remote write. | `SYSTEM_ADMIN` & remote read-only dibatasi tanpa backdoor atau password universal. | PASS |
 | `B-13-AC-05` | Minimum continuity & alternate technician remain required for production gate. | §10, §13, §15, & §21 mewajibkan §11.5 sebelum produksi. | Emergency recovery, drill restore, & petugas cadangan wajib di `M-PROD-GO`. | PASS |
 | `B-13-AC-06` | Historical results not portrayed as current test; missing hardware/SOP evidence explicit. | §3, §3.1, §8, & §22 menandai `509/509` (`09d990f`) historis & info 14 Des belum disahkan tertulis. | Fakta `David` 14 Des 2026 dibedakan tegas dari pengesahan tertulis pengelola. | PASS |
