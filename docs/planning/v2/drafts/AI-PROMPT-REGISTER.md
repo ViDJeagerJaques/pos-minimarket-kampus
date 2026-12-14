@@ -40,66 +40,66 @@ Indeks **`60` prompt eksekusi (`PRM-WP-001`..`PRM-WP-060`)** beserta tautan berk
 
 | Prompt ID | WP ID | Kategori | Readiness | Owner (PIC) | Reviewer (`tentative`) | Branch | File Prompt | SHA-256 (12) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `PRM-WP-001` | `V2-WP-001` | `noncoding` | `READY` | `David` | `Naazmi` (tentative) | `docs/v2-wp-001` | [`V2-WP-001.md`](prompts/V2-WP-001.md) | `9ed2664536b2` |
-| `PRM-WP-002` | `V2-WP-002` | `noncoding` | `CONDITIONAL` | `David` | `Naazmi` (tentative) | `docs/v2-wp-002` | [`V2-WP-002.md`](prompts/V2-WP-002.md) | `09da58a45d22` |
-| `PRM-WP-003` | `V2-WP-003` | `mixed` | `CONDITIONAL` | `Naazmi` | `Rahmat` (tentative) | `chore/v2-wp-003` | [`V2-WP-003.md`](prompts/V2-WP-003.md) | `c7d1b78ab2a7` |
-| `PRM-WP-004` | `V2-WP-004` | `coding` | `CONDITIONAL` | `Rahmat` | `Naazmi` (tentative) | `feat/v2-wp-004` | [`V2-WP-004.md`](prompts/V2-WP-004.md) | `3a49b3668d63` |
-| `PRM-WP-005` | `V2-WP-005` | `mixed` | `CONDITIONAL` | `Naazmi` | `Rahmat` (tentative) | `chore/v2-wp-005` | [`V2-WP-005.md`](prompts/V2-WP-005.md) | `30a284305284` |
-| `PRM-WP-006` | `V2-WP-006` | `coding` | `CONDITIONAL` | `Rahmat` | `Naazmi` (tentative) | `feat/v2-wp-006` | [`V2-WP-006.md`](prompts/V2-WP-006.md) | `77a07dc01b36` |
-| `PRM-WP-007` | `V2-WP-007` | `coding` | `CONDITIONAL` | `Rahmat` | `Naazmi` (tentative) | `feat/v2-wp-007` | [`V2-WP-007.md`](prompts/V2-WP-007.md) | `9fb29940da44` |
-| `PRM-WP-008` | `V2-WP-008` | `coding` | `READY` | `Naazmi` | `Rahmat` (tentative) | `feat/v2-wp-008` | [`V2-WP-008.md`](prompts/V2-WP-008.md) | `1cd874ee7be0` |
-| `PRM-WP-009` | `V2-WP-009` | `coding` | `READY` | `Naazmi` | `Syafroni` (tentative) | `feat/v2-wp-009` | [`V2-WP-009.md`](prompts/V2-WP-009.md) | `96f6a8b78723` |
-| `PRM-WP-010` | `V2-WP-010` | `noncoding` | `CONDITIONAL` | `David` | `Naazmi` (tentative) | `docs/v2-wp-010` | [`V2-WP-010.md`](prompts/V2-WP-010.md) | `e4568da33e2e` |
-| `PRM-WP-011` | `V2-WP-011` | `noncoding` | `CONDITIONAL` | `David` | `Rahmat` (tentative) | `docs/v2-wp-011` | [`V2-WP-011.md`](prompts/V2-WP-011.md) | `bbb919df9168` |
-| `PRM-WP-012` | `V2-WP-012` | `noncoding` | `CONDITIONAL` | `David` | `Rahmat` (tentative) | `docs/v2-wp-012` | [`V2-WP-012.md`](prompts/V2-WP-012.md) | `fe5af48b956d` |
-| `PRM-WP-013` | `V2-WP-013` | `noncoding` | `CONDITIONAL` | `David` | `Rahmat` (tentative) | `docs/v2-wp-013` | [`V2-WP-013.md`](prompts/V2-WP-013.md) | `a42c9d4fd5ac` |
-| `PRM-WP-014` | `V2-WP-014` | `noncoding` | `CONDITIONAL` | `Rahmat` | `David` (tentative) | `docs/v2-wp-014` | [`V2-WP-014.md`](prompts/V2-WP-014.md) | `a1802d31026f` |
-| `PRM-WP-015` | `V2-WP-015` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-015` | [`V2-WP-015.md`](prompts/V2-WP-015.md) | `260568b6b812` |
-| `PRM-WP-016` | `V2-WP-016` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-016` | [`V2-WP-016.md`](prompts/V2-WP-016.md) | `f6b683a3b140` |
-| `PRM-WP-017` | `V2-WP-017` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-017` | [`V2-WP-017.md`](prompts/V2-WP-017.md) | `45d81fef0d15` |
-| `PRM-WP-018` | `V2-WP-018` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-018` | [`V2-WP-018.md`](prompts/V2-WP-018.md) | `340802008983` |
-| `PRM-WP-019` | `V2-WP-019` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-019` | [`V2-WP-019.md`](prompts/V2-WP-019.md) | `995e46297266` |
-| `PRM-WP-020` | `V2-WP-020` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-020` | [`V2-WP-020.md`](prompts/V2-WP-020.md) | `5ff9e1307a1d` |
-| `PRM-WP-021` | `V2-WP-021` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-021` | [`V2-WP-021.md`](prompts/V2-WP-021.md) | `e3ef2a954360` |
-| `PRM-WP-022` | `V2-WP-022` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-022` | [`V2-WP-022.md`](prompts/V2-WP-022.md) | `6d1d4c301273` |
-| `PRM-WP-023` | `V2-WP-023` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-023` | [`V2-WP-023.md`](prompts/V2-WP-023.md) | `794e48fa7852` |
-| `PRM-WP-024` | `V2-WP-024` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-024` | [`V2-WP-024.md`](prompts/V2-WP-024.md) | `1f4955e156cc` |
-| `PRM-WP-025` | `V2-WP-025` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-025` | [`V2-WP-025.md`](prompts/V2-WP-025.md) | `fb31873c42d3` |
-| `PRM-WP-026` | `V2-WP-026` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-026` | [`V2-WP-026.md`](prompts/V2-WP-026.md) | `6921b58ff940` |
-| `PRM-WP-027` | `V2-WP-027` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-027` | [`V2-WP-027.md`](prompts/V2-WP-027.md) | `dd53ecf083dc` |
-| `PRM-WP-028` | `V2-WP-028` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-028` | [`V2-WP-028.md`](prompts/V2-WP-028.md) | `3e1105919411` |
-| `PRM-WP-029` | `V2-WP-029` | `coding` | `CONDITIONAL` | `Syafroni` | `Rahmat` (tentative) | `feat/v2-wp-029` | [`V2-WP-029.md`](prompts/V2-WP-029.md) | `d9565b94d9a0` |
-| `PRM-WP-030` | `V2-WP-030` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-030` | [`V2-WP-030.md`](prompts/V2-WP-030.md) | `891c1c9bbdfb` |
-| `PRM-WP-031` | `V2-WP-031` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-031` | [`V2-WP-031.md`](prompts/V2-WP-031.md) | `975cc2cbd036` |
-| `PRM-WP-032` | `V2-WP-032` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-032` | [`V2-WP-032.md`](prompts/V2-WP-032.md) | `2f98db57eff5` |
-| `PRM-WP-033` | `V2-WP-033` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-033` | [`V2-WP-033.md`](prompts/V2-WP-033.md) | `3ca23f2299dd` |
-| `PRM-WP-034` | `V2-WP-034` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-034` | [`V2-WP-034.md`](prompts/V2-WP-034.md) | `903487810039` |
-| `PRM-WP-035` | `V2-WP-035` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-035` | [`V2-WP-035.md`](prompts/V2-WP-035.md) | `bd3b6cd995b9` |
-| `PRM-WP-036` | `V2-WP-036` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-036` | [`V2-WP-036.md`](prompts/V2-WP-036.md) | `56cb32b8c4b4` |
-| `PRM-WP-037` | `V2-WP-037` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-037` | [`V2-WP-037.md`](prompts/V2-WP-037.md) | `ebfeb1f7301f` |
-| `PRM-WP-038` | `V2-WP-038` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-038` | [`V2-WP-038.md`](prompts/V2-WP-038.md) | `c8273ae4b53b` |
-| `PRM-WP-039` | `V2-WP-039` | `coding` | `READY` | `Naazmi` | `Syafroni` (tentative) | `feat/v2-wp-039` | [`V2-WP-039.md`](prompts/V2-WP-039.md) | `0d544241b717` |
-| `PRM-WP-040` | `V2-WP-040` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-040` | [`V2-WP-040.md`](prompts/V2-WP-040.md) | `17bf958595ca` |
-| `PRM-WP-041` | `V2-WP-041` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-041` | [`V2-WP-041.md`](prompts/V2-WP-041.md) | `c013e17f5d53` |
-| `PRM-WP-042` | `V2-WP-042` | `coding` | `CONDITIONAL` | `Rahmat` | `David` (tentative) | `feat/v2-wp-042` | [`V2-WP-042.md`](prompts/V2-WP-042.md) | `d42eaed9cfea` |
-| `PRM-WP-043` | `V2-WP-043` | `noncoding` | `BLOCKED` | `Naazmi` | `Rahmat` (tentative) | `docs/v2-wp-043` | [`V2-WP-043.md`](prompts/V2-WP-043.md) | `9e573d2dde14` |
-| `PRM-WP-044` | `V2-WP-044` | `noncoding` | `DEFERRED` | `David` | `Rahmat` (tentative) | `docs/v2-wp-044` | [`V2-WP-044.md`](prompts/V2-WP-044.md) | `4f46cb6faf80` |
-| `PRM-WP-045` | `V2-WP-045` | `mixed` | `BLOCKED` | `Naazmi` | `Syafroni` (tentative) | `chore/v2-wp-045` | [`V2-WP-045.md`](prompts/V2-WP-045.md) | `0675da610209` |
-| `PRM-WP-046` | `V2-WP-046` | `mixed` | `BLOCKED` | `David` | `Rahmat` (tentative) | `chore/v2-wp-046` | [`V2-WP-046.md`](prompts/V2-WP-046.md) | `6515e894198e` |
-| `PRM-WP-047` | `V2-WP-047` | `mixed` | `BLOCKED` | `Rahmat` | `Naazmi` (tentative) | `chore/v2-wp-047` | [`V2-WP-047.md`](prompts/V2-WP-047.md) | `68338091f43c` |
-| `PRM-WP-048` | `V2-WP-048` | `mixed` | `BLOCKED` | `Naazmi` | `Rahmat` (tentative) | `chore/v2-wp-048` | [`V2-WP-048.md`](prompts/V2-WP-048.md) | `c53f6b3a3518` |
-| `PRM-WP-049` | `V2-WP-049` | `noncoding` | `BLOCKED` | `David` | `Naazmi` (tentative) | `docs/v2-wp-049` | [`V2-WP-049.md`](prompts/V2-WP-049.md) | `86b29ada1827` |
-| `PRM-WP-050` | `V2-WP-050` | `noncoding` | `DEFERRED` | `David` | `Rahmat` (tentative) | `docs/v2-wp-050` | [`V2-WP-050.md`](prompts/V2-WP-050.md) | `971036015a97` |
-| `PRM-WP-051` | `V2-WP-051` | `noncoding` | `READY` | `Naazmi` | `David` (tentative) | `docs/v2-wp-051` | [`V2-WP-051.md`](prompts/V2-WP-051.md) | `6ff6ff46c642` |
-| `PRM-WP-052` | `V2-WP-052` | `noncoding` | `DEFERRED` | `David` | `Naazmi` (tentative) | `docs/v2-wp-052` | [`V2-WP-052.md`](prompts/V2-WP-052.md) | `fddb0b912c82` |
-| `PRM-WP-053` | `V2-WP-053` | `coding` | `CONDITIONAL` | `Syafroni & Rahmat` | `David` (tentative) | `feat/v2-wp-053` | [`V2-WP-053.md`](prompts/V2-WP-053.md) | `e951442d7fe5` |
-| `PRM-WP-054` | `V2-WP-054` | `noncoding` | `BLOCKED` | `David` | `Pengelola` (tentative) | `docs/v2-wp-054` | [`V2-WP-054.md`](prompts/V2-WP-054.md) | `03729074162c` |
-| `PRM-WP-055` | `V2-WP-055` | `noncoding` | `BLOCKED` | `David` | `Pengelola` (tentative) | `docs/v2-wp-055` | [`V2-WP-055.md`](prompts/V2-WP-055.md) | `ef78348b2c62` |
-| `PRM-WP-056` | `V2-WP-056` | `noncoding` | `BLOCKED` | `David` | `Pengelola` (tentative) | `docs/v2-wp-056` | [`V2-WP-056.md`](prompts/V2-WP-056.md) | `c403d287b00f` |
-| `PRM-WP-057` | `V2-WP-057` | `coding` | `CONDITIONAL` | `Rahmat & Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-057` | [`V2-WP-057.md`](prompts/V2-WP-057.md) | `edac678c51ee` |
-| `PRM-WP-058` | `V2-WP-058` | `coding` | `CONDITIONAL` | `Rahmat & David` | `Naazmi` (tentative) | `feat/v2-wp-058` | [`V2-WP-058.md`](prompts/V2-WP-058.md) | `343e13bd1714` |
-| `PRM-WP-059` | `V2-WP-059` | `noncoding` | `BLOCKED` | `David & Naazmi` | `Rahmat` (tentative) | `docs/v2-wp-059` | [`V2-WP-059.md`](prompts/V2-WP-059.md) | `b8fd3669513d` |
-| `PRM-WP-060` | `V2-WP-060` | `mixed` | `DEFERRED` | `David & Rahmat` | `Naazmi` (tentative) | `chore/v2-wp-060` | [`V2-WP-060.md`](prompts/V2-WP-060.md) | `ebde8dab2cc5` |
+| `PRM-WP-001` | `V2-WP-001` | `noncoding` | `READY` | `David` | `Naazmi` (tentative) | `docs/v2-wp-001` | [`V2-WP-001.md`](prompts/V2-WP-001.md) | `f89037706ef1` |
+| `PRM-WP-002` | `V2-WP-002` | `noncoding` | `CONDITIONAL` | `David` | `Naazmi` (tentative) | `docs/v2-wp-002` | [`V2-WP-002.md`](prompts/V2-WP-002.md) | `6eae02450da5` |
+| `PRM-WP-003` | `V2-WP-003` | `mixed` | `CONDITIONAL` | `Naazmi` | `Rahmat` (tentative) | `chore/v2-wp-003` | [`V2-WP-003.md`](prompts/V2-WP-003.md) | `52f3aa97a7b9` |
+| `PRM-WP-004` | `V2-WP-004` | `coding` | `CONDITIONAL` | `Rahmat` | `Naazmi` (tentative) | `feat/v2-wp-004` | [`V2-WP-004.md`](prompts/V2-WP-004.md) | `f134578e896f` |
+| `PRM-WP-005` | `V2-WP-005` | `mixed` | `CONDITIONAL` | `Naazmi` | `Rahmat` (tentative) | `chore/v2-wp-005` | [`V2-WP-005.md`](prompts/V2-WP-005.md) | `7e295e6390a0` |
+| `PRM-WP-006` | `V2-WP-006` | `coding` | `CONDITIONAL` | `Rahmat` | `Naazmi` (tentative) | `feat/v2-wp-006` | [`V2-WP-006.md`](prompts/V2-WP-006.md) | `2c2389c81edb` |
+| `PRM-WP-007` | `V2-WP-007` | `coding` | `CONDITIONAL` | `Rahmat` | `Naazmi` (tentative) | `feat/v2-wp-007` | [`V2-WP-007.md`](prompts/V2-WP-007.md) | `ad19f4e633ee` |
+| `PRM-WP-008` | `V2-WP-008` | `coding` | `READY` | `Naazmi` | `Rahmat` (tentative) | `feat/v2-wp-008` | [`V2-WP-008.md`](prompts/V2-WP-008.md) | `2a87948feb67` |
+| `PRM-WP-009` | `V2-WP-009` | `coding` | `READY` | `Naazmi` | `Syafroni` (tentative) | `feat/v2-wp-009` | [`V2-WP-009.md`](prompts/V2-WP-009.md) | `aa41d7827763` |
+| `PRM-WP-010` | `V2-WP-010` | `noncoding` | `CONDITIONAL` | `David` | `Naazmi` (tentative) | `docs/v2-wp-010` | [`V2-WP-010.md`](prompts/V2-WP-010.md) | `2503c84cc77e` |
+| `PRM-WP-011` | `V2-WP-011` | `noncoding` | `CONDITIONAL` | `David` | `Rahmat` (tentative) | `docs/v2-wp-011` | [`V2-WP-011.md`](prompts/V2-WP-011.md) | `9e4a678b6a9f` |
+| `PRM-WP-012` | `V2-WP-012` | `noncoding` | `CONDITIONAL` | `David` | `Rahmat` (tentative) | `docs/v2-wp-012` | [`V2-WP-012.md`](prompts/V2-WP-012.md) | `ff2a79ec2c17` |
+| `PRM-WP-013` | `V2-WP-013` | `noncoding` | `CONDITIONAL` | `David` | `Rahmat` (tentative) | `docs/v2-wp-013` | [`V2-WP-013.md`](prompts/V2-WP-013.md) | `723e5037e14a` |
+| `PRM-WP-014` | `V2-WP-014` | `noncoding` | `CONDITIONAL` | `Rahmat` | `David` (tentative) | `docs/v2-wp-014` | [`V2-WP-014.md`](prompts/V2-WP-014.md) | `31c43a50a7f9` |
+| `PRM-WP-015` | `V2-WP-015` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-015` | [`V2-WP-015.md`](prompts/V2-WP-015.md) | `fd475234b281` |
+| `PRM-WP-016` | `V2-WP-016` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-016` | [`V2-WP-016.md`](prompts/V2-WP-016.md) | `a639bce0789d` |
+| `PRM-WP-017` | `V2-WP-017` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-017` | [`V2-WP-017.md`](prompts/V2-WP-017.md) | `8b2a496a8ba4` |
+| `PRM-WP-018` | `V2-WP-018` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-018` | [`V2-WP-018.md`](prompts/V2-WP-018.md) | `a0c0260d2368` |
+| `PRM-WP-019` | `V2-WP-019` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-019` | [`V2-WP-019.md`](prompts/V2-WP-019.md) | `2c6e2138102d` |
+| `PRM-WP-020` | `V2-WP-020` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-020` | [`V2-WP-020.md`](prompts/V2-WP-020.md) | `66d2a98de5fa` |
+| `PRM-WP-021` | `V2-WP-021` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-021` | [`V2-WP-021.md`](prompts/V2-WP-021.md) | `3f27756738bc` |
+| `PRM-WP-022` | `V2-WP-022` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-022` | [`V2-WP-022.md`](prompts/V2-WP-022.md) | `2a9470b9eac9` |
+| `PRM-WP-023` | `V2-WP-023` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-023` | [`V2-WP-023.md`](prompts/V2-WP-023.md) | `5fa78b54a590` |
+| `PRM-WP-024` | `V2-WP-024` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-024` | [`V2-WP-024.md`](prompts/V2-WP-024.md) | `2e80e2eba013` |
+| `PRM-WP-025` | `V2-WP-025` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-025` | [`V2-WP-025.md`](prompts/V2-WP-025.md) | `0de081ab32e5` |
+| `PRM-WP-026` | `V2-WP-026` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-026` | [`V2-WP-026.md`](prompts/V2-WP-026.md) | `173c2783aa4f` |
+| `PRM-WP-027` | `V2-WP-027` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-027` | [`V2-WP-027.md`](prompts/V2-WP-027.md) | `85de63bd6b4a` |
+| `PRM-WP-028` | `V2-WP-028` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-028` | [`V2-WP-028.md`](prompts/V2-WP-028.md) | `2ea98a9f1bff` |
+| `PRM-WP-029` | `V2-WP-029` | `coding` | `CONDITIONAL` | `Syafroni` | `Rahmat` (tentative) | `feat/v2-wp-029` | [`V2-WP-029.md`](prompts/V2-WP-029.md) | `32918f765aa4` |
+| `PRM-WP-030` | `V2-WP-030` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-030` | [`V2-WP-030.md`](prompts/V2-WP-030.md) | `b82ad1c1a15e` |
+| `PRM-WP-031` | `V2-WP-031` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-031` | [`V2-WP-031.md`](prompts/V2-WP-031.md) | `0e71488e4496` |
+| `PRM-WP-032` | `V2-WP-032` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-032` | [`V2-WP-032.md`](prompts/V2-WP-032.md) | `bf81496db098` |
+| `PRM-WP-033` | `V2-WP-033` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-033` | [`V2-WP-033.md`](prompts/V2-WP-033.md) | `4bf5b488aa93` |
+| `PRM-WP-034` | `V2-WP-034` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-034` | [`V2-WP-034.md`](prompts/V2-WP-034.md) | `64ffed783448` |
+| `PRM-WP-035` | `V2-WP-035` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-035` | [`V2-WP-035.md`](prompts/V2-WP-035.md) | `da75955b9c1b` |
+| `PRM-WP-036` | `V2-WP-036` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-036` | [`V2-WP-036.md`](prompts/V2-WP-036.md) | `d3706794364a` |
+| `PRM-WP-037` | `V2-WP-037` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-037` | [`V2-WP-037.md`](prompts/V2-WP-037.md) | `3868b1044d9c` |
+| `PRM-WP-038` | `V2-WP-038` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-038` | [`V2-WP-038.md`](prompts/V2-WP-038.md) | `f15562d4d271` |
+| `PRM-WP-039` | `V2-WP-039` | `coding` | `READY` | `Naazmi` | `Syafroni` (tentative) | `feat/v2-wp-039` | [`V2-WP-039.md`](prompts/V2-WP-039.md) | `385d713d0e5a` |
+| `PRM-WP-040` | `V2-WP-040` | `coding` | `BLOCKED` | `Rahmat` | `David` (tentative) | `feat/v2-wp-040` | [`V2-WP-040.md`](prompts/V2-WP-040.md) | `d24a99cf4183` |
+| `PRM-WP-041` | `V2-WP-041` | `coding` | `BLOCKED` | `Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-041` | [`V2-WP-041.md`](prompts/V2-WP-041.md) | `adee3f6cfece` |
+| `PRM-WP-042` | `V2-WP-042` | `coding` | `CONDITIONAL` | `Rahmat` | `David` (tentative) | `feat/v2-wp-042` | [`V2-WP-042.md`](prompts/V2-WP-042.md) | `6fd3055e0600` |
+| `PRM-WP-043` | `V2-WP-043` | `noncoding` | `BLOCKED` | `Naazmi` | `Rahmat` (tentative) | `docs/v2-wp-043` | [`V2-WP-043.md`](prompts/V2-WP-043.md) | `a60dbb4458b8` |
+| `PRM-WP-044` | `V2-WP-044` | `noncoding` | `DEFERRED` | `David` | `Rahmat` (tentative) | `docs/v2-wp-044` | [`V2-WP-044.md`](prompts/V2-WP-044.md) | `1648e9480be7` |
+| `PRM-WP-045` | `V2-WP-045` | `mixed` | `BLOCKED` | `Naazmi` | `Syafroni` (tentative) | `chore/v2-wp-045` | [`V2-WP-045.md`](prompts/V2-WP-045.md) | `3800283658e9` |
+| `PRM-WP-046` | `V2-WP-046` | `mixed` | `BLOCKED` | `David` | `Rahmat` (tentative) | `chore/v2-wp-046` | [`V2-WP-046.md`](prompts/V2-WP-046.md) | `2379c2d1ed0d` |
+| `PRM-WP-047` | `V2-WP-047` | `mixed` | `BLOCKED` | `Rahmat` | `Naazmi` (tentative) | `chore/v2-wp-047` | [`V2-WP-047.md`](prompts/V2-WP-047.md) | `3a7558247973` |
+| `PRM-WP-048` | `V2-WP-048` | `mixed` | `BLOCKED` | `Naazmi` | `Rahmat` (tentative) | `chore/v2-wp-048` | [`V2-WP-048.md`](prompts/V2-WP-048.md) | `b92bc55e017b` |
+| `PRM-WP-049` | `V2-WP-049` | `noncoding` | `BLOCKED` | `David` | `Naazmi` (tentative) | `docs/v2-wp-049` | [`V2-WP-049.md`](prompts/V2-WP-049.md) | `677917a322d4` |
+| `PRM-WP-050` | `V2-WP-050` | `noncoding` | `DEFERRED` | `David` | `Rahmat` (tentative) | `docs/v2-wp-050` | [`V2-WP-050.md`](prompts/V2-WP-050.md) | `5a77b22302e5` |
+| `PRM-WP-051` | `V2-WP-051` | `noncoding` | `READY` | `Naazmi` | `David` (tentative) | `docs/v2-wp-051` | [`V2-WP-051.md`](prompts/V2-WP-051.md) | `8a82ad2e6448` |
+| `PRM-WP-052` | `V2-WP-052` | `noncoding` | `DEFERRED` | `David` | `Naazmi` (tentative) | `docs/v2-wp-052` | [`V2-WP-052.md`](prompts/V2-WP-052.md) | `c337bc77b0ad` |
+| `PRM-WP-053` | `V2-WP-053` | `coding` | `CONDITIONAL` | `Syafroni & Rahmat` | `David` (tentative) | `feat/v2-wp-053` | [`V2-WP-053.md`](prompts/V2-WP-053.md) | `dafb9ab17217` |
+| `PRM-WP-054` | `V2-WP-054` | `noncoding` | `BLOCKED` | `David` | `Pengelola` (tentative) | `docs/v2-wp-054` | [`V2-WP-054.md`](prompts/V2-WP-054.md) | `8ab2c2250b76` |
+| `PRM-WP-055` | `V2-WP-055` | `noncoding` | `BLOCKED` | `David` | `Pengelola` (tentative) | `docs/v2-wp-055` | [`V2-WP-055.md`](prompts/V2-WP-055.md) | `16cf55ef34de` |
+| `PRM-WP-056` | `V2-WP-056` | `noncoding` | `BLOCKED` | `David` | `Pengelola` (tentative) | `docs/v2-wp-056` | [`V2-WP-056.md`](prompts/V2-WP-056.md) | `977aef246ff6` |
+| `PRM-WP-057` | `V2-WP-057` | `coding` | `CONDITIONAL` | `Rahmat & Syafroni` | `Naazmi` (tentative) | `feat/v2-wp-057` | [`V2-WP-057.md`](prompts/V2-WP-057.md) | `e659cc9d45dc` |
+| `PRM-WP-058` | `V2-WP-058` | `coding` | `CONDITIONAL` | `Rahmat & David` | `Naazmi` (tentative) | `feat/v2-wp-058` | [`V2-WP-058.md`](prompts/V2-WP-058.md) | `c963fb7d79cc` |
+| `PRM-WP-059` | `V2-WP-059` | `noncoding` | `BLOCKED` | `David & Naazmi` | `Rahmat` (tentative) | `docs/v2-wp-059` | [`V2-WP-059.md`](prompts/V2-WP-059.md) | `1aa7bba8499d` |
+| `PRM-WP-060` | `V2-WP-060` | `mixed` | `DEFERRED` | `David & Rahmat` | `Naazmi` (tentative) | `chore/v2-wp-060` | [`V2-WP-060.md`](prompts/V2-WP-060.md) | `12decdb1f9a3` |
 
 ## 5. Shared Safety Rules
 
