@@ -80,7 +80,7 @@ Checksum `SHA-256` (`12` karakter awal, metode **LF-normalized** sesuai [`docs/p
 | --- | --- | --- | --- |
 | `D-01` `CROSS-DOCUMENT-AUDIT.md` | `docs/planning/v2/drafts/CROSS-DOCUMENT-AUDIT.md` | `0.1.0-DRAFT` | `d7400cc34f38` |
 | `D-02` `TRACEABILITY-AUDIT.md` | `docs/planning/v2/drafts/TRACEABILITY-AUDIT.md` | `0.1.0-DRAFT` | `cd470f937675` |
-| `D-03` `SECURITY-RISK-RELEASE-GATES.md` | `docs/planning/v2/drafts/SECURITY-RISK-RELEASE-GATES.md` | `0.1.0-DRAFT` | `a463dc0edad2` |
+| `D-03` `SECURITY-RISK-RELEASE-GATES.md` | `docs/planning/v2/drafts/SECURITY-RISK-RELEASE-GATES.md` | `0.1.0-DRAFT` | `0bd6ba7747ff` |
 | `D-04` `V2-WP-002-OBSERVATION-REPORT.md` | `docs/planning/v2/drafts/V2-WP-002-OBSERVATION-REPORT.md` | `0.1.0-DRAFT` | `e73c1888abdf` |
 
 ---
