@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { buildExcelWorkbook } from "../../../shared/excel.ts";
@@ -32,7 +32,9 @@ function ownsWorkbook(file: string, marker: string): boolean {
   return false;
 }
 
-export function createExcelSync(reports: Pick<ReportService, "getExcelSales">, configPath: string, beforeReplace: () => void = () => {}, dbBinding?: string) {
+// `beforePublish` adalah seam deterministik untuk uji race: dipanggil setelah identity check,
+// tepat sebelum publikasi. Tidak dipakai oleh jalur produksi (default no-op).
+export function createExcelSync(reports: Pick<ReportService, "getExcelSales">, configPath: string, beforeReplace: () => void = () => {}, dbBinding?: string, beforePublish: () => void = () => {}) {
   function readRawConfig(): Config | null {
     try {
       const c = JSON.parse(readFileSync(configPath, "utf8")) as Config;
@@ -45,23 +47,50 @@ export function createExcelSync(reports: Pick<ReportService, "getExcelSales">, c
     if (dbBinding && c.dbBinding && c.dbBinding !== dbBinding) return null;
     return c;
   }
-  function atomic(file: string, data: string | Buffer, expectedMarker?: string) {
+  function uniqueTarget(file: string): string {
+    const dir = path.dirname(file);
+    // Pakai stem stabil: buang suffix publikasi sebelumnya agar nama tidak tumbuh
+    // pada sinkronisasi berulang (config.file selalu menunjuk berkas terbaru).
+    let base = path.basename(file, path.extname(file));
+    while (/-\d{13}-[0-9a-f]{12}$/.test(base)) base = base.replace(/-\d{13}-[0-9a-f]{12}$/, "");
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const next = path.join(dir, `${base}-${Date.now()}-${randomBytes(6).toString("hex")}.xlsx`);
+      if (!existsSync(next)) return next;
+    }
+    throw new ValidationError("Tidak dapat membuat nama file ekspor baru.", "file");
+  }
+  // Publikasi workbook memakai COPYFILE_EXCL: buat file secara eksklusif tanpa hard link,
+  // sehingga tetap berjalan pada exFAT/FAT32 dan menolak menimpa file asing (GAP-083).
+  // Publikasi konfigurasi tetap memakai renameSync seperti sebelumnya.
+  function publishWorkbook(temp: string, target: string): void {
+    try {
+      copyFileSync(temp, target, fsConstants.COPYFILE_EXCL);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") { try { unlinkSync(target); } catch {} }
+      throw err;
+    }
+  }
+  function atomic(file: string, data: string | Buffer, expectedMarker?: string): string {
     const temp = path.join(path.dirname(file), `.pos-${randomBytes(16).toString("hex")}.tmp`);
     try {
       writeFileSync(temp, data, { flag: "wx", mode: 0o600 });
       beforeReplace();
-      if (expectedMarker !== undefined) {
-        if (existsSync(file)) {
-          if (!ownsWorkbook(file, expectedMarker)) {
-            throw new ValidationError("File bukan workbook laporan POS ini. Pilih nama file baru.", "file");
-          }
-          renameSync(temp, file);
-        } else {
-          linkSync(temp, file);
-        }
-      } else {
+      if (expectedMarker === undefined) {
         renameSync(temp, file);
+        return file;
       }
+      if (!existsSync(file)) {
+        beforePublish();
+        publishWorkbook(temp, file);
+        return file;
+      }
+      if (!ownsWorkbook(file, expectedMarker)) {
+        throw new ValidationError("File bukan workbook laporan POS ini. Pilih nama file baru.", "file");
+      }
+      beforePublish();
+      const next = uniqueTarget(file);
+      publishWorkbook(temp, next);
+      return next;
     } finally { try { unlinkSync(temp); } catch {} }
   }
   function checked(file: string) {
@@ -92,7 +121,11 @@ export function createExcelSync(reports: Pick<ReportService, "getExcelSales">, c
       if (existsSync(file) && !ownsWorkbook(file, c.marker)) throw new ValidationError("File bukan workbook laporan POS ini. Pilih nama file baru.", "file");
       const rows = reports.getExcelSales(actor).map(s => [new Date(s.committedAtMs), s.saleNo, s.cashier, s.totalRp, s.method, s.items]);
       const content = Buffer.from(buildExcelWorkbook(`Laporan Penjualan POS ${c.marker}`, ["Waktu", "No Struk", "Kasir", "Total Rp", "Metode", "Barang"], rows));
-      atomic(file, content, c.marker); c.lastSync = Date.now(); if (dbBinding && !c.dbBinding) c.dbBinding = dbBinding; store(c); return this.status();
+      const published = atomic(file, content, c.marker);
+      c.lastSync = Date.now();
+      if (dbBinding && !c.dbBinding) c.dbBinding = dbBinding;
+      if (published !== file) c.file = published;
+      store(c); return this.status();
     },
   };
 }
