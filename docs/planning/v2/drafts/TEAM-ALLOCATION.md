@@ -114,12 +114,12 @@ Estimasi memakai rentang `Optimistic / Likely / Pessimistic` (`O/L/P`) berbasis 
 
 ## 7. Parallel Work Waves
 
-Mengikuti `C-02` §12:
-- **Wave 0 (Independen `READY`/Teknis):** `Naazmi` (`V2-WP-008/009/039/051`), `Rahmat` (`V2-WP-006/007`), `Syafroni & Rahmat` (`V2-WP-053`). FE tidak menyentuh API baru yang belum dikontrak.
-- **Wave 1 (`PH-02` & Validasi):** `David` (`V2-WP-002` + `010..013`), `Rahmat` (`V2-WP-014`).
-- **Wave 2 (Fondasi & Pemulihan §11.5):** `Rahmat` (`V2-WP-015/017/019/021/058`), `Naazmi` (`V2-WP-005`), `David` (`V2-WP-059`).
-- **Wave 3 (Transaksi, Kasir, Laporan):** `Rahmat` (BE), `Syafroni` (FE setelah kontrak/DTO reviewed), `Naazmi` (QA integrasi).
-- **Wave 4–5 (Migrasi, Hardware, UAT, Pilot, & Post-Launch):** Seluruh tim + Pengelola UMRI + Teknisi Cadangan.
+Mengikuti `C-02` §12 (`60/60` WP terpetakan):
+- **Wave 0 (`10` WP — Selesai/Independen/Regresi Awal):** `David` (`V2-WP-001` selesai PR #60, lengkapi `.md`), `Naazmi` (`V2-WP-003/008/009/039/051`), `Rahmat` (`V2-WP-004/006/007`), `Syafroni & Rahmat` (`V2-WP-053`). FE tidak menyentuh API baru yang belum dikontrak.
+- **Wave 1 (`6` WP — `PH-02` & Validasi):** `David` (`V2-WP-002` + `010..013`), `Rahmat` (`V2-WP-014`).
+- **Wave 2 (`11` WP — Fondasi, UI Terkait & Pemulihan §11.5):** `Rahmat` (`V2-WP-015/017/019/021/058`), `Syafroni` (`V2-WP-016/018/020/022` mengikuti BE), `Naazmi` (`V2-WP-005`), `David` (`V2-WP-059`).
+- **Wave 3 (`21` WP — Transaksi, Kasir, Struk & Laporan):** `Rahmat` (BE `023/025/027/030/032/033/035/037/040/042/057`), `Syafroni` (FE `024/026/028/029/031/034/036/038/041` setelah kontrak/DTO reviewed), `Naazmi` (`V2-WP-043` Looker setelah `042` & QA integrasi).
+- **Wave 4–5 (`5` + `7` = `12` WP — Migrasi, Hardware, UAT, Pilot, & Post-Launch):** Wave 4 (`V2-WP-045..049`) dan Wave 5 (`V2-WP-044/050/052/054..056/060`).
 
 ## 8. Individual Queues
 
