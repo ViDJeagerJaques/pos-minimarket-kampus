@@ -21,9 +21,17 @@ export type QueuedSaleSync = {
   items: string;
 };
 
+export type RejectedSync = {
+  item: QueuedSaleSync;
+  failure: SheetsFailure;
+  rejectedAtMs: number;
+};
+
+// Field rejected bersifat opsional pada file antrean lama; tidak ada riwayat yang dihapus.
 type QueueState = {
   pending: QueuedSaleSync[];
   sentKeys: string[];
+  rejected?: RejectedSync[];
 };
 
 export type SheetsSyncFlushResult = {
@@ -31,6 +39,7 @@ export type SheetsSyncFlushResult = {
   sentCount: number;
   pendingCount: number;
   failure?: SheetsFailure;
+  rejectedCount?: number;
 };
 
 export type SheetsSyncFlushOptions = {
@@ -64,6 +73,9 @@ const MAX_REDIRECTS = 5;
 const DEFAULT_RETRY_BASE_DELAY_MS = 5_000;
 const DEFAULT_RETRY_MAX_DELAY_MS = 300_000;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+// Penolakan permanen: tidak akan berhasil dengan retry buta. Dikarantina, bukan dihapus.
+// SALE_CONFLICT sengaja tetap retryable (receiver dapat memulihkan setelah kondisi berubah).
+const PERMANENT_FAILURES = new Set<SheetsFailure>(["REJECTED", "NAMESPACE_MISMATCH", "PAYLOAD_TOO_LARGE"]);
 const BACKEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 export function resolveDefaultSheetsConfigPath(): string {
@@ -137,7 +149,19 @@ function readQueueState(queuePath: string): QueueState {
     const sentKeys = Array.isArray(parsed.sentKeys)
       ? parsed.sentKeys.filter((key): key is string => typeof key === "string" && key.length > 0)
       : [];
-    return { pending, sentKeys: sentKeys.slice(-MAX_SENT_KEYS) };
+    const rejected = Array.isArray(parsed.rejected)
+      ? parsed.rejected.filter(
+          (entry): entry is RejectedSync =>
+            Boolean(entry) &&
+            typeof entry === "object" &&
+            Boolean(entry.item) &&
+            typeof entry.item.attemptKey === "string" &&
+            typeof entry.failure === "string" &&
+            PERMANENT_FAILURES.has(entry.failure as SheetsFailure) &&
+            typeof entry.rejectedAtMs === "number",
+        )
+      : [];
+    return { pending, sentKeys: sentKeys.slice(-MAX_SENT_KEYS), rejected };
   } catch {
     return { pending: [], sentKeys: [] };
   }
@@ -152,6 +176,7 @@ function writeQueueState(queuePath: string, state: QueueState): void {
     JSON.stringify({
       pending: state.pending,
       sentKeys: state.sentKeys.slice(-MAX_SENT_KEYS),
+      rejected: state.rejected ?? [],
     }),
     "utf8",
   );
@@ -252,6 +277,7 @@ function reconcileCommittedSales(
       ...durableAckKeys,
       ...current.sentKeys,
       ...current.pending.map((item) => item.attemptKey),
+      ...(current.rejected ?? []).map((entry) => entry.item.attemptKey),
     ]);
     const missing: QueuedSaleSync[] = [];
     for (const row of rows) {
@@ -277,6 +303,7 @@ function reconcileCommittedSales(
       state: {
         pending: [...current.pending, ...missing],
         sentKeys: current.sentKeys,
+        rejected: current.rejected ?? [],
       },
       recovered: true,
     };
@@ -320,12 +347,13 @@ export function createSheetsSyncService(options: SheetsSyncOptions): SheetsSyncS
   for (const key of loadedState.sentKeys) {
     durableAckKeys.add(key);
   }
+  const rejectedKeys = new Set((loadedState.rejected ?? []).map((entry) => entry.item.attemptKey));
   const filteredPending = loadedState.pending.filter(
-    (item) => !durableAckKeys.has(item.attemptKey),
+    (item) => !durableAckKeys.has(item.attemptKey) && !rejectedKeys.has(item.attemptKey),
   );
   const prunedPending = filteredPending.length !== loadedState.pending.length;
   let state: QueueState = prunedPending
-    ? { pending: filteredPending, sentKeys: loadedState.sentKeys }
+    ? { pending: filteredPending, sentKeys: loadedState.sentKeys, rejected: loadedState.rejected ?? [] }
     : loadedState;
   const reconciled = reconcileCommittedSales(options.db, state, durableAckKeys, activeDemo?.afterSaleId ?? 0);
   if (reconciled.recovered || prunedPending) {
@@ -453,15 +481,23 @@ export function createSheetsSyncService(options: SheetsSyncOptions): SheetsSyncS
       }
       processed += 1;
       if (!delivered) {
-        if (activeDemo && lastFailure === "PAYLOAD_TOO_LARGE") {
+        if (activeDemo && lastFailure && PERMANENT_FAILURES.has(lastFailure)) {
+          // Karantina: event tetap tercatat dan dapat diamati, tetapi tidak menghalangi
+          // event valid di belakangnya. Tidak ada ack, tidak ada penghapusan riwayat.
           state = {
             pending: state.pending.slice(1),
             sentKeys: state.sentKeys,
+            rejected: [
+              ...(state.rejected ?? []),
+              { item: next, failure: lastFailure, rejectedAtMs: Date.now() },
+            ],
           };
           try {
             writeQueueState(queuePath!, state);
           } catch {
           }
+          consecutiveFailures = 0;
+          clearRetryTimer();
           continue;
         }
         consecutiveFailures += 1;
@@ -478,6 +514,7 @@ export function createSheetsSyncService(options: SheetsSyncOptions): SheetsSyncS
       state = {
         pending: state.pending.slice(1),
         sentKeys: [...state.sentKeys, next.attemptKey].slice(-MAX_SENT_KEYS),
+        rejected: state.rejected ?? [],
       };
       try {
         writeQueueState(queuePath!, state);
@@ -523,7 +560,10 @@ export function createSheetsSyncService(options: SheetsSyncOptions): SheetsSyncS
     const alreadySent =
       durableAckKeys.has(result.attemptKey) || state.sentKeys.includes(result.attemptKey);
     const alreadyPending = state.pending.some((item) => item.attemptKey === result.attemptKey);
-    if (!alreadySent && !alreadyPending) {
+    const alreadyRejected = (state.rejected ?? []).some(
+      (entry) => entry.item.attemptKey === result.attemptKey,
+    );
+    if (!alreadySent && !alreadyPending && !alreadyRejected) {
       const entry: QueuedSaleSync = {
         attemptKey: result.attemptKey,
         saleNo: result.saleNo,
@@ -536,6 +576,7 @@ export function createSheetsSyncService(options: SheetsSyncOptions): SheetsSyncS
       state = {
         pending: [...state.pending, entry],
         sentKeys: state.sentKeys,
+        rejected: state.rejected ?? [],
       };
       try {
         writeQueueState(queuePath!, state);
@@ -565,6 +606,7 @@ export function createSheetsSyncService(options: SheetsSyncOptions): SheetsSyncS
       sentCount: Math.max(0, durableAckKeys.size - beforeAckCount),
       pendingCount: state.pending.length,
       ...(state.pending.length && lastFailure ? { failure: lastFailure } : {}),
+      ...(state.rejected?.length ? { rejectedCount: state.rejected.length } : {}),
     };
   }
 

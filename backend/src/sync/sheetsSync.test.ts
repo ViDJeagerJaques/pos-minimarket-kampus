@@ -990,3 +990,29 @@ test("konflik receiver menahan empat transaksi dan melaporkan alasan aman hingga
   assert.equal(new Set(delivered).size, 4);
  } finally { await ctx.cleanup(); }
 });
+
+test("NEG-01: penolakan permanen dikarantina dan tidak memblokir antrean berikutnya", async () => {
+  const delivered: string[] = [];
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body)) as { attemptKey: string };
+    if (body.attemptKey === "attempt-perm-0") {
+      return new Response(JSON.stringify({ ok: false, error: "format tidak dikenal" }), { status: 200 });
+    }
+    delivered.push(body.attemptKey);
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+  const ctx = await setupCheckoutHttp({ demoOnly: true, writeConfig: { webhookUrl: "https://script.google.com/macros/s/fixture/exec", secret: makeSyntheticSecret() }, fetchImpl, retryBaseDelayMs: 60000 });
+  try {
+    for (let i = 0; i < 3; i++) await prepareAndCommit(ctx.server.url, ctx.token, ctx.shiftId, ctx.ids.productId, `attempt-perm-${i}`);
+    const first = await ctx.sheetsSync.syncNow();
+    assert.equal(first.enabled, true);
+    assert.equal(first.pendingCount, 0);
+    assert.equal(first.rejectedCount, 1);
+    assert.deepEqual(delivered, ["attempt-perm-1", "attempt-perm-2"]);
+    assert.equal((ctx.db.prepare("SELECT COUNT(*) AS count FROM sales").get() as { count: number }).count, 3);
+    const second = await ctx.sheetsSync.syncNow();
+    assert.equal(second.rejectedCount, 1);
+    assert.equal(second.pendingCount, 0);
+    assert.equal(delivered.length, 2);
+  } finally { await ctx.cleanup(); }
+});
