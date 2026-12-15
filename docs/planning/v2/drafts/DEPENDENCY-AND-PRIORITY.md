@@ -149,14 +149,16 @@ Karena durasi tugas & kapasitas riil belum diestimasi (`C-03`), **durasi seluruh
 
 ## 12. Parallel Execution Waves
 
-| Gelombang | WP Paralel yang Aman Dikerjakan | Slot Review & Handoff | Risiko Merge |
+| Gelombang | WP Paralel yang Aman Dikerjakan (Total `60/60`) | Slot Review & Handoff | Risiko Merge |
 | --- | --- | --- | --- |
-| **Wave 0 (Independen `READY`/Teknis)** | `V2-WP-009` (`Naazmi`/`Syafroni`), `V2-WP-006` (`Rahmat`), `V2-WP-007` (`Rahmat`), `V2-WP-053` (`Syafroni`/`Rahmat`), `V2-WP-008` & `039` (`Naazmi`), `V2-WP-051` (`Naazmi`) | Review silang per PR; checkpoint `PROGRESS.md` di branch masing-masing | Konflik `PROGRESS.md` & `desktop/main.cjs` |
-| **Wave 1 (Validasi & Kontrak `PH-02`)** | `V2-WP-002` (validasi pengelola `VAL-01..08`), `V2-WP-010..014` (`David`/`Rahmat`) | Pengesahan tertulis UMRI → kunci `DATABASE`/`API`/`AUTHORIZATION` | Kontrak berubah sebelum BE/FE |
-| **Wave 2 (Fondasi Inti & Pemulihan)** | `V2-WP-015` (4 role), `V2-WP-017` (satuan), `V2-WP-019` (HPP/pricing), `V2-WP-021` (supplier), `V2-WP-005` & `058` & `059` (backup/recovery/BCP) | Migrasi SQLite berurutan lewat review `David` | Benturan nomor migrasi `0005+` |
-| **Wave 3 (Transaksi, Kasir, & Laporan)** | `V2-WP-023..028` (receiving & checkout `1:N`), `V2-WP-035..038` (kas/shift), `V2-WP-040..042` (laporan & Sheets), `V2-WP-057` (`50k` SKU), `V2-WP-030..034` (jika kredit Hari-1 sah) | Regression test keuangan Rp0 selisih | Konflik DTO frontend–backend |
-| **Wave 4 (Migrasi, Hardware, UAT, Pilot)** | `V2-WP-045` (hardware `VAL-04`), `V2-WP-046..047` (rehearsal `VAL-03`), `V2-WP-048` (UAT teknis), `V2-WP-049` (pilot & `GO/NO-GO`) | Berita acara tertulis `Naazmi` & pengelola UMRI | Tekanan 31 Des 2026 |
-| **Wave 5 (Post-Launch & Commercial)** | `V2-WP-044`, `050`, `052`, `060` (`DCC`), evaluasi `054..056` | Audit `ToS Rp0` & keputusan tertulis | Scope creep sebelum produksi |
+| **Wave 0 (`10` WP — Selesai/Independen/Regresi Awal)** | `V2-WP-001` (selesai PR #60, lengkapi `.md`), `V2-WP-003` (`Naazmi`), `V2-WP-004` (`Rahmat`, setelah `003`), `V2-WP-006` (`Rahmat`), `V2-WP-007` (`Rahmat`), `V2-WP-008` (`Naazmi`), `V2-WP-009` (`Naazmi`/`Syafroni`), `V2-WP-039` (`Naazmi`), `V2-WP-051` (`Naazmi`), `V2-WP-053` (`Syafroni`/`Rahmat`, setelah `003`) | Review silang per PR; checkpoint `PROGRESS.md` di branch masing-masing | Konflik `PROGRESS.md` & `desktop/main.cjs` |
+| **Wave 1 (`6` WP — Validasi & Kontrak `PH-02`)** | `V2-WP-002` (validasi pengelola `VAL-01..08`), `V2-WP-010`, `V2-WP-011`, `V2-WP-012`, `V2-WP-013` (`David`), `V2-WP-014` (`Rahmat`) | Pengesahan tertulis UMRI → kunci `DATABASE`/`API`/`AUTHORIZATION` | Kontrak berubah sebelum BE/FE |
+| **Wave 2 (`11` WP — Fondasi Inti, UI Terkait & Pemulihan)** | `V2-WP-005` (`Naazmi`), `V2-WP-015` (`Rahmat`) → `V2-WP-016` (`Syafroni`), `V2-WP-017` (`Rahmat`) → `V2-WP-018` (`Syafroni`), `V2-WP-019` (`Rahmat`) → `V2-WP-020` (`Syafroni`), `V2-WP-021` (`Rahmat`) → `V2-WP-022` (`Syafroni`), `V2-WP-058` (`Rahmat`/`David`), `V2-WP-059` (`David`/`Naazmi`) | Migrasi SQLite berurutan lewat review `David`; UI mengikuti API BE | Benturan nomor migrasi `0005+` |
+| **Wave 3 (`21` WP — Transaksi, Kasir, Struk & Laporan)** | `V2-WP-023`, `V2-WP-024`, `V2-WP-025`, `V2-WP-026`, `V2-WP-027`, `V2-WP-028`, `V2-WP-029` (`Syafroni`, mengikuti kontrak/checkout `012`/`013`), `V2-WP-030`, `V2-WP-031`, `V2-WP-032`, `V2-WP-033`, `V2-WP-034` (jika kredit Hari-1 sah), `V2-WP-035`, `V2-WP-036`, `V2-WP-037`, `V2-WP-038`, `V2-WP-040`, `V2-WP-041`, `V2-WP-042` (`Rahmat`) → `V2-WP-043` (`Naazmi`, Looker Studio), `V2-WP-057` (`50k` SKU) | Regression test keuangan Rp0 selisih | Konflik DTO frontend–backend |
+| **Wave 4 (`5` WP — Migrasi, Hardware, UAT, Pilot)** | `V2-WP-045` (hardware `VAL-04`), `V2-WP-046`, `V2-WP-047` (rehearsal `VAL-03`), `V2-WP-048` (UAT teknis), `V2-WP-049` (pilot & `GO/NO-GO`) | Berita acara tertulis `Naazmi` & pengelola UMRI | Tekanan 31 Des 2026 |
+| **Wave 5 (`7` WP — Post-Launch, Evaluasi & Commercial)** | `V2-WP-044`, `V2-WP-050`, `V2-WP-052`, `V2-WP-054`, `V2-WP-055`, `V2-WP-056` (evaluasi tertahan), `V2-WP-060` (`DCC`) | Audit `ToS Rp0` & keputusan tertulis | Scope creep sebelum produksi |
+
+*(Rekap jumlah paket per gelombang: `Wave 0 = 10` + `Wave 1 = 6` + `Wave 2 = 11` + `Wave 3 = 21` + `Wave 4 = 5` + `Wave 5 = 7` = **`60 / 60` WP unik**.)*
 
 ## 13. External Gate Dependencies
 
