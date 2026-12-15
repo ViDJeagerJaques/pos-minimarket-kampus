@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { buildExcelWorkbook } from "../../../shared/excel.ts";
@@ -49,16 +49,27 @@ export function createExcelSync(reports: Pick<ReportService, "getExcelSales">, c
   }
   function uniqueTarget(file: string): string {
     const dir = path.dirname(file);
-    const base = path.basename(file, path.extname(file));
+    // Pakai stem stabil: buang suffix publikasi sebelumnya agar nama tidak tumbuh
+    // pada sinkronisasi berulang (config.file selalu menunjuk berkas terbaru).
+    let base = path.basename(file, path.extname(file));
+    while (/-\d{13}-[0-9a-f]{12}$/.test(base)) base = base.replace(/-\d{13}-[0-9a-f]{12}$/, "");
     for (let attempt = 0; attempt < 6; attempt++) {
       const next = path.join(dir, `${base}-${Date.now()}-${randomBytes(6).toString("hex")}.xlsx`);
       if (!existsSync(next)) return next;
     }
     throw new ValidationError("Tidak dapat membuat nama file ekspor baru.", "file");
   }
-  // Publikasi tidak pernah menimpa file yang sudah ada: linkSync bersifat atomic-create
-  // dan gagal (EEXIST) bila penulis lain mendahului. Ini menutup GAP-083 tanpa
-  // mengklaim bahwa pemeriksaan ulang saja cukup (DR-V2-007 opsi B).
+  // Publikasi workbook memakai COPYFILE_EXCL: buat file secara eksklusif tanpa hard link,
+  // sehingga tetap berjalan pada exFAT/FAT32 dan menolak menimpa file asing (GAP-083).
+  // Publikasi konfigurasi tetap memakai renameSync seperti sebelumnya.
+  function publishWorkbook(temp: string, target: string): void {
+    try {
+      copyFileSync(temp, target, fsConstants.COPYFILE_EXCL);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") { try { unlinkSync(target); } catch {} }
+      throw err;
+    }
+  }
   function atomic(file: string, data: string | Buffer, expectedMarker?: string): string {
     const temp = path.join(path.dirname(file), `.pos-${randomBytes(16).toString("hex")}.tmp`);
     try {
@@ -70,7 +81,7 @@ export function createExcelSync(reports: Pick<ReportService, "getExcelSales">, c
       }
       if (!existsSync(file)) {
         beforePublish();
-        linkSync(temp, file);
+        publishWorkbook(temp, file);
         return file;
       }
       if (!ownsWorkbook(file, expectedMarker)) {
@@ -78,7 +89,7 @@ export function createExcelSync(reports: Pick<ReportService, "getExcelSales">, c
       }
       beforePublish();
       const next = uniqueTarget(file);
-      linkSync(temp, next);
+      publishWorkbook(temp, next);
       return next;
     } finally { try { unlinkSync(temp); } catch {} }
   }

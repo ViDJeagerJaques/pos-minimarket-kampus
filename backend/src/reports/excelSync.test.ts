@@ -72,6 +72,28 @@ test("NEG-02: target terkunci menghasilkan error aman tanpa mengubah workbook", 
   assert.deepEqual(readdirSync(root).filter((x) => x.endsWith(".xlsx")), ["report.xlsx"]);
 });
 
+test("REGRESI: lebih dari sepuluh sinkronisasi menjaga panjang nama file tetap terbatas", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "pos-excel-names-")); const file = path.join(root, "report.xlsx"); const config = path.join(root, "config", "excel.json");
+  const actor = { role: "ADMIN", userId: 1 } as SessionUser;
+  const reports = { getExcelSales: () => [
+    { saleNo: "S-1", committedAtMs: 1, cashier: "kasir", totalRp: 5000, method: "CASH", items: "produk x 1" },
+  ] } satisfies Pick<ReportService, "getExcelSales">;
+  const service = createExcelSync(reports, config);
+  service.configure({ file }); service.sync(actor);
+  const names: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    service.sync(actor);
+    const current = service.status().file; assert.ok(current);
+    names.push(path.basename(current));
+  }
+  assert.equal(names.length, 12);
+  assert.equal(new Set(names).size, 12);
+  assert.equal(new Set(names.map((n) => n.length)).size, 1);
+  assert.ok(names[0].length < 80);
+  for (const name of names) assert.ok(readFileSync(path.join(root, name)).includes(Buffer.from('t="inlineStr"')));
+  assert.equal(readdirSync(root).filter((x) => x.endsWith(".tmp")).length, 0);
+});
+
 test("BUG-289: konfigurasi Excel terikat ke dbBinding dan menolak database lain", () => {
   const root = mkdtempSync(path.join(tmpdir(), "pos-excel-bind-"));
   const file = path.join(root, "report.xlsx");
