@@ -123,3 +123,17 @@ test("antrean empat transaksi pulih saat transaksi pertama sudah ada tanpa milid
  for (const item of items) assert.equal(await sendDemoPayload("https://script.google.com/macros/s/fixture/exec", buildDemoSalePayload(fixtureSecret, ns, item), mock), true);
  assert.equal(rows.length, 5);
 });
+
+test("NEG-02: dua transaksi berbeda pada detik yang sama tetap dibedakan", () => {
+ const { rows, send } = receiver(); const ns = randomBytes(16).toString("hex");
+ const sameSecondMs = 1795624809948;
+ const first = buildDemoSalePayload(fixtureSecret, ns, { attemptKey: "co_same_1", saleNo: "S-SAME-1", totalRp: 5000, method: "CASH", cashier: "kasir", committedAtMs: sameSecondMs, items: "Produk x 1" });
+ const second = buildDemoSalePayload(fixtureSecret, ns, { attemptKey: "co_same_2", saleNo: "S-SAME-2", totalRp: 7000, method: "QRIS_MANUAL", cashier: "kasir", committedAtMs: sameSecondMs + 12, items: "Produk x 2" });
+ assert.equal(send(first).ok, true);
+ assert.equal(send(second).ok, true);
+ assert.equal(rows.length, 3);
+ assert.equal(String(rows[1][1]), "S-SAME-1");
+ assert.equal(String(rows[2][1]), "S-SAME-2");
+ assert.deepEqual(send(first), { ok: true, duplicate: true });
+ assert.equal(rows.length, 3);
+});
