@@ -58,7 +58,8 @@
 
 | Work Package | PIC | Branch | Status Kerja | Catatan |
 | --- | --- | --- | --- | --- |
-| *(Belum ada WP aktif)* | — | — | — | `BATCH-H` telah `DONE` via PR #62 (`487839e`); pekerjaan berikutnya yang siap ditugaskan adalah **`B-01` (`PROJECT-CONTEXT.md`)**. |
+| `V2-WP-008` | Naazmi | `feat/v2-wp-008` | `REVIEW` (kandidat pembaruan) | Regresi katalog, supplier dan ledger existing: 5/5 skenario satu fixture di sandbox, backend 36/36 + 223/223, frontend 23/23 + 283/283 (timeout 30 s), desktop sandbox-env 8/8. Laporan `docs/laporan/V2-WP-008.md`. Menunggu keputusan `BIZ/VAL`, uji perangkat, dan verifikasi manusia; belum `SELESAI`. |
+| *(Calon pekerjaan berikutnya)* | — | — | — | `BATCH-H` telah `DONE` via PR #62 (`487839e`); **`B-01` (`PROJECT-CONTEXT.md`)** masih menunggu penugasan eksplisit. |
 
 *(Tidak ada WP coding V2 atau Batch B–D yang aktif dikerjakan pada branch ini.)*
 

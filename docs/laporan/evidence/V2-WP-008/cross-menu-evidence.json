@@ -1,0 +1,355 @@
+{
+  "passCount": 5,
+  "tests": [
+    {
+      "no": 1,
+      "id": "S1",
+      "ac": "V2-TASK-032/033/034",
+      "label": "Daftar/detail konsisten, leading zero utuh, duplikat SKU/barcode & harga invalid ditolak, kategori unik",
+      "before": {
+        "products": 0,
+        "categories": 0,
+        "suppliers": 0,
+        "productSuppliers": 0,
+        "barcodes": 0,
+        "receipts": 0,
+        "receiptItems": 0,
+        "movements": 0,
+        "adjustments": 0,
+        "audit": 2,
+        "stock": null,
+        "byKind": {},
+        "integrity": "ok",
+        "fk": 0
+      },
+      "after": {
+        "products": 1,
+        "categories": 2,
+        "suppliers": 2,
+        "productSuppliers": 1,
+        "barcodes": 1,
+        "receipts": 0,
+        "receiptItems": 0,
+        "movements": 0,
+        "adjustments": 0,
+        "audit": 8,
+        "stock": 0,
+        "byKind": {},
+        "integrity": "ok",
+        "fk": 0
+      },
+      "requestIds": [
+        "0893bcd9-5f9e-4e8e-9333-feacfca8b11d",
+        "b83cd1f3-27ea-487e-b2e0-33163770907a",
+        "3a11a418-afa9-4919-b4a4-23e9a9b1cb20",
+        "903bcbac-23cf-4853-9de4-8ade0860b56f",
+        "f385a200-d100-4770-8070-aaa1bbecbab4",
+        "3d65e81f-44b9-4062-b2ce-b5599bcc3bdb",
+        "71342ced-b384-4f9a-975f-854e78127938",
+        "5b3dfc8c-63d5-45b2-9c2f-9e3b3e104fd9",
+        "bc1cfe6a-b53f-4066-8145-a20d191defb0",
+        "8e68f7bf-d7a7-4ffd-b414-0be814934e48",
+        "eb756428-474b-4295-98f9-b77c84a1ca8c",
+        "9de11cf9-aa6c-4ad4-b80b-fd33e65c1e19"
+      ]
+    },
+    {
+      "no": 2,
+      "id": "S2",
+      "ac": "V2-TASK-053/054",
+      "label": "Produk tetap satu baris dengan dua relasi supplier; supplier dapat dirujuk produk",
+      "before": {
+        "products": 1,
+        "categories": 2,
+        "suppliers": 2,
+        "productSuppliers": 1,
+        "barcodes": 1,
+        "receipts": 0,
+        "receiptItems": 0,
+        "movements": 0,
+        "adjustments": 0,
+        "audit": 8,
+        "stock": 0,
+        "byKind": {},
+        "integrity": "ok",
+        "fk": 0
+      },
+      "after": {
+        "products": 1,
+        "categories": 2,
+        "suppliers": 2,
+        "productSuppliers": 2,
+        "barcodes": 1,
+        "receipts": 0,
+        "receiptItems": 0,
+        "movements": 0,
+        "adjustments": 0,
+        "audit": 9,
+        "stock": 0,
+        "byKind": {},
+        "integrity": "ok",
+        "fk": 0
+      }
+    },
+    {
+      "no": 3,
+      "id": "S3",
+      "ac": "V2-TASK-073/079/157",
+      "label": "Saldo = OPENING + RECEIPT; retry identik satu penerimaan; sumber mutasi dapat ditelusuri",
+      "before": {
+        "products": 1,
+        "categories": 2,
+        "suppliers": 2,
+        "productSuppliers": 2,
+        "barcodes": 1,
+        "receipts": 0,
+        "receiptItems": 0,
+        "movements": 0,
+        "adjustments": 0,
+        "audit": 9,
+        "stock": 0,
+        "byKind": {},
+        "integrity": "ok",
+        "fk": 0
+      },
+      "after": {
+        "products": 1,
+        "categories": 2,
+        "suppliers": 2,
+        "productSuppliers": 2,
+        "barcodes": 1,
+        "receipts": 1,
+        "receiptItems": 1,
+        "movements": 2,
+        "adjustments": 0,
+        "audit": 10,
+        "stock": 10,
+        "byKind": {
+          "OPENING": 5,
+          "RECEIPT": 5
+        },
+        "integrity": "ok",
+        "fk": 0
+      },
+      "stockReportRow": {
+        "onHand": 10,
+        "opening": 5,
+        "receipt": 5,
+        "sale": 0,
+        "adjustment": 0
+      }
+    },
+    {
+      "no": 4,
+      "id": "S4",
+      "ac": "V2-TASK-078/080/081",
+      "label": "Sebelum/sesudah, alasan, waktu & pelaku dari sesi tercatat; retry identik satu mutasi; alasan kosong 422, stale 409, kasir 403; batal tidak mengubah saldo",
+      "before": {
+        "products": 1,
+        "categories": 2,
+        "suppliers": 2,
+        "productSuppliers": 2,
+        "barcodes": 1,
+        "receipts": 1,
+        "receiptItems": 1,
+        "movements": 2,
+        "adjustments": 0,
+        "audit": 10,
+        "stock": 10,
+        "byKind": {
+          "OPENING": 5,
+          "RECEIPT": 5
+        },
+        "integrity": "ok",
+        "fk": 0
+      },
+      "after": {
+        "products": 1,
+        "categories": 2,
+        "suppliers": 2,
+        "productSuppliers": 2,
+        "barcodes": 1,
+        "receipts": 1,
+        "receiptItems": 1,
+        "movements": 3,
+        "adjustments": 1,
+        "audit": 11,
+        "stock": 8,
+        "byKind": {
+          "ADJUSTMENT": -2,
+          "OPENING": 5,
+          "RECEIPT": 5
+        },
+        "integrity": "ok",
+        "fk": 0
+      },
+      "audit": {
+        "actorId": 1,
+        "hasDetails": true
+      }
+    },
+    {
+      "no": 5,
+      "id": "S5",
+      "ac": "V2-TASK-149",
+      "label": "Ambang fixture 5 menghasilkan low=false untuk stok 8; ambang ini bukan kebijakan produksi yang disahkan",
+      "stock": 8,
+      "threshold": 5,
+      "low": false
+    }
+  ],
+  "calls": [
+    {
+      "label": "login ADMIN",
+      "status": 200,
+      "code": null,
+      "requestId": "1f012007-8bc6-431f-b596-a69612651eef"
+    },
+    {
+      "label": "buat kasir",
+      "status": 201,
+      "code": null,
+      "requestId": "e8060600-53f0-4455-9198-521591957792"
+    },
+    {
+      "label": "login kasir",
+      "status": 200,
+      "code": null,
+      "requestId": "cd1d08a4-de42-48e9-b5b4-ab0718a1707b"
+    },
+    {
+      "label": "buat kategori A",
+      "status": 201,
+      "code": null,
+      "requestId": "0893bcd9-5f9e-4e8e-9333-feacfca8b11d"
+    },
+    {
+      "label": "buat kategori B",
+      "status": 201,
+      "code": null,
+      "requestId": "b83cd1f3-27ea-487e-b2e0-33163770907a"
+    },
+    {
+      "label": "buat supplier 1",
+      "status": 201,
+      "code": null,
+      "requestId": "3a11a418-afa9-4919-b4a4-23e9a9b1cb20"
+    },
+    {
+      "label": "buat supplier 2",
+      "status": 201,
+      "code": null,
+      "requestId": "903bcbac-23cf-4853-9de4-8ade0860b56f"
+    },
+    {
+      "label": "buat produk",
+      "status": 201,
+      "code": null,
+      "requestId": "f385a200-d100-4770-8070-aaa1bbecbab4"
+    },
+    {
+      "label": "detail via barcode",
+      "status": 200,
+      "code": null,
+      "requestId": "3d65e81f-44b9-4062-b2ce-b5599bcc3bdb"
+    },
+    {
+      "label": "cari nama",
+      "status": 200,
+      "code": null,
+      "requestId": "71342ced-b384-4f9a-975f-854e78127938"
+    },
+    {
+      "label": "barcode asing",
+      "status": 200,
+      "code": null,
+      "requestId": "5b3dfc8c-63d5-45b2-9c2f-9e3b3e104fd9"
+    },
+    {
+      "label": "duplikat SKU",
+      "status": 409,
+      "code": "DUPLICATE_SKU",
+      "requestId": "bc1cfe6a-b53f-4066-8145-a20d191defb0"
+    },
+    {
+      "label": "duplikat barcode",
+      "status": 409,
+      "code": "DUPLICATE_BARCODE",
+      "requestId": "8e68f7bf-d7a7-4ffd-b414-0be814934e48"
+    },
+    {
+      "label": "harga invalid",
+      "status": 422,
+      "code": "VALIDATION_ERROR",
+      "requestId": "eb756428-474b-4295-98f9-b77c84a1ca8c"
+    },
+    {
+      "label": "daftar kategori",
+      "status": 200,
+      "code": null,
+      "requestId": "9de11cf9-aa6c-4ad4-b80b-fd33e65c1e19"
+    },
+    {
+      "label": "set 2 supplier",
+      "status": 200,
+      "code": null,
+      "requestId": "77f37e75-9921-49b0-a84d-63d828c7f065"
+    },
+    {
+      "label": "terima +5",
+      "status": 201,
+      "code": null,
+      "requestId": "2ce5d984-b6f0-4877-a209-ce896620efab"
+    },
+    {
+      "label": "retry identik",
+      "status": 201,
+      "code": null,
+      "requestId": "6054ec95-9fc9-4452-a0f3-2bac9201dcb6"
+    },
+    {
+      "label": "laporan stok",
+      "status": 200,
+      "code": null,
+      "requestId": "69d638ca-5ff3-4afb-b4a7-1c444be72a75"
+    },
+    {
+      "label": "koreksi -2",
+      "status": 201,
+      "code": null,
+      "requestId": "f63e3ac4-2043-49d1-baec-8814945c1625"
+    },
+    {
+      "label": "retry koreksi",
+      "status": 201,
+      "code": null,
+      "requestId": "1efda321-c1be-444c-833e-4e0a53b6a4a7"
+    },
+    {
+      "label": "alasan kosong",
+      "status": 422,
+      "code": "VALIDATION_ERROR",
+      "requestId": "92def672-936f-4587-892f-8ba02bc60122"
+    },
+    {
+      "label": "saldo stale",
+      "status": 409,
+      "code": "CONFLICT",
+      "requestId": "776b8113-5a4f-4b9f-84f3-67875d1e27f9"
+    },
+    {
+      "label": "kasir koreksi",
+      "status": 403,
+      "code": "FORBIDDEN",
+      "requestId": "347c5dc2-a686-45bd-8dc8-4ed95242fa65"
+    },
+    {
+      "label": "cek ambang 5",
+      "status": 200,
+      "code": null,
+      "requestId": "36590bf3-3de4-4c4c-8f3a-7553698ddb9c"
+    }
+  ],
+  "dbPath": "C:\\Users\\Nazmi\\AppData\\Local\\PosMinimarketKampus-SANDBOX\\data\\qa-wp008-4301e8.sqlite",
+  "node": "v24.24.0"
+}
