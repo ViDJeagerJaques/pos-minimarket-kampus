@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -23,13 +23,53 @@ test("Excel sinkronisasi membuat file POS, restart, retry, dan menolak workbook 
   assert.match(xml, /wrapText="1"/); assert.match(xml, /<pane ySplit="2"/); assert.match(xml, /<autoFilter/);
   assert.match(xml, /FFF1F8F3/); assert.match(xml, /width="\d+" customWidth="1"/);
   const restarted = createExcelSync(reports, config); assert.equal(restarted.status().file, file);
-  restarted.sync(actor); const second = readFileSync(file); assert.equal(second.equals(first), true);
+  restarted.sync(actor);
+  const nextFile = restarted.status().file; assert.ok(nextFile); assert.notEqual(nextFile, file);
+  const second = readFileSync(nextFile); assert.equal(second.equals(first), true);
+  assert.equal(readFileSync(file).equals(first), true);
   const failed = createExcelSync(reports, config, () => { throw new Error("file terkunci"); });
-  assert.throws(() => failed.sync(actor)); assert.equal(readFileSync(file).equals(second), true);
+  assert.throws(() => failed.sync(actor)); assert.equal(readFileSync(nextFile).equals(second), true);
   const foreign = path.join(root, "foreign.xlsx"); writeFileSync(foreign, "user data");
   assert.throws(() => restarted.configure({ file: foreign })); assert.equal(readFileSync(foreign, "utf8"), "user data");
-  writeFileSync(file, "replaced externally"); assert.throws(() => restarted.sync(actor)); assert.equal(readFileSync(file, "utf8"), "replaced externally");
+  writeFileSync(nextFile, "replaced externally"); assert.throws(() => restarted.sync(actor)); assert.equal(readFileSync(nextFile, "utf8"), "replaced externally");
   mkdirSync(path.join(root, "directory.xlsx")); assert.throws(() => restarted.configure({ file: path.join(root, "directory.xlsx") }));
+});
+
+test("NEG-01: penulis asing mengganti target setelah identity check tidak tertimpa (GAP-083)", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "pos-excel-race-")); const file = path.join(root, "report.xlsx"); const config = path.join(root, "config", "excel.json");
+  const actor = { role: "ADMIN", userId: 1 } as SessionUser;
+  const reports = { getExcelSales: () => [
+    { saleNo: "S-1", committedAtMs: 1, cashier: "kasir", totalRp: 5000, method: "CASH", items: "produk x 1" },
+  ] } satisfies Pick<ReportService, "getExcelSales">;
+  const service = createExcelSync(reports, config);
+  service.configure({ file }); service.sync(actor);
+  const foreign = Buffer.from("FOREIGN-WORKBOOK-DO-NOT-OVERWRITE");
+  let swapped = false;
+  const racer = createExcelSync(reports, config, undefined, undefined, () => {
+    if (!swapped) { writeFileSync(file, foreign); swapped = true; }
+  });
+  const status = racer.sync(actor);
+  assert.equal(swapped, true);
+  assert.equal(readFileSync(file).equals(foreign), true);
+  assert.ok(status.file); assert.notEqual(status.file, file);
+  const published = readFileSync(status.file);
+  assert.ok(published.includes(Buffer.from('t="inlineStr"')));
+  assert.match(published.toString("utf8"), /Laporan Penjualan POS/);
+});
+
+test("NEG-02: target terkunci menghasilkan error aman tanpa mengubah workbook", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "pos-excel-lock-")); const file = path.join(root, "report.xlsx"); const config = path.join(root, "config", "excel.json");
+  const actor = { role: "ADMIN", userId: 1 } as SessionUser;
+  const reports = { getExcelSales: () => [
+    { saleNo: "S-1", committedAtMs: 1, cashier: "kasir", totalRp: 5000, method: "CASH", items: "produk x 1" },
+  ] } satisfies Pick<ReportService, "getExcelSales">;
+  const service = createExcelSync(reports, config);
+  service.configure({ file }); service.sync(actor);
+  const snapshot = readFileSync(file);
+  const locked = createExcelSync(reports, config, () => { throw new Error("EBUSY"); });
+  assert.throws(() => locked.sync(actor));
+  assert.equal(readFileSync(file).equals(snapshot), true);
+  assert.deepEqual(readdirSync(root).filter((x) => x.endsWith(".xlsx")), ["report.xlsx"]);
 });
 
 test("BUG-289: konfigurasi Excel terikat ke dbBinding dan menolak database lain", () => {
