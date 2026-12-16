@@ -78,7 +78,8 @@
 | Item | Status Dilaporkan / Aktual | Keterangan |
 | --- | --- | --- |
 | `V2-WP-002` | Observasi & konsolidasi telah dilakukan; laporan formal & validasi bisnis masih perlu ditinjau | Keempat dokumen Batch A (termasuk `OBSERVATION-RESULTS.md`) **sudah tersedia pada `master`** (`docs/planning/v2/baseline/`, PR #62 @ `487839e`). `V2-WP-002` masih memerlukan laporan formal (`docs/laporan/V2-WP-002.md`) serta validasi aturan bisnis pengelola (`BIZ-01..25`), dan integrasi dokumentasi ini tidak berarti keputusan bisnis telah disahkan. |
-| `V2-WP-003` | Terakhir dilaporkan dalam `REVIEW` | Menunggu verifikasi kelengkapan laporan formal & uji fisik/sandbox di `docs/laporan/`. |
+| `V2-WP-003` | Disposisi koordinator 2026-12-16: **Selesai** | Spreadsheet ROADMAP & TASK V2 mengalahkan catatan lama; laporan QA pada tab V2-WP-003. |
+| `V2-WP-053` | **`REVIEW`** (kandidat pembaruan pada branch `task/v2-wp-053`) | Close guard terpasang; 4 perintah wajib PASS; uji X/Alt+F4 & NEG-01/02 masih NOT RUN. Lihat `docs/laporan/V2-WP-053.md`. |
 
 ---
 
@@ -147,6 +148,7 @@ Sebelum mengambil atau melanjutkan pekerjaan apa pun, setiap AI agent (Antigravi
 
 | Tanggal | Aktivitas | Branch / SHA | Status |
 | --- | --- | --- | --- |
+| `2026-12-16` | V2-WP-053 close guard: kandidat `PROGRESS.md` + laporan `docs/laporan/V2-WP-053.md`; gate dibuka David (WP-003 selesai, BIZ/VAL lisan, GAP-083 di PR #70). | `task/v2-wp-053` (worktree, base `efc83ec`) | `REVIEW` |
 | `2026-12-08` | Finalisasi Batch H (PR #63): investigasi LF/CRLF (`core.autocrlf=true`, tanpa `.gitattributes`), pemisahan `MANIFEST.archive.sha256` & `MANIFEST.sha256` (`LF` kanonik), dokumentasi metode verifikasi di `docs/planning/v2/README.md` §6 (`29/29 PASS` lintas OS), dan penetapan status `BATCH-H -> DONE` (`B-01` berikutnya). | `docs/batch-h-done` (PR #63) | `DONE` (PR #63 siap merge) |
 | `2026-12-08` | PR #62 (`BATCH-H` `H-01`..`H-08` & `REV-H-01`–`03`) di-*squash merge* ke `master` (CI `ubuntu-latest` & `windows-latest` `PASS`); pembaruan status `BATCH-H -> DONE` dan penandaan pekerjaan berikutnya `B-01`. | `master` @ `487839e3...` / `docs/batch-h-done` | `DONE` (merged PR #62) |
 | `2026-12-08` | Batch H Final Remediation (`H-08` & `REV-H-01`–`03`): uji orientasi sesi baru `H-08` `PASS` (12 kriteria), remediasi `PROGRESS.md` (§8/§10), `BATCH-H.md` (§7), dan `AGENTS.md` (§2/§3 `DECISIONS` v0.2.3, `PRD` v0.4.0, `node:http` aktual), serta staging terkontrol 7 target pada `docs/agent-memory-workflow`. | `docs/agent-memory-workflow` (`91c5f038...`) | `DONE` (merged via PR #62) |

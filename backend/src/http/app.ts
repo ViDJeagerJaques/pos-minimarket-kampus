@@ -1077,10 +1077,25 @@ export function startHttpServer(
         server,
         port: actualPort,
         url: `http://127.0.0.1:${actualPort}`,
+        /**
+         * V2-WP-053 / NEG-01: tutup secara tertib. `server.close()` menunggu
+         * permintaan yang sedang berjalan (termasuk commit checkout) selesai.
+         * Koneksi idle ditutup lebih awal; paksa hanya setelah batas waktu agar
+         * tidak memotong transaksi yang masih menulis SQLite.
+         */
         close: () =>
           new Promise<void>((done, fail) => {
-            server.close((error) => (error ? fail(error) : done()));
-            server.closeAllConnections?.();
+            let forceTimer: ReturnType<typeof setTimeout> | undefined;
+            const finish = (error?: Error) => {
+              if (forceTimer) clearTimeout(forceTimer);
+              if (error) fail(error);
+              else done();
+            };
+            server.close((error) => finish(error ?? undefined));
+            server.closeIdleConnections?.();
+            forceTimer = setTimeout(() => {
+              server.closeAllConnections?.();
+            }, 30_000);
           }),
       });
     });

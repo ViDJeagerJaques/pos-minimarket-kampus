@@ -222,12 +222,35 @@ async function main(argv: string[]): Promise<number> {
         `Login: POST /api/v1/auth/login. Secret sesi hanya di memori proses ini.\n`,
     );
 
+    // V2-WP-053: SIGTERM dari Electron adalah permintaan drain, bukan kill.
+    // Antrean Sheets tetap ringkas (best effort, dibatasi waktu), server
+    // menunggu request aktif selesai, baru DB ditutup dan proses keluar.
+    let shuttingDown = false;
     const shutdown = () => {
-      sheetsSync.stop();
-      void running.close().finally(() => {
-        db.close();
+      if (shuttingDown) return;
+      shuttingDown = true;
+      void (async () => {
+        try {
+          await Promise.race([
+            sheetsSync.flush(),
+            new Promise<void>((resolve) => setTimeout(resolve, 3_000)),
+          ]);
+        } catch {
+          // Flush gagal tidak boleh menggantung shutdown; antrean lokal tetap tersimpan.
+        }
+        sheetsSync.stop();
+        try {
+          await running.close();
+        } catch {
+          // Server sudah tertutup atau gagal menutup; lanjut ke penutupan DB.
+        }
+        try {
+          db.close();
+        } catch {
+          // DB sudah tertutup.
+        }
         process.exit(0);
-      });
+      })();
     };
     process.on("SIGINT", shutdown);
     process.on("SIGTERM", shutdown);

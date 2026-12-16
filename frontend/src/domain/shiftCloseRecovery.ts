@@ -26,3 +26,19 @@ export function pendingClose(userId: number): { key: string; value: PendingShift
 export function hasPendingClose(userId: number): boolean {
   try { return pendingClose(userId) !== null; } catch { return true; }
 }
+
+/**
+ * V2-WP-053: rekaman upaya checkout kasir dibuat sebelum commit. Keberadaan
+ * rekaman berarti hasil pembayaran mungkin belum pasti — close guard harus
+ * memberi kesempatan memeriksa status, bukan menganggapnya gagal.
+ */
+export function hasCheckoutRecovery(userId: number): boolean {
+  if (!Number.isSafeInteger(userId) || userId <= 0) return false;
+  try {
+    const prefix = `pos.checkout.recovery.${userId}`;
+    return Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
+      .some((key) => key !== null && key.startsWith(prefix));
+  } catch {
+    return true; // fail-closed: status tidak dapat dipastikan.
+  }
+}

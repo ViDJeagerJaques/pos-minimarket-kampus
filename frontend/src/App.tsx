@@ -3,10 +3,11 @@ import { ApiError } from "./api/errors";
 import type { PosDataSource, ReceiveGoodsInput, SessionUser } from "./api/types";
 import { defaultPage, isPageAllowed, NAV_BY_ROLE, type PageId } from "./app/navigation";
 import { AppShell } from "./components/AppShell";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { StatusMessage } from "./components/StatusMessage";
 import type { CartLine } from "./domain/cart";
 import { isUnresolvedReceipt, type ReceiptAttempt } from "./domain/receivingAttempt";
-import { hasPendingClose } from "./domain/shiftCloseRecovery";
+import { hasCheckoutRecovery, hasPendingClose } from "./domain/shiftCloseRecovery";
 import { AccountsPage } from "./pages/AccountsPage";
 import { CashierPage } from "./pages/CashierPage";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -231,6 +232,105 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
 
   const clearReceiptAttempt = useCallback(() => setReceiptAttempt(null), [setReceiptAttempt]);
 
+  // V2-WP-053 — close guard renderer. Main process menanyakan keputusan ini
+  // lewat IPC sebelum menutup jendela/menghentikan backend.
+  type ClosePrompt = { title: string; message: string; confirmLabel: string; cancelLabel: string; reason: string };
+  const [closeDialog, setCloseDialog] = useState<ClosePrompt | null>(null);
+
+  function closeBridge() {
+    return (window as unknown as {
+      POS_SPIKE?: {
+        onRequestClose?: (cb: () => void) => () => void;
+        submitCloseDecision?: (decision: { allow: boolean; reason?: string }) => Promise<unknown>;
+      };
+    }).POS_SPIKE;
+  }
+
+  function answerClose(allow: boolean): void {
+    const reason = allow ? closeDialog?.reason ?? "pengguna memilih tetap tutup" : "";
+    setCloseDialog(null);
+    void closeBridge()?.submitCloseDecision?.({ allow, reason });
+  }
+
+  function promptClose(prompt: ClosePrompt): void {
+    if (!closeDialog) setCloseDialog(prompt);
+  }
+
+  function handleCloseRequest(): void {
+    const bridge = closeBridge();
+    if (!bridge?.submitCloseDecision || closeDialog) return;
+    if (isUnresolvedReceipt(receiptAttempt)) {
+      promptClose({
+        title: "Penerimaan belum selesai",
+        message: `Upaya ${receiptAttempt?.receiptKey} masih diproses atau hasilnya belum pasti. Jika tetap ditutup, jangan anggap penerimaan berhasil maupun gagal; periksa status setelah aplikasi dibuka lagi. Stok hanya berubah jika backend menyimpan commit.`,
+        confirmLabel: "Tetap tutup",
+        cancelLabel: "Kembali ke penerimaan",
+        reason: "penerimaan belum pasti",
+      });
+      return;
+    }
+    if (draft.lines.length > 0) {
+      promptClose({
+        title: "Transaksi belum selesai",
+        message: `Keranjang berisi ${draft.lines.length} item dan belum dibayar. Menutup aplikasi TIDAK membuat penjualan, TIDAK memproses pembayaran, dan TIDAK menyimpan keranjang sebagai transaksi final.`,
+        confirmLabel: "Tetap tutup",
+        cancelLabel: "Lanjutkan transaksi",
+        reason: "keranjang berisi",
+      });
+      return;
+    }
+    if (user && hasCheckoutRecovery(user.userId)) {
+      promptClose({
+        title: "Status pembayaran belum pasti",
+        message: "Masih ada rekaman upaya checkout lokal. Tetap tutup hanya jika Anda akan memeriksa status transaksi tersimpan dan bukti pembayaran fisik setelah aplikasi dibuka lagi. Jangan mengulang pembayaran tanpa pemeriksaan.",
+        confirmLabel: "Tetap tutup",
+        cancelLabel: "Periksa dulu",
+        reason: "checkout belum pasti",
+      });
+      return;
+    }
+    if (user && hasPendingClose(user.userId)) {
+      promptClose({
+        title: "Penutupan shift tertunda",
+        message: "Masih ada penutupan shift yang belum selesai. Aplikasi tidak akan menutup shift atau membuat setoran otomatis; rekaman lokal tetap tersimpan untuk dilanjutkan.",
+        confirmLabel: "Tetap tutup",
+        cancelLabel: "Kembali ke shift",
+        reason: "penutupan shift tertunda",
+      });
+      return;
+    }
+    if (cashierShiftActive === true) {
+      promptClose({
+        title: "Shift masih aktif",
+        message: "Shift kasir masih aktif. Menutup aplikasi tidak menutup shift dan tidak mengubah setoran. Shift dapat dilanjutkan setelah login kembali.",
+        confirmLabel: "Tetap tutup",
+        cancelLabel: "Kembali ke aplikasi",
+        reason: "shift aktif",
+      });
+      return;
+    }
+    void bridge.submitCloseDecision({ allow: true });
+  }
+
+  useEffect(() => {
+    const bridge = closeBridge();
+    if (!bridge?.onRequestClose) return;
+    return bridge.onRequestClose(() => handleCloseRequest());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, draft.lines, receiptAttempt, cashierShiftActive, closeDialog]);
+
+  const closeDialogView = closeDialog ? (
+    <ConfirmDialog
+      title={closeDialog.title}
+      message={closeDialog.message}
+      confirmLabel={closeDialog.confirmLabel}
+      cancelLabel={closeDialog.cancelLabel}
+      destructive
+      onConfirm={() => answerClose(true)}
+      onCancel={() => answerClose(false)}
+    />
+  ) : null;
+
   async function handleLogout() {
     if (isUnresolvedReceipt(receiptAttempt)) {
       setNotice("Penerimaan belum selesai atau hasilnya belum pasti. Periksa ulang dengan receiptKey yang sama sebelum keluar.");
@@ -295,6 +395,7 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
           roleLabel={ROLE_LABEL[currentUser.role]}
           onBack={() => navigateTo(defaultPage(currentUser.role))}
         />
+        {closeDialogView}
       </AppShell>
     );
   }
@@ -431,6 +532,7 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
     >
       {notice && <StatusMessage tone="warning" text={notice} />}
       {renderPage()}
+      {closeDialogView}
     </AppShell>
   );
 }
