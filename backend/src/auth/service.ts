@@ -15,17 +15,14 @@ import {
   verifyPassword,
 } from "./password.ts";
 import { assertId, assertPassword, assertRole, assertUsername } from "./validation.ts";
-import { LOGIN_ROLES, type LoginRole, type Role, type SessionStore, type SessionUser } from "./session.ts";
+import { LOGIN_ROLES, type LoginRole, type SessionStore, type SessionUser } from "./session.ts";
 import type { SecurityLogger } from "../security/securityLog.ts";
 
 export type UserDto = {
   id: number;
   username: string;
-  /** Role tersimpan apa adanya; baris usang dapat berada di luar Role yang dikenal. */
-  role: string;
+  role: LoginRole;
   active: boolean;
-  /** Hanya hadir bila role tersimpan belum didukung runtime (mis. STOCK_CREW). */
-  roleSupported?: boolean;
 };
 
 export type CreateUserInput = {
@@ -99,7 +96,7 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
   function findUserRow(userId: number): {
     id: number;
     username: string;
-    role: Role;
+    role: LoginRole;
     active: boolean;
   } {
     const row = db
@@ -121,14 +118,12 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
     };
   }
 
-  function toDto(user: { id: number; username: string; role: string; active: boolean }): UserDto {
-    const supported = LOGIN_ROLES.includes(user.role as LoginRole);
+  function toDto(user: { id: number; username: string; role: LoginRole; active: boolean }): UserDto {
     return {
       id: user.id,
       username: user.username,
       role: user.role,
       active: user.active,
-      ...(supported ? {} : { roleSupported: false }),
     };
   }
 
@@ -295,16 +290,18 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
       const rows = db
         .prepare("SELECT id, username, role, active FROM users ORDER BY username COLLATE NOCASE")
         .all() as Array<{ id: number; username: string; role: string; active: number }>;
-      // Jangan menyembunyikan peran tersimpan yang belum didukung runtime,
-      // dan jangan menampilkannya seolah-olah CASHIER.
-      return rows.map((row) =>
-        toDto({
-          id: Number(row.id),
-          username: String(row.username),
-          role: String(row.role),
-          active: Number(row.active) === 1,
-        }),
-      );
+      // Keluarkan baris dengan role di luar LOGIN_ROLES (mis. STOCK_CREW) dari DTO
+      // sampai WP-016 agar tidak terjebak di admin/frontend, tanpa menyamarkannya ke CASHIER.
+      return rows
+        .filter((row) => LOGIN_ROLES.includes(row.role as LoginRole))
+        .map((row) =>
+          toDto({
+            id: Number(row.id),
+            username: String(row.username),
+            role: row.role as LoginRole,
+            active: Number(row.active) === 1,
+          }),
+        );
     },
 
     createUser(actor: SessionUser, input: CreateUserInput): UserDto {

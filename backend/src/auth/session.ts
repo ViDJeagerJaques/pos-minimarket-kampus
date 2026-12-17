@@ -13,7 +13,7 @@ export type Role = LoginRole | "STOCK_CREW";
 export type SessionUser = {
   userId: number;
   username: string;
-  role: Role;
+  role: LoginRole;
 };
 
 export type SessionStore = {

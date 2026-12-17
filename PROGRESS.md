@@ -80,7 +80,7 @@
 | `V2-WP-002` | Observasi & konsolidasi telah dilakukan; laporan formal & validasi bisnis masih perlu ditinjau | Keempat dokumen Batch A (termasuk `OBSERVATION-RESULTS.md`) **sudah tersedia pada `master`** (`docs/planning/v2/baseline/`, PR #62 @ `487839e`). `V2-WP-002` masih memerlukan laporan formal (`docs/laporan/V2-WP-002.md`) serta validasi aturan bisnis pengelola (`BIZ-01..25`), dan integrasi dokumentasi ini tidak berarti keputusan bisnis telah disahkan. |
 | `V2-WP-003` | Disposisi koordinator 2026-12-16: **Selesai** | Spreadsheet ROADMAP & TASK V2 mengalahkan catatan lama; laporan QA pada tab V2-WP-003. |
 | `V2-WP-053` | **`REVIEW`** (kandidat pembaruan pada branch `task/v2-wp-053`) | Close guard terpasang; 4 perintah wajib PASS; uji X/Alt+F4 & NEG-01/02 masih NOT RUN. Lihat `docs/laporan/V2-WP-053.md`. |
-| `V2-WP-015` | **`SEBAGIAN`** (kandidat pembaruan pada branch `task/v2-wp-015`) | V2-TASK-029 selesai; V2-TASK-031 sebagian (guard & tes PASS, migrasi aditif di luar C-04 belum dibuat). NEG-02 PASS, NEG-01 NOT RUN. Lihat `docs/laporan/V2-WP-015.md`. |
+| `V2-WP-015` | **`SEBAGIAN`** (kandidat pembaruan pada branch `task/v2-wp-015`) | Pagar akses RBAC backend saja (`STOCK_CREW` belum bisa disimpan, migrasi `0005` belum dibuat, `NEG-01` `NOT RUN`). `V2-TASK-029` selesai, `V2-TASK-031` sebagian, `NEG-02` `PASS`. Lihat `docs/laporan/V2-WP-015.md`. |
 
 ---
 
@@ -149,7 +149,7 @@ Sebelum mengambil atau melanjutkan pekerjaan apa pun, setiap AI agent (Antigravi
 
 | Tanggal | Aktivitas | Branch / SHA | Status |
 | --- | --- | --- | --- |
-| `2026-12-17` | V2-WP-015 RBAC guard: kandidat `PROGRESS.md` + laporan `docs/laporan/V2-WP-015.md`; gate dibuka David tertulis (BIZ-21/24 lisan 14 Des, tanda tangan menyusul; WP-011/013 kontrak kandidat). | `task/v2-wp-015` (base `9e7dcdb`) | `SEBAGIAN` |
+| `2026-12-17` | V2-WP-015 pagar akses RBAC backend (role belum bisa disimpan, migrasi 0005 belum dibuat, NEG-01 NOT RUN): kandidat `PROGRESS.md` + laporan `docs/laporan/V2-WP-015.md`; BIZ-21/24 lisan 14 Des, tertulis masih pending. | `task/v2-wp-015` (base `9e7dcdb`) | `SEBAGIAN` |
 | `2026-12-16` | V2-WP-053 close guard: kandidat `PROGRESS.md` + laporan `docs/laporan/V2-WP-053.md`; gate dibuka David (WP-003 selesai, BIZ/VAL lisan, GAP-083 di PR #70). | `task/v2-wp-053` (worktree, base `efc83ec`) | `REVIEW` |
 | `2026-12-08` | Finalisasi Batch H (PR #63): investigasi LF/CRLF (`core.autocrlf=true`, tanpa `.gitattributes`), pemisahan `MANIFEST.archive.sha256` & `MANIFEST.sha256` (`LF` kanonik), dokumentasi metode verifikasi di `docs/planning/v2/README.md` §6 (`29/29 PASS` lintas OS), dan penetapan status `BATCH-H -> DONE` (`B-01` berikutnya). | `docs/batch-h-done` (PR #63) | `DONE` (PR #63 siap merge) |
 | `2026-12-08` | PR #62 (`BATCH-H` `H-01`..`H-08` & `REV-H-01`–`03`) di-*squash merge* ke `master` (CI `ubuntu-latest` & `windows-latest` `PASS`); pembaruan status `BATCH-H -> DONE` dan penandaan pekerjaan berikutnya `B-01`. | `master` @ `487839e3...` / `docs/batch-h-done` | `DONE` (merged PR #62) |

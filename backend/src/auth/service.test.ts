@@ -758,7 +758,7 @@ test("NEG-02: akun STOCK_CREW tidak dapat login dan tidak membentuk sesi", () =>
   }
 });
 
-test("V2-TASK-029: daftar akun ADMIN melaporkan role tersimpan yang belum didukung", () => {
+test("V2-TASK-029: daftar akun ADMIN mengeluarkan role belum didukung dari DTO sampai WP-016", () => {
   const database = createTempDatabase("pos-auth-list-");
   const db = database.open();
   try {
@@ -798,20 +798,14 @@ test("V2-TASK-029: daftar akun ADMIN melaporkan role tersimpan yang belum diduku
     });
 
     const users = auth.listUsers({ userId: 1, username: "admin.uji", role: "ADMIN" });
-    const find = (username: string) => users.find((item) => item.username === username);
-    const crew = find("crew.uji");
-    assert.ok(crew);
-    assert.equal(crew.role, "STOCK_CREW", "role tersimpan tidak boleh disamarkan");
-    assert.equal(crew.roleSupported, false);
-    const sys = find("sys.uji");
-    assert.ok(sys);
-    assert.equal(sys.role, "SYSTEM_ADMIN");
-    assert.equal(sys.roleSupported, false);
-    const cashier = find("kasir.uji");
-    assert.ok(cashier);
-    assert.equal(cashier.role, "CASHIER");
-    assert.equal(cashier.roleSupported, undefined);
-    assert.equal(users.filter((item) => item.role === "CASHIER").length, 1);
+    assert.deepEqual(
+      users.map((item) => ({ username: item.username, role: item.role })),
+      [
+        { username: "admin.uji", role: "ADMIN" },
+        { username: "kasir.uji", role: "CASHIER" },
+      ],
+    );
+    assert.equal(users.some((item) => item.username === "crew.uji" || item.username === "sys.uji"), false);
   } finally {
     db.close();
     database.cleanup();

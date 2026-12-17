@@ -25,7 +25,7 @@ import {
   createLoginRateLimiter,
   type LoginRateLimiter,
 } from "../security/loginRateLimiter.ts";
-import { isRoleGloballyAllowed, startHttpServer, type RunningServer } from "./app.ts";
+import { authorizeRoute, isRoleGloballyAllowed, startHttpServer, type RunningServer } from "./app.ts";
 import { parseArgs as parseHttpCliArgs } from "./cli.ts";
 
 function makeRuntimePassword(prefix = "pw"): string {
@@ -1048,16 +1048,21 @@ test("DEMO Sheets konfigurasi hanya ADMIN, respons tanpa secret dan ping tanpa m
  } finally { await handle.running.close(); db.close(); database.cleanup(); }
 });
 
-test("V2-WP-015: global role check independen dari izin route", () => {
-  // Route hipotetis yang mencantumkan STOCK_CREW tetap tidak boleh lolos.
-  const routeAllowsCrew = ["STOCK_CREW"].includes("STOCK_CREW");
-  assert.equal(routeAllowsCrew, true);
-  assert.equal(routeAllowsCrew && isRoleGloballyAllowed("STOCK_CREW"), false);
-  assert.equal(isRoleGloballyAllowed("SYSTEM_ADMIN" as "ADMIN"), false);
+test("V2-WP-015: global role check menolak STOCK_CREW meski route mengizinkan atau tanpa daftar role", () => {
+  // Route yang mencantumkan STOCK_CREW di level route tetap ditolak oleh guard global.
+  assert.equal(authorizeRoute({ role: "STOCK_CREW" }, { roles: ["STOCK_CREW"] }), "FORBIDDEN");
+  assert.equal(authorizeRoute({ role: "SYSTEM_ADMIN" as "ADMIN" }, { roles: ["ADMIN"] }), "FORBIDDEN");
+  assert.equal(isRoleGloballyAllowed("STOCK_CREW"), false);
 
-  // Kontrol: peran aktif yang memang diizinkan route tetap lolos.
-  assert.equal(["CASHIER"].includes("CASHIER") && isRoleGloballyAllowed("CASHIER"), true);
-  assert.equal(["ADMIN"].includes("ADMIN") && isRoleGloballyAllowed("ADMIN"), true);
+  // Route authenticated tanpa daftar role (roles: null, authenticated: true) tetap wajib melewati guard global.
+  assert.equal(authorizeRoute(null, { roles: null, authenticated: true }), "AUTH_REQUIRED");
+  assert.equal(authorizeRoute({ role: "STOCK_CREW" }, { roles: null, authenticated: true }), "FORBIDDEN");
+  assert.equal(authorizeRoute({ role: "SYSTEM_ADMIN" as "ADMIN" }, { roles: null, authenticated: true }), "FORBIDDEN");
+  assert.equal(authorizeRoute({ role: "CASHIER" }, { roles: null, authenticated: true }), "ALLOW");
+
+  // Kontrol: peran aktif yang diizinkan route tetap lolos.
+  assert.equal(authorizeRoute({ role: "CASHIER" }, { roles: ["CASHIER"] }), "ALLOW");
+  assert.equal(authorizeRoute({ role: "ADMIN" }, { roles: ["ADMIN"] }), "ALLOW");
 });
 
 test("NEG-02: STOCK_CREW/SYSTEM_ADMIN ditolak 403 pada endpoint kasir/uang/stok tanpa mutasi", async () => {
@@ -1127,8 +1132,14 @@ test("NEG-02: STOCK_CREW/SYSTEM_ADMIN ditolak 403 pada endpoint kasir/uang/stok 
     assert.equal(prepared.status, 200);
     const requestHash = (prepared.json as { data: { requestHash: string } }).data.requestHash;
 
-    const tables = ["users", "audit_log", "sales", "payments", "inventory_movements", "sessions"];
+    const tables = ["users", "audit_log", "checkout_attempts", "sales", "payments", "inventory_movements", "sessions"];
     const before = Object.fromEntries(tables.map((table) => [table, countRows(db, table)]));
+    const preparedAttemptBefore = db
+      .prepare(
+        "SELECT attempt_key, shift_id, cashier_id, hex(request_hash) AS request_hash_hex, prepared_at_ms, abandoned_at_ms FROM checkout_attempts WHERE attempt_key = 'neg02-valid'",
+      )
+      .get();
+    assert.ok(preparedAttemptBefore);
     const attempts: Array<{ method: string; path: string; payload?: string }> = [
       { method: "GET", path: "/products" },
       { method: "GET", path: "/users" },
@@ -1174,6 +1185,12 @@ test("NEG-02: STOCK_CREW/SYSTEM_ADMIN ditolak 403 pada endpoint kasir/uang/stok 
     for (const table of tables) {
       assert.equal(countRows(db, table), before[table], `${table} tidak boleh berubah`);
     }
+    const preparedAttemptAfter = db
+      .prepare(
+        "SELECT attempt_key, shift_id, cashier_id, hex(request_hash) AS request_hash_hex, prepared_at_ms, abandoned_at_ms FROM checkout_attempts WHERE attempt_key = 'neg02-valid'",
+      )
+      .get();
+    assert.deepEqual(preparedAttemptAfter, preparedAttemptBefore, "checkout_attempts yang sudah disiapkan tidak boleh berubah");
     assert.ok(securityLines.join("").includes("ACCESS_DENIED"));
   } finally {
     await running?.close();

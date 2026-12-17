@@ -81,10 +81,33 @@ export type HttpAppOptions = {
 /**
  * V2-WP-015 — pemeriksaan peran global, terpisah dari izin per route.
  * STOCK_CREW adalah identifier yang dikenal aplikasi, tetapi bukan peran aktif;
- * meskipun suatu route kelak mencantumkannya, guard global tetap menolak.
+ * meskipun suatu route kelak mencantumkannya atau tidak menyebut daftar role,
+ * guard global tetap menolak.
  */
 export function isRoleGloballyAllowed(role: Role): boolean {
   return LOGIN_ROLES.includes(role as LoginRole);
+}
+
+export type RouteAccessDecision = "ALLOW" | "AUTH_REQUIRED" | "FORBIDDEN";
+
+export function authorizeRoute(
+  actor: { role: Role } | null,
+  route: { roles: readonly Role[] | null; authenticated?: boolean },
+): RouteAccessDecision {
+  const requiresAuth = route.roles !== null || route.authenticated === true;
+  if (!requiresAuth) {
+    return "ALLOW";
+  }
+  if (!actor) {
+    return "AUTH_REQUIRED";
+  }
+  if (!isRoleGloballyAllowed(actor.role)) {
+    return "FORBIDDEN";
+  }
+  if (route.roles !== null && !route.roles.includes(actor.role)) {
+    return "FORBIDDEN";
+  }
+  return "ALLOW";
 }
 
 type RequestContext = {
@@ -106,6 +129,7 @@ type Route = {
   method: string;
   pattern: RegExp;
   roles: readonly Role[] | null;
+  authenticated?: boolean;
   handler: Handler;
 };
 
@@ -1009,31 +1033,25 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
         return;
       }
 
-      if (route.roles !== null) {
-        if (!actor) {
-          sendJson(res, 401, {
-            error: { code: "AUTH_REQUIRED", message: "Sesi tidak valid atau sudah berakhir.", requestId, retryable: false },
-          });
-          return;
-        }
-        // V2-WP-015: selain ADMIN/CASHIER (termasuk STOCK_CREW, SYSTEM_ADMIN,
-        // atau peran hasil payload) tidak ada izin aktif. Default deny.
-        if (
-          !isRoleGloballyAllowed(actor.role) ||
-          !route.roles.includes(actor.role)
-        ) {
-          securityLog.log({
-            action: "ACCESS_DENIED",
-            requestId,
-            username: actor.username,
-            userId: actor.userId,
-            result: "DENIED",
-          });
-          sendJson(res, 403, {
-            error: { code: "FORBIDDEN", message: "Akses hanya untuk petugas berwenang.", requestId, retryable: false },
-          });
-          return;
-        }
+      const decision = authorizeRoute(actor, route);
+      if (decision === "AUTH_REQUIRED") {
+        sendJson(res, 401, {
+          error: { code: "AUTH_REQUIRED", message: "Sesi tidak valid atau sudah berakhir.", requestId, retryable: false },
+        });
+        return;
+      }
+      if (decision === "FORBIDDEN") {
+        securityLog.log({
+          action: "ACCESS_DENIED",
+          requestId,
+          username: actor!.username,
+          userId: actor!.userId,
+          result: "DENIED",
+        });
+        sendJson(res, 403, {
+          error: { code: "FORBIDDEN", message: "Akses hanya untuk petugas berwenang.", requestId, retryable: false },
+        });
+        return;
       }
 
       const contentLength = Number(req.headers["content-length"] ?? 0);
