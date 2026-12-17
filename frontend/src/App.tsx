@@ -3,10 +3,11 @@ import { ApiError } from "./api/errors";
 import type { PosDataSource, ReceiveGoodsInput, SessionUser } from "./api/types";
 import { defaultPage, isPageAllowed, NAV_BY_ROLE, type PageId } from "./app/navigation";
 import { AppShell } from "./components/AppShell";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { StatusMessage } from "./components/StatusMessage";
 import type { CartLine } from "./domain/cart";
 import { isUnresolvedReceipt, type ReceiptAttempt } from "./domain/receivingAttempt";
-import { hasPendingClose } from "./domain/shiftCloseRecovery";
+import { clearReceivingRecovery, hasCheckoutRecovery, hasPendingClose, loadReceivingRecovery, saveReceivingRecovery } from "./domain/shiftCloseRecovery";
 import { AccountsPage } from "./pages/AccountsPage";
 import { CashierPage } from "./pages/CashierPage";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -61,6 +62,10 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
   const setReceiptAttempt = useCallback((next: ReceiptAttempt | null) => {
     receiptAttemptRef.current = next;
     setReceiptAttemptState(next);
+  }, []);
+  const hasUnresolvedReceipt = useCallback(() => {
+    if (isUnresolvedReceipt(receiptAttemptRef.current)) return true;
+    return Array.from(recoveredReceiptRef.current.values()).some((attempt) => isUnresolvedReceipt(attempt));
   }, []);
   // Draft keranjang disimpan di App agar tidak hilang saat berpindah halaman.
   const [draft, setDraft] = useState(() => ({ id: newDraftId(), lines: [] as CartLine[] }));
@@ -144,14 +149,23 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
   }, [dataSource, shouldCheckBootstrap, user, bootstrapRetry]);
 
   const handleLoggedIn = useCallback((nextUser: SessionUser) => {
+    cancelClosePrompt("operator berubah");
     const nextEpoch = sessionEpochRef.current + 1;
     sessionEpochRef.current = nextEpoch;
     setSessionEpoch(nextEpoch);
     setDraft({ id: newDraftId(), lines: [] });
     // Pulihkan hanya untuk user yang sama; user lain tidak boleh melihat upayanya.
     const recovered = recoveredReceiptRef.current.get(nextUser.userId);
-    setReceiptAttempt(recovered ?? null);
     recoveredReceiptRef.current.delete(nextUser.userId);
+    const stored = recovered ? null : loadReceivingRecovery(nextUser.userId);
+    setReceiptAttempt(recovered ?? (stored ? {
+      receiptKey: stored.receiptKey,
+      payload: stored.payload as ReceiveGoodsInput,
+      status: "UNKNOWN",
+      result: null,
+      error: null,
+    } : null));
+    if (stored) clearReceivingRecovery(nextUser.userId);
     setNotice(null);
     setUser(nextUser);
     const pending = nextUser.role === "CASHIER" && dataSource.authMode !== "DEMO" && hasPendingClose(nextUser.userId);
@@ -163,6 +177,7 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
     if (sessionEpochRef.current !== sessionEpoch) {
       return;
     }
+    cancelClosePrompt("sesi berakhir");
     const nextEpoch = sessionEpochRef.current + 1;
     sessionEpochRef.current = nextEpoch;
     setSessionEpoch(nextEpoch);
@@ -231,11 +246,150 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
 
   const clearReceiptAttempt = useCallback(() => setReceiptAttempt(null), [setReceiptAttempt]);
 
+  // V2-WP-053 — close guard renderer. Main process menanyakan keputusan ini
+  // lewat IPC sebelum menutup jendela/menghentikan backend.
+  type ClosePrompt = { title: string; message: string; confirmLabel: string; cancelLabel: string; reason: string };
+  const [closeDialog, setCloseDialog] = useState<ClosePrompt | null>(null);
+  const closeAttemptRef = useRef<number | null>(null);
+  const closeDialogRef = useRef<ClosePrompt | null>(null);
+
+  function closeBridge() {
+    return (window as unknown as {
+      POS_SPIKE?: {
+        onRequestClose?: (cb: (attempt?: number) => void) => () => void;
+        onCloseExpired?: (cb: () => void) => () => void;
+        submitCloseDecision?: (decision: { allow: boolean; reason?: string; attempt?: number }) => Promise<unknown>;
+      };
+    }).POS_SPIKE;
+  }
+
+  function cancelClosePrompt(reason: string): void {
+    if (!closeDialogRef.current) return;
+    void closeBridge()?.submitCloseDecision?.({ allow: false, reason, attempt: closeAttemptRef.current ?? undefined });
+    setCloseDialog(null);
+    closeDialogRef.current = null;
+    closeAttemptRef.current = null;
+  }
+
+  function answerClose(allow: boolean): void {
+    const reason = allow ? closeDialog?.reason ?? "pengguna memilih tetap tutup" : "";
+    if (allow && user && hasUnresolvedReceipt()) {
+      const current = isUnresolvedReceipt(receiptAttemptRef.current) ? receiptAttemptRef.current : null;
+      const stored = current ?? Array.from(recoveredReceiptRef.current.values()).find((attempt) => isUnresolvedReceipt(attempt));
+      if (stored) saveReceivingRecovery(user.userId, stored.receiptKey, stored.payload);
+    }
+    setCloseDialog(null);
+    closeDialogRef.current = null;
+    void closeBridge()?.submitCloseDecision?.({ allow, reason, attempt: closeAttemptRef.current ?? undefined });
+    closeAttemptRef.current = null;
+  }
+
+  function promptClose(prompt: ClosePrompt): void {
+    if (!closeDialogRef.current) {
+      closeDialogRef.current = prompt;
+      setCloseDialog(prompt);
+    }
+  }
+
+  useEffect(() => {
+    closeDialogRef.current = closeDialog;
+  }, [closeDialog]);
+
+  function handleCloseRequest(attempt?: number): void {
+    const bridge = closeBridge();
+    if (!bridge?.submitCloseDecision || closeDialog) return;
+    closeAttemptRef.current = attempt ?? null;
+    if (hasUnresolvedReceipt()) {
+      promptClose({
+        title: "Penerimaan belum selesai",
+        message: "Masih ada upaya penerimaan dengan hasil belum pasti. Jangan anggap berhasil maupun gagal; periksa status dengan kunci dan data yang sama setelah aplikasi dibuka lagi. Stok hanya berubah jika backend menyimpan commit.",
+        confirmLabel: "Tetap tutup",
+        cancelLabel: "Kembali ke penerimaan",
+        reason: "penerimaan belum pasti",
+      });
+      return;
+    }
+    if (user && hasCheckoutRecovery(user.userId)) {
+      promptClose({
+        title: "Status pembayaran belum pasti",
+        message: "Masih ada rekaman upaya checkout lokal. Tetap tutup hanya jika Anda akan memeriksa status transaksi tersimpan dan bukti pembayaran fisik setelah aplikasi dibuka lagi. Jangan mengulang pembayaran tanpa pemeriksaan.",
+        confirmLabel: "Tetap tutup",
+        cancelLabel: "Periksa dulu",
+        reason: "checkout belum pasti",
+      });
+      return;
+    }
+    if (draft.lines.length > 0) {
+      promptClose({
+        title: "Transaksi belum selesai",
+        message: `Keranjang berisi ${draft.lines.length} item dan belum dibayar. Menutup aplikasi TIDAK membuat penjualan, TIDAK memproses pembayaran, dan TIDAK menyimpan keranjang sebagai transaksi final.`,
+        confirmLabel: "Tetap tutup",
+        cancelLabel: "Lanjutkan transaksi",
+        reason: "keranjang berisi",
+      });
+      return;
+    }
+    if (user && hasPendingClose(user.userId)) {
+      promptClose({
+        title: "Penutupan shift tertunda",
+        message: "Masih ada penutupan shift yang belum selesai. Aplikasi tidak akan menutup shift atau membuat setoran otomatis; rekaman lokal tetap tersimpan untuk dilanjutkan.",
+        confirmLabel: "Tetap tutup",
+        cancelLabel: "Kembali ke shift",
+        reason: "penutupan shift tertunda",
+      });
+      return;
+    }
+    if (user?.role === "CASHIER" && dataSource.authMode !== "DEMO" && cashierShiftActive !== false) {
+      promptClose({
+        title: cashierShiftActive === null ? "Status shift belum dipastikan" : "Shift masih aktif",
+        message: cashierShiftActive === null
+          ? "Status shift belum dapat dipastikan. Menutup aplikasi tidak menutup shift dan tidak mengubah setoran. Periksa status setelah login kembali."
+          : "Shift kasir masih aktif. Menutup aplikasi tidak menutup shift dan tidak mengubah setoran. Shift dapat dilanjutkan setelah login kembali.",
+        confirmLabel: "Tetap tutup",
+        cancelLabel: "Kembali ke aplikasi",
+        reason: cashierShiftActive === null ? "shift belum dipastikan" : "shift aktif",
+      });
+      return;
+    }
+    void bridge.submitCloseDecision({ allow: true, attempt: closeAttemptRef.current ?? undefined });
+  }
+
+  useEffect(() => {
+    const bridge = closeBridge();
+    if (!bridge?.onRequestClose) return;
+    return bridge.onRequestClose((attempt) => handleCloseRequest(attempt));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, draft.lines, receiptAttempt, cashierShiftActive, closeDialog]);
+
+  useEffect(() => {
+    const bridge = closeBridge();
+    if (!bridge?.onCloseExpired) return;
+    return bridge.onCloseExpired(() => {
+      setCloseDialog(null);
+      closeDialogRef.current = null;
+      closeAttemptRef.current = null;
+      setNotice("Pemeriksaan penutupan kedaluwarsa. Coba tutup aplikasi lagi setelah siap.");
+    });
+  }, []);
+
+  const closeDialogView = closeDialog ? (
+    <ConfirmDialog
+      title={closeDialog.title}
+      message={closeDialog.message}
+      confirmLabel={closeDialog.confirmLabel}
+      cancelLabel={closeDialog.cancelLabel}
+      destructive
+      onConfirm={() => answerClose(true)}
+      onCancel={() => answerClose(false)}
+    />
+  ) : null;
+
   async function handleLogout() {
     if (isUnresolvedReceipt(receiptAttempt)) {
       setNotice("Penerimaan belum selesai atau hasilnya belum pasti. Periksa ulang dengan receiptKey yang sama sebelum keluar.");
       return;
     }
+    cancelClosePrompt("sesi pengguna berubah");
     const logoutEpoch = sessionEpochRef.current + 1;
     sessionEpochRef.current = logoutEpoch;
     setSessionEpoch(logoutEpoch);
@@ -295,6 +449,7 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
           roleLabel={ROLE_LABEL[currentUser.role]}
           onBack={() => navigateTo(defaultPage(currentUser.role))}
         />
+        {closeDialogView}
       </AppShell>
     );
   }
@@ -431,6 +586,7 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
     >
       {notice && <StatusMessage tone="warning" text={notice} />}
       {renderPage()}
+      {closeDialogView}
     </AppShell>
   );
 }

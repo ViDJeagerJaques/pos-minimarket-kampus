@@ -63,6 +63,81 @@ if (!primaryInstance) app.quit();
 let backend = null;
 let mainWindow = null;
 let startupWindow = null;
+
+// V2-WP-053 — close guard terpusat. Semua jalur quit normal (tombol X,
+// Alt+F4, window-all-closed, IPC exitApp) melewati satu gerbang ini.
+let closeGuardActive = false;
+let quitting = false;
+let closeDecisionResolve = null;
+let closeAttempt = 0;
+
+/** Minta renderer memeriksa draft/form/operasi, lalu balas keputusan. */
+function askRendererClose() {
+  if (!mainWindow || mainWindow.isDestroyed()) return Promise.resolve({ allow: true });
+  if (closeDecisionResolve) return Promise.resolve({ allow: false });
+  return new Promise((resolve) => {
+    let settled = false;
+    const attempt = ++closeAttempt;
+    const finish = (decision) => {
+      if (settled || closeAttempt !== attempt) return;
+      settled = true;
+      closeDecisionResolve = null;
+      clearTimeout(timer);
+      resolve(decision && typeof decision.allow === "boolean"
+        ? decision
+        : { allow: false, reason: "Keputusan renderer tidak valid." });
+    };
+    closeDecisionResolve = finish;
+    const timer = setTimeout(() => {
+      try { mainWindow.webContents.send("pos:close-expired"); } catch {}
+      finish({ allow: false, reason: "Renderer tidak merespons." });
+    }, 15_000);
+    try {
+      mainWindow.webContents.send("pos:request-close", attempt);
+    } catch {
+      finish({ allow: false, reason: "Renderer tidak dapat dihubungi." });
+    }
+  });
+}
+
+function shutdownBackend() {
+  const child = backend;
+  if (!child || child.exitCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      try { child.kill("SIGKILL"); } catch {}
+    }, 10_000);
+    child.once("exit", finish);
+    if (child.exitCode !== null) finish();
+    try {
+      child.send({ type: "pos:shutdown" });
+    } catch {
+      try { child.kill("SIGKILL"); } catch {}
+    }
+  });
+}
+
+async function guardedQuit() {
+  if (quitting || closeGuardActive) return;
+  closeGuardActive = true;
+  try {
+    const decision = await askRendererClose();
+    if (!decision.allow) {
+      process.stdout.write(`POS_CLOSE guard_menolak=${decision.reason || "dicegah renderer"}\n`);
+      return;
+    }
+    process.stdout.write("POS_CLOSE guard_diizinkan\n");
+    await shutdownBackend();
+    quitting = true;
+  } finally {
+    closeGuardActive = false;
+  }
+  app.quit();
+}
 let apiBaseUrl = `http://127.0.0.1:${API_PORT}/api/v1`;
 let resolveApiUrl;
 const apiUrlReady = new Promise((resolve) => { resolveApiUrl = resolve; });
@@ -193,7 +268,7 @@ function startBackend() {
     backend = spawn(
       NODE_BIN,
       [path.join(ROOT, "backend", "src", "http", "cli.ts"), "serve", "--port", String(app.isPackaged ? config.apiPort : API_PORT), "--static-dir", FRONTEND_DIST],
-      { cwd: path.join(ROOT, "backend"), env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
+      { cwd: path.join(ROOT, "backend"), env, windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"] },
     );
     // BUG-126: buffer sampai newline lengkap; potongan stream tidak boleh
     // dianggap sebagai baris output backend.
@@ -254,6 +329,12 @@ function createWindow() {
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 
   mainWindow.loadURL(appEntryUrl);
+  // Tombol X dan Alt+F4 memicu 'close'; tahan sampai guard selesai.
+  mainWindow.on("close", (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    void guardedQuit();
+  });
   mainWindow.webContents.on("did-finish-load", () => {
     if (BENCH) bench("window_loaded");
     if (!mainWindow.isDestroyed()) {
@@ -397,8 +478,10 @@ app.whenReady().then(() => {
   if (primaryInstance) void runStartup();
 });
 
-app.on("before-quit", () => {
-  if (backend && backend.exitCode === null) backend.kill();
+app.on("before-quit", (event) => {
+  if (quitting) return;
+  event.preventDefault();
+  void guardedQuit();
 });
 
 app.on("window-all-closed", () => {
@@ -432,8 +515,14 @@ ipcMain.handle("pos:retry-startup", async () => {
   await retryStartup;
   return true;
 });
+ipcMain.handle("pos:close-decision", (event, decision) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return false;
+  if (!closeDecisionResolve || !decision || decision.attempt !== closeAttempt) return false;
+  closeDecisionResolve(decision);
+  return true;
+});
 ipcMain.handle("pos:exit-app", () => {
-  app.quit();
+  void guardedQuit();
   return true;
 });
 ipcMain.handle("pos:open-external", async (_event, target) => {
