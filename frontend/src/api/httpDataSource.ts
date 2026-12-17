@@ -189,7 +189,7 @@ function invalidResponse(message: string): ApiError {
 }
 
 function toRole(value: unknown): Role {
-  if (value === "ADMIN" || value === "CASHIER") {
+  if (value === "ADMIN" || value === "CASHIER" || value === "STOCK_CREW") {
     return value;
   }
   throw invalidResponse("Role pengguna dari backend tidak dikenal.");
@@ -226,6 +226,7 @@ function toAccountSummary(value: unknown): AccountSummary {
     username,
     role: toRole(value.role),
     active: value.active === true,
+    ...(typeof value.roleSupported === "boolean" ? { roleSupported: value.roleSupported } : {}),
   };
 }
 

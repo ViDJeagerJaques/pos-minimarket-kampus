@@ -1084,4 +1084,56 @@ describe("TASK-021 klien struk & cetak ulang", () => {
       { maxItems: 1 },
     ]);
   });
+
+  it("V2-WP-016: parser listAccounts dan session menerima STOCK_CREW serta meneruskan roleSupported", async () => {
+    const crewUser = { id: 3, username: "kru.stok", role: "STOCK_CREW", active: true };
+    const { fetchImpl } = stubFetch([
+      { status: 200, body: { data: { token: "t-admin", user: ADMIN_USER }, requestId: "r-1" } },
+      meEnvelope(),
+      {
+        status: 200,
+        body: {
+          data: [
+            ADMIN_USER,
+            { id: 3, username: "kru.stok", role: "STOCK_CREW", active: true, roleSupported: false },
+          ],
+          requestId: "r-2",
+        },
+      },
+      { status: 200, body: { data: { token: "t-crew", user: crewUser }, requestId: "r-3" } },
+      { status: 200, body: { data: crewUser, requestId: "r-4" } },
+    ]);
+    const dataSource = createHttpDataSource({ baseUrl: "/api/v1", fetchImpl });
+
+    const adminLogin = await dataSource.login("admin.lokal", makeTestPassword("admin"));
+    expect(adminLogin.ok).toBe(true);
+    const accounts = await dataSource.listAccounts();
+    expect(accounts).toEqual([
+      { id: 1, username: "admin.lokal", role: "ADMIN", active: true },
+      { id: 3, username: "kru.stok", role: "STOCK_CREW", active: true, roleSupported: false },
+    ]);
+
+    const crewLogin = await dataSource.login("kru.stok", makeTestPassword("crew"));
+    expect(crewLogin).toEqual({
+      ok: true,
+      user: { userId: 3, username: "kru.stok", displayName: "kru.stok", role: "STOCK_CREW" },
+    });
+  });
+
+  it("V2-WP-016: parser listAccounts menolak role di luar kontrak UI", async () => {
+    const { fetchImpl } = stubFetch([
+      loginEnvelope(),
+      meEnvelope(),
+      {
+        status: 200,
+        body: {
+          data: [{ id: 9, username: "sys.admin", role: "SYSTEM_ADMIN", active: true }],
+          requestId: "r-3",
+        },
+      },
+    ]);
+    const dataSource = createHttpDataSource({ baseUrl: "/api/v1", fetchImpl });
+    await dataSource.login("admin.lokal", makeTestPassword("admin"));
+    await expect(dataSource.listAccounts()).rejects.toThrow(/Role pengguna dari backend tidak dikenal/);
+  });
 });

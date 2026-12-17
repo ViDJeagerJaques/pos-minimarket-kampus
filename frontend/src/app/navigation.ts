@@ -44,6 +44,7 @@ export const NAV_BY_ROLE: Record<Role, readonly NavItem[]> = {
     { id: "products", label: "Barang/Stok", group: "Barang & Persediaan" },
     { id: "receiving", label: "Penerimaan", group: "Barang & Persediaan" },
     { id: "inventory", label: "Inventaris", group: "Barang & Persediaan" },
+    { id: "password", label: "Ganti Sandi", group: "Sistem" },
   ],
   ADMIN: [
     { id: "dashboard", label: "Dashboard", group: "Utama" },
