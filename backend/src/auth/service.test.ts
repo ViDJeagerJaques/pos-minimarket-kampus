@@ -20,9 +20,11 @@ import {
   ValidationError,
 } from "./errors.ts";
 import { hashPassword } from "./password.ts";
+import { assertRole } from "./validation.ts";
+import { LOGIN_ROLES } from "./session.ts";
 import { bootstrapFirstAdmin } from "./bootstrap.ts";
 import { createAuthService } from "./service.ts";
-import { createSessionStore, type Role, type SessionUser } from "./session.ts";
+import { createSessionStore, type Role, type SessionStore, type SessionUser } from "./session.ts";
 import { createSecurityLogger } from "../security/securityLog.ts";
 
 function makeRuntimePassword(prefix = "pw"): string {
@@ -280,7 +282,7 @@ test("AC-01.03/AC-01.04: ADMIN mengelola akun; CASHIER ditolak tanpa perubahan d
         auth.createUser(admin, {
           username: "kasir.baru3",
           password: makeRuntimePassword("role"),
-          role: "SUPERVISOR" as Role,
+          role: "SUPERVISOR" as "ADMIN",
         }),
       (error: unknown) => error instanceof ValidationError && error.field === "role",
     );
@@ -678,6 +680,138 @@ test("BUG-226: ADMIN dapat mereset sandi kasir dan mengakhiri sesi kasir; CASHIE
     assert.equal(audit[0].actor_id, admin.userId);
     assert.equal(audit[0].entity_id, String(cashier.userId));
     assert.equal(JSON.stringify(audit).includes(nextPassword), false);
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-TASK-029: hanya ADMIN/CASHIER yang boleh dibuat; peran lain ditolak tanpa grant", () => {
+  const ctx = setup();
+  try {
+    assert.deepEqual([...LOGIN_ROLES], ["ADMIN", "CASHIER"]);
+    assert.throws(() => assertRole("STOCK_CREW"), ValidationError);
+    assert.throws(() => assertRole("SYSTEM_ADMIN"), ValidationError);
+    assert.throws(() => assertRole("MANAGER"), ValidationError);
+    const before = countRows(ctx.db, "users");
+    assert.throws(
+      () =>
+        ctx.auth.createUser(ctx.admin, {
+          username: "crew.baru",
+          password: makeRuntimePassword("crew"),
+          role: "STOCK_CREW" as "ADMIN",
+        }),
+      ValidationError,
+    );
+    assert.equal(countRows(ctx.db, "users"), before);
+  } finally {
+    ctx.db.close();
+    ctx.database.cleanup();
+  }
+});
+
+test("NEG-02: akun STOCK_CREW tidak dapat login dan tidak membentuk sesi", () => {
+  const database = createTempDatabase("pos-auth-role-");
+  const db = database.open();
+  try {
+    // Tabel tanpa CHECK supaya fixture peran gated bisa disiapkan;produksi
+    // tetap memakai skema migrasi 0001 yang hanya ADMIN/CASHIER.
+    db.exec(
+      `CREATE TABLE users (
+         id INTEGER PRIMARY KEY,
+         username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+         password_hash TEXT NOT NULL,
+         role TEXT NOT NULL,
+         active INTEGER NOT NULL,
+         created_at_ms INTEGER NOT NULL
+       )`,
+    );
+    const password = makeRuntimePassword("crew");
+    db.prepare(
+      `INSERT INTO users (id, username, password_hash, role, active, created_at_ms)
+       VALUES (?, ?, ?, ?, 1, ?)`,
+    ).run(9, "crew.uji", hashPassword(password), "STOCK_CREW", FIXED_NOW);
+
+    let sessionCreates = 0;
+    const sessions: SessionStore = {
+      create() {
+        sessionCreates += 1;
+        return { token: "token-crew", expiresAtMs: FIXED_NOW + 1000 };
+      },
+      verify: () => null,
+      revoke: () => true,
+      revokeAllForUser: () => 0,
+      purgeExpired: () => 0,
+    };
+    const now = () => FIXED_NOW;
+    const securityLog = createSecurityLogger({ sink: () => {}, now });
+    const auth = createAuthService(db, { sessions, securityLog, now });
+
+    assert.throws(
+      () => auth.login({ username: "crew.uji", password }),
+      InvalidCredentialsError,
+    );
+    assert.equal(sessionCreates, 0, "tidak ada sesi yang dibentuk untuk peran gated");
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-TASK-029: daftar akun ADMIN melaporkan role tersimpan yang belum didukung", () => {
+  const database = createTempDatabase("pos-auth-list-");
+  const db = database.open();
+  try {
+    db.exec(
+      `CREATE TABLE users (
+         id INTEGER PRIMARY KEY,
+         username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+         password_hash TEXT NOT NULL,
+         role TEXT NOT NULL,
+         active INTEGER NOT NULL,
+         created_at_ms INTEGER NOT NULL
+       )`,
+    );
+    for (const user of [
+      { id: 1, username: "admin.uji", role: "ADMIN" },
+      { id: 2, username: "kasir.uji", role: "CASHIER" },
+      { id: 3, username: "crew.uji", role: "STOCK_CREW" },
+      { id: 4, username: "sys.uji", role: "SYSTEM_ADMIN" },
+    ]) {
+      db.prepare(
+        `INSERT INTO users (id, username, password_hash, role, active, created_at_ms)
+         VALUES (?, ?, ?, ?, 1, ?)`,
+      ).run(user.id, user.username, "hash-uji", user.role, FIXED_NOW);
+    }
+    const now = () => FIXED_NOW;
+    const sessions: SessionStore = {
+      create: () => ({ token: "t", expiresAtMs: FIXED_NOW + 1000 }),
+      verify: () => null,
+      revoke: () => true,
+      revokeAllForUser: () => 0,
+      purgeExpired: () => 0,
+    };
+    const auth = createAuthService(db, {
+      sessions,
+      securityLog: createSecurityLogger({ sink: () => {}, now }),
+      now,
+    });
+
+    const users = auth.listUsers({ userId: 1, username: "admin.uji", role: "ADMIN" });
+    const find = (username: string) => users.find((item) => item.username === username);
+    const crew = find("crew.uji");
+    assert.ok(crew);
+    assert.equal(crew.role, "STOCK_CREW", "role tersimpan tidak boleh disamarkan");
+    assert.equal(crew.roleSupported, false);
+    const sys = find("sys.uji");
+    assert.ok(sys);
+    assert.equal(sys.role, "SYSTEM_ADMIN");
+    assert.equal(sys.roleSupported, false);
+    const cashier = find("kasir.uji");
+    assert.ok(cashier);
+    assert.equal(cashier.role, "CASHIER");
+    assert.equal(cashier.roleSupported, undefined);
+    assert.equal(users.filter((item) => item.role === "CASHIER").length, 1);
   } finally {
     db.close();
     database.cleanup();

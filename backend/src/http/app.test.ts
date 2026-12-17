@@ -17,12 +17,15 @@ import { createAuthService, type AuthService } from "../auth/service.ts";
 import { createSessionStore, type SessionStore } from "../auth/session.ts";
 import { hashPassword } from "../auth/password.ts";
 import { createCatalogService } from "../catalog/service.ts";
+import { createReceivingService } from "../receiving/service.ts";
+import { createCheckoutService } from "../checkout/service.ts";
+import { createShiftService } from "../shift/service.ts";
 import { createSecurityLogger, type SecurityLogger } from "../security/securityLog.ts";
 import {
   createLoginRateLimiter,
   type LoginRateLimiter,
 } from "../security/loginRateLimiter.ts";
-import { startHttpServer, type RunningServer } from "./app.ts";
+import { isRoleGloballyAllowed, startHttpServer, type RunningServer } from "./app.ts";
 import { parseArgs as parseHttpCliArgs } from "./cli.ts";
 
 function makeRuntimePassword(prefix = "pw"): string {
@@ -1043,4 +1046,138 @@ test("DEMO Sheets konfigurasi hanya ADMIN, respons tanpa secret dan ping tanpa m
   assert.equal(status.status, 200); assert.equal(status.text.includes(secret), false); assert.equal(status.text.includes("script.google.com"), false);
   assert.equal(countRows(db, "sales"), 0); assert.equal(handle.securityLines.join("").includes(secret), false);
  } finally { await handle.running.close(); db.close(); database.cleanup(); }
+});
+
+test("V2-WP-015: global role check independen dari izin route", () => {
+  // Route hipotetis yang mencantumkan STOCK_CREW tetap tidak boleh lolos.
+  const routeAllowsCrew = ["STOCK_CREW"].includes("STOCK_CREW");
+  assert.equal(routeAllowsCrew, true);
+  assert.equal(routeAllowsCrew && isRoleGloballyAllowed("STOCK_CREW"), false);
+  assert.equal(isRoleGloballyAllowed("SYSTEM_ADMIN" as "ADMIN"), false);
+
+  // Kontrol: peran aktif yang memang diizinkan route tetap lolos.
+  assert.equal(["CASHIER"].includes("CASHIER") && isRoleGloballyAllowed("CASHIER"), true);
+  assert.equal(["ADMIN"].includes("ADMIN") && isRoleGloballyAllowed("ADMIN"), true);
+});
+
+test("NEG-02: STOCK_CREW/SYSTEM_ADMIN ditolak 403 pada endpoint kasir/uang/stok tanpa mutasi", async () => {
+  const { database, db } = createDatabase();
+  const now = () => FIXED_NOW;
+  db.prepare("INSERT INTO categories (id, name) VALUES (1, 'Kategori NEG02')").run();
+  db.prepare(
+    "INSERT INTO products (id, category_id, sku, name, price_rp, active) VALUES (1, 1, 'NEG02-001', 'Produk NEG02', 5000, 1)",
+  ).run();
+  db.prepare(
+    `INSERT INTO inventory_movements (product_id, kind, delta, opening_batch_ref, actor_id, created_at_ms)
+     VALUES (1, 'OPENING', 10, 'neg02-open', 1, ?)`,
+  ).run(FIXED_NOW);
+
+  const realSessions = createSessionStore(db, { secret: makeRuntimeSecret(), ttlMs: 60_000, now });
+  const securityLines: string[] = [];
+  const securityLog = createSecurityLogger({ sink: (line) => securityLines.push(line), now });
+  const auth = createAuthService(db, { sessions: realSessions, securityLog, now });
+  // Stub verify hanya untuk fixture: peran gated tidak bisa dibuat lewat skema aktif.
+  const sessions: SessionStore = {
+    ...realSessions,
+    verify(token) {
+      if (token === "crew") {
+        return { userId: 9, username: "crew", role: "STOCK_CREW" as "ADMIN" };
+      }
+      if (token === "sysadmin") {
+        return { userId: 10, username: "sysadmin", role: "SYSTEM_ADMIN" as "ADMIN" };
+      }
+      return realSessions.verify(token);
+    },
+  };
+  let running: RunningServer | undefined;
+  try {
+    // port 0 agar fixture tidak mewarisi POS_HTTP_PORT dari lingkungan.
+    running = await startHttpServer({
+      auth,
+      sessions,
+      securityLog,
+      catalog: createCatalogService(db, { now }),
+      receiving: createReceivingService(db),
+      checkout: createCheckoutService(db),
+      shift: createShiftService(db),
+      now,
+      port: 0,
+    });
+    const base = running.url;
+    const cashierLogin = await login(base, "kasir.http", CASHIER_PASSWORD);
+    assert.equal(cashierLogin.status, 200);
+    const cashierToken = (cashierLogin.json as { data: { token: string } }).data.token;
+    const opened = await call(base, "/shifts/open", {
+      method: "POST",
+      token: cashierToken,
+      payload: JSON.stringify({ openingCashRp: 50_000 }),
+    });
+    assert.equal(opened.status, 200);
+    const shiftId = (opened.json as { data: { id: number } }).data.id;
+    const prepared = await call(base, "/checkouts/prepare", {
+      method: "POST",
+      token: cashierToken,
+      payload: JSON.stringify({
+        attemptKey: "neg02-valid",
+        shiftId,
+        items: [{ productId: 1, quantity: 1 }],
+        payment: { method: "CASH" },
+      }),
+    });
+    assert.equal(prepared.status, 200);
+    const requestHash = (prepared.json as { data: { requestHash: string } }).data.requestHash;
+
+    const tables = ["users", "audit_log", "sales", "payments", "inventory_movements", "sessions"];
+    const before = Object.fromEntries(tables.map((table) => [table, countRows(db, table)]));
+    const attempts: Array<{ method: string; path: string; payload?: string }> = [
+      { method: "GET", path: "/products" },
+      { method: "GET", path: "/users" },
+      {
+        method: "POST",
+        path: "/goods-receipts",
+        payload: JSON.stringify({
+          receiptKey: "crew-attempt",
+          supplierId: 1,
+          items: [{ productId: 1, quantity: 5 }],
+        }),
+      },
+      {
+        method: "POST",
+        path: "/checkouts/prepare",
+        payload: JSON.stringify({
+          attemptKey: "crew-attempt",
+          shiftId,
+          items: [{ productId: 1, quantity: 1 }],
+          payment: { method: "CASH" },
+        }),
+      },
+      {
+        method: "POST",
+        path: "/checkouts/commit",
+        payload: JSON.stringify({
+          attemptKey: "neg02-valid",
+          requestHash,
+          paymentConfirmation: { method: "CASH", cashReceivedRp: 10_000 },
+        }),
+      },
+    ];
+    for (const token of ["crew", "sysadmin"]) {
+      for (const attempt of attempts) {
+        const response = await call(base, attempt.path, {
+          method: attempt.method,
+          token,
+          payload: attempt.payload,
+        });
+        assert.equal(response.status, 403, `${token} ${attempt.path} wajib 403`);
+      }
+    }
+    for (const table of tables) {
+      assert.equal(countRows(db, table), before[table], `${table} tidak boleh berubah`);
+    }
+    assert.ok(securityLines.join("").includes("ACCESS_DENIED"));
+  } finally {
+    await running?.close();
+    db.close();
+    database.cleanup();
+  }
 });

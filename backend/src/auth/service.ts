@@ -15,25 +15,29 @@ import {
   verifyPassword,
 } from "./password.ts";
 import { assertId, assertPassword, assertRole, assertUsername } from "./validation.ts";
-import type { Role, SessionStore, SessionUser } from "./session.ts";
+import { LOGIN_ROLES, type LoginRole, type Role, type SessionStore, type SessionUser } from "./session.ts";
 import type { SecurityLogger } from "../security/securityLog.ts";
 
 export type UserDto = {
   id: number;
   username: string;
-  role: Role;
+  /** Role tersimpan apa adanya; baris usang dapat berada di luar Role yang dikenal. */
+  role: string;
   active: boolean;
+  /** Hanya hadir bila role tersimpan belum didukung runtime (mis. STOCK_CREW). */
+  roleSupported?: boolean;
 };
 
 export type CreateUserInput = {
   username: string;
   password: string;
-  role: Role;
+  /** Hanya peran aktif yang dapat dibuat; runtime assertRole tetap memeriksa payload. */
+  role: LoginRole;
 };
 
 export type UpdateUserInput = {
   active?: boolean;
-  role?: Role;
+  role?: LoginRole;
 };
 
 export type LoginResult = {
@@ -106,19 +110,26 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
     if (!row) {
       throw new NotFoundError("Akun tidak ditemukan.");
     }
-    if (row.role !== "ADMIN" && row.role !== "CASHIER") {
+    if (!LOGIN_ROLES.includes(row.role as LoginRole)) {
       throw new NotFoundError("Akun tidak ditemukan.");
     }
     return {
       id: Number(row.id),
       username: String(row.username),
-      role: row.role,
+      role: row.role as LoginRole,
       active: Number(row.active) === 1,
     };
   }
 
-  function toDto(user: { id: number; username: string; role: Role; active: boolean }): UserDto {
-    return { id: user.id, username: user.username, role: user.role, active: user.active };
+  function toDto(user: { id: number; username: string; role: string; active: boolean }): UserDto {
+    const supported = LOGIN_ROLES.includes(user.role as LoginRole);
+    return {
+      id: user.id,
+      username: user.username,
+      role: user.role,
+      active: user.active,
+      ...(supported ? {} : { roleSupported: false }),
+    };
   }
 
   return {
@@ -190,13 +201,26 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
         throw new InvalidCredentialsError();
       }
 
+      // V2-WP-015: peran yang belum diaktifkan (mis. STOCK_CREW) tidak boleh
+      // membentuk sesi, walau baris akun ada. Jangan memetakan peran asing ke
+      // CASHIER — itu eskalasi hak. Pesan tetap generik (AC-01.02).
+      if (!LOGIN_ROLES.includes(row.role as LoginRole)) {
+        deps.securityLog.log({
+          action: "LOGIN_FAILED",
+          username,
+          userId: Number(row.id),
+          result: "FAILED",
+        });
+        throw new InvalidCredentialsError();
+      }
+      const role: LoginRole = row.role as LoginRole;
       const session = deps.sessions.create(Number(row.id));
       return {
         token: session.token,
         user: {
           id: Number(row.id),
           username: String(row.username),
-          role: row.role === "ADMIN" ? "ADMIN" : "CASHIER",
+          role,
           active: true,
         },
       };
@@ -271,11 +295,13 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
       const rows = db
         .prepare("SELECT id, username, role, active FROM users ORDER BY username COLLATE NOCASE")
         .all() as Array<{ id: number; username: string; role: string; active: number }>;
+      // Jangan menyembunyikan peran tersimpan yang belum didukung runtime,
+      // dan jangan menampilkannya seolah-olah CASHIER.
       return rows.map((row) =>
         toDto({
           id: Number(row.id),
           username: String(row.username),
-          role: row.role === "ADMIN" ? "ADMIN" : "CASHIER",
+          role: String(row.role),
           active: Number(row.active) === 1,
         }),
       );

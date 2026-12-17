@@ -5,7 +5,7 @@ import path from "node:path";
 import { backupRootFor, createBackup, verifyBackup, restoreBackupToTestCopy, InvalidBackupError } from "../backup/service.ts";
 import type { AuthService } from "../auth/service.ts";
 import { AuthError, InvalidCredentialsError, ValidationError } from "../auth/errors.ts";
-import type { Role, SessionStore, SessionUser } from "../auth/session.ts";
+import { LOGIN_ROLES, type LoginRole, type Role, type SessionStore, type SessionUser } from "../auth/session.ts";
 import { CatalogError } from "../catalog/errors.ts";
 import type { CatalogService } from "../catalog/service.ts";
 import type {
@@ -77,6 +77,15 @@ export type HttpAppOptions = {
   now?: () => number;
   maxBodyBytes?: number;
 };
+
+/**
+ * V2-WP-015 — pemeriksaan peran global, terpisah dari izin per route.
+ * STOCK_CREW adalah identifier yang dikenal aplikasi, tetapi bukan peran aktif;
+ * meskipun suatu route kelak mencantumkannya, guard global tetap menolak.
+ */
+export function isRoleGloballyAllowed(role: Role): boolean {
+  return LOGIN_ROLES.includes(role as LoginRole);
+}
 
 type RequestContext = {
   requestId: string;
@@ -1007,7 +1016,12 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
           });
           return;
         }
-        if (!route.roles.includes(actor.role)) {
+        // V2-WP-015: selain ADMIN/CASHIER (termasuk STOCK_CREW, SYSTEM_ADMIN,
+        // atau peran hasil payload) tidak ada izin aktif. Default deny.
+        if (
+          !isRoleGloballyAllowed(actor.role) ||
+          !route.roles.includes(actor.role)
+        ) {
           securityLog.log({
             action: "ACCESS_DENIED",
             requestId,
