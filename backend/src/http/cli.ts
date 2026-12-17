@@ -254,6 +254,9 @@ async function main(argv: string[]): Promise<number> {
     };
     process.on("SIGINT", shutdown);
     process.on("SIGTERM", shutdown);
+    process.on("message", (message: unknown) => {
+      if (message && typeof message === "object" && (message as { type?: unknown }).type === "pos:shutdown") shutdown();
+    });
     return 0;
   } catch (error) {
     db.close();

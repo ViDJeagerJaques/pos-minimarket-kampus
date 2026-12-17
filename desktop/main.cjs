@@ -69,6 +69,7 @@ let startupWindow = null;
 let closeGuardActive = false;
 let quitting = false;
 let closeDecisionResolve = null;
+let closeAttempt = 0;
 
 /** Minta renderer memeriksa draft/form/operasi, lalu balas keputusan. */
 function askRendererClose() {
@@ -76,8 +77,9 @@ function askRendererClose() {
   if (closeDecisionResolve) return Promise.resolve({ allow: false });
   return new Promise((resolve) => {
     let settled = false;
+    const attempt = ++closeAttempt;
     const finish = (decision) => {
-      if (settled) return;
+      if (settled || closeAttempt !== attempt) return;
       settled = true;
       closeDecisionResolve = null;
       clearTimeout(timer);
@@ -86,33 +88,36 @@ function askRendererClose() {
         : { allow: false, reason: "Keputusan renderer tidak valid." });
     };
     closeDecisionResolve = finish;
-    const timer = setTimeout(() => finish({ allow: false, reason: "Renderer tidak merespons." }), 15_000);
+    const timer = setTimeout(() => {
+      try { mainWindow.webContents.send("pos:close-expired"); } catch {}
+      finish({ allow: false, reason: "Renderer tidak merespons." });
+    }, 15_000);
     try {
-      mainWindow.webContents.send("pos:request-close");
+      mainWindow.webContents.send("pos:request-close", attempt);
     } catch {
       finish({ allow: false, reason: "Renderer tidak dapat dihubungi." });
     }
   });
 }
 
-/** Kirim SIGTERM (drain) ke backend; paksa hanya batas waktu habis. */
 function shutdownBackend() {
   const child = backend;
   if (!child || child.exitCode !== null) return Promise.resolve();
   return new Promise((resolve) => {
-    let settled = false;
     const finish = () => {
-      if (settled) return;
-      settled = true;
       clearTimeout(timer);
       resolve();
     };
     const timer = setTimeout(() => {
-      try { child.kill(); } catch { /* sudah keluar */ }
-      finish();
-    }, 30_000);
+      try { child.kill("SIGKILL"); } catch {}
+    }, 10_000);
     child.once("exit", finish);
-    try { child.kill("SIGTERM"); } catch { finish(); }
+    if (child.exitCode !== null) finish();
+    try {
+      child.send({ type: "pos:shutdown" });
+    } catch {
+      try { child.kill("SIGKILL"); } catch {}
+    }
   });
 }
 
@@ -125,9 +130,9 @@ async function guardedQuit() {
       process.stdout.write(`POS_CLOSE guard_menolak=${decision.reason || "dicegah renderer"}\n`);
       return;
     }
-    quitting = true;
     process.stdout.write("POS_CLOSE guard_diizinkan\n");
     await shutdownBackend();
+    quitting = true;
   } finally {
     closeGuardActive = false;
   }
@@ -263,7 +268,7 @@ function startBackend() {
     backend = spawn(
       NODE_BIN,
       [path.join(ROOT, "backend", "src", "http", "cli.ts"), "serve", "--port", String(app.isPackaged ? config.apiPort : API_PORT), "--static-dir", FRONTEND_DIST],
-      { cwd: path.join(ROOT, "backend"), env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
+      { cwd: path.join(ROOT, "backend"), env, windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"] },
     );
     // BUG-126: buffer sampai newline lengkap; potongan stream tidak boleh
     // dianggap sebagai baris output backend.
@@ -512,7 +517,8 @@ ipcMain.handle("pos:retry-startup", async () => {
 });
 ipcMain.handle("pos:close-decision", (event, decision) => {
   if (!mainWindow || event.sender !== mainWindow.webContents) return false;
-  if (closeDecisionResolve) closeDecisionResolve(decision);
+  if (!closeDecisionResolve || !decision || decision.attempt !== closeAttempt) return false;
+  closeDecisionResolve(decision);
   return true;
 });
 ipcMain.handle("pos:exit-app", () => {

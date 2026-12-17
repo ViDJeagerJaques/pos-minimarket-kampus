@@ -35,10 +35,37 @@ export function hasPendingClose(userId: number): boolean {
 export function hasCheckoutRecovery(userId: number): boolean {
   if (!Number.isSafeInteger(userId) || userId <= 0) return false;
   try {
-    const prefix = `pos.checkout.recovery.${userId}`;
+    const base = `pos.checkout.recovery.${userId}`;
     return Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
-      .some((key) => key !== null && key.startsWith(prefix));
+      .some((key) => key !== null && (key === base || key.startsWith(`${base}.`)));
   } catch {
     return true; // fail-closed: status tidak dapat dipastikan.
   }
+}
+
+export function saveReceivingRecovery(userId: number, receiptKey: string, payload: unknown): void {
+  if (!Number.isSafeInteger(userId) || userId <= 0 || !receiptKey) return;
+  try {
+    localStorage.setItem(`pos.receiving.recovery.${userId}`, JSON.stringify({ receiptKey, payload }));
+  } catch {}
+}
+
+export function loadReceivingRecovery(userId: number): { receiptKey: string; payload: unknown } | null {
+  if (!Number.isSafeInteger(userId) || userId <= 0) return null;
+  try {
+    const raw = localStorage.getItem(`pos.receiving.recovery.${userId}`);
+    if (!raw) return null;
+    const value: unknown = JSON.parse(raw);
+    if (!value || typeof value !== "object") return null;
+    const record = value as { receiptKey?: unknown; payload?: unknown };
+    if (typeof record.receiptKey !== "string" || !record.receiptKey || !record.payload || typeof record.payload !== "object") return null;
+    return { receiptKey: record.receiptKey, payload: record.payload };
+  } catch {
+    return null;
+  }
+}
+
+export function clearReceivingRecovery(userId: number): void {
+  if (!Number.isSafeInteger(userId) || userId <= 0) return;
+  try { localStorage.removeItem(`pos.receiving.recovery.${userId}`); } catch {}
 }
