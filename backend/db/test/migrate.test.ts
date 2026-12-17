@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -34,11 +34,12 @@ test("migrasi dari database kosong membuat skema terbaru dan lulus integrity che
   const database = createTempDatabase();
   try {
     const result = migrateFresh(database);
-    assert.equal(result.schemaVersion, 4);
-    assert.deepEqual(result.appliedVersions, [1, 2, 3, 4]);
+    assert.equal(result.schemaVersion, 5);
+    assert.deepEqual(result.appliedVersions, [1, 2, 3, 4, 5]);
     assert.equal(result.integrity.integrity, "ok");
     assert.equal(result.integrity.foreignKeyViolations, 0);
     assert.ok(result.tables.includes("users"));
+    assert.ok(result.tables.includes("emergency_recovery_tokens"));
     assert.ok(result.tables.includes("sales"));
     assert.ok(result.tables.includes("checkout_attempt_quotes"));
     assert.ok(result.tables.includes("inventory_movements"));
@@ -46,13 +47,13 @@ test("migrasi dari database kosong membuat skema terbaru dan lulus integrity che
     assert.deepEqual(result.views, ["stock_balances"]);
 
     const report = inspectDatabase(database.dbPath);
-    assert.equal(report.userVersion, 4);
+    assert.equal(report.userVersion, 5);
     assert.equal(report.foreignKeysOn, true);
     assert.equal(report.journalMode, "wal");
     assert.equal(report.synchronous, 2);
     assert.deepEqual(
       report.appliedMigrations.map((row) => row.version),
-      [1, 2, 3, 4],
+      [1, 2, 3, 4, 5],
     );
   } finally {
     database.cleanup();
@@ -68,8 +69,8 @@ test("migrasi kedua tidak menggandakan tabel, indeks, maupun baris metadata", ()
     const after = schemaSignature(database.dbPath);
 
     assert.deepEqual(second.appliedVersions, []);
-    assert.deepEqual(second.skippedVersions, [1, 2, 3, 4]);
-    assert.equal(second.schemaVersion, 4);
+    assert.deepEqual(second.skippedVersions, [1, 2, 3, 4, 5]);
+    assert.equal(second.schemaVersion, 5);
     assert.equal(before, after);
     assert.equal(second.integrity.integrity, "ok");
   } finally {
@@ -149,7 +150,7 @@ test("migrasi baru pada database berisi data membuat cadangan pramigrasi yang va
     db.close();
 
     writeFileSync(
-      path.join(migrationsDir, "0005_tabel_uji.sql"),
+      path.join(migrationsDir, "0006_tabel_uji.sql"),
       "CREATE TABLE tabel_uji_cadangan (id INTEGER PRIMARY KEY) STRICT;\n",
       "utf8",
     );
@@ -160,14 +161,84 @@ test("migrasi baru pada database berisi data membuat cadangan pramigrasi yang va
       now: () => 1_762_992_000_000,
     });
 
-    assert.deepEqual(result.appliedVersions, [5]);
+    assert.deepEqual(result.appliedVersions, [6]);
     assert.ok(result.backupPath);
-    assert.equal(result.schemaVersion, 5);
+    assert.equal(result.schemaVersion, 6);
     assert.ok(existsSync(result.backupPath));
     const backup = inspectBackup(result.backupPath);
     assert.equal(backup.integrity, "ok");
     assert.equal(backup.foreignKeyViolations, 0);
-    assert.equal(backup.userVersion, 4);
+    assert.equal(backup.userVersion, 5);
+  } finally {
+    database.cleanup();
+  }
+});
+
+test("NEG-01 migrasi 0005: rebuild tabel users mempertahankan data lama dan foreign key aktif", () => {
+  const database = createTempDatabase();
+  const migrationsDir = path.join(database.dir, "migrations-0004");
+  try {
+    copyMigrations(migrationsDir);
+    // Hapus 0005 sementara untuk mensimulasikan database existing pada versi 4.
+    const allFiles = readdirSync(migrationsDir);
+    for (const f of allFiles) {
+      if (f.startsWith("0005_")) {
+        rmSync(path.join(migrationsDir, f));
+      }
+    }
+    runMigrations({ dbPath: database.dbPath, migrationsDir, backup: "off" });
+    const db = openDatabase(database.dbPath);
+    db.prepare(
+      `INSERT INTO users (id, username, password_hash, role, active, created_at_ms)
+       VALUES (1, 'admin.lama', 'fixture$hash', 'ADMIN', 1, 100)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO sessions (token_digest, user_id, expires_at_ms)
+       VALUES (zeroblob(32), 1, 9999999999)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO audit_log (actor_id, action, entity_type, entity_id, details, created_at_ms)
+       VALUES (1, 'ACCOUNT_CREATED', 'users', '1', '{}', 100)`,
+    ).run();
+    db.close();
+
+    // Terapkan migrasi 0005 dari repository.
+    const result = runMigrations({ dbPath: database.dbPath, backup: "auto" });
+    assert.deepEqual(result.appliedVersions, [5]);
+    assert.equal(result.integrity.integrity, "ok");
+    assert.equal(result.integrity.foreignKeyViolations, 0);
+
+    const checkDb = openDatabase(database.dbPath);
+    try {
+      const user = checkDb.prepare("SELECT username, role FROM users WHERE id = 1").get() as {
+        username: string;
+        role: string;
+      };
+      assert.deepEqual({ ...user }, { username: "admin.lama", role: "ADMIN" });
+      const sess = checkDb.prepare("SELECT COUNT(*) AS total FROM sessions WHERE user_id = 1").get() as {
+        total: number;
+      };
+      assert.equal(sess.total, 1);
+      const aud = checkDb.prepare("SELECT COUNT(*) AS total FROM audit_log WHERE actor_id = 1").get() as {
+        total: number;
+      };
+      assert.equal(aud.total, 1);
+      // Verifikasi role baru kini diterima oleh skema 0005.
+      checkDb
+        .prepare(
+          `INSERT INTO users (id, username, password_hash, role, active, created_at_ms)
+           VALUES (2, 'sys.baru', 'fixture$hash', 'SYSTEM_ADMIN', 1, 200)`,
+        )
+        .run();
+      checkDb
+        .prepare(
+          `INSERT INTO users (id, username, password_hash, role, active, created_at_ms)
+           VALUES (3, 'kru.baru', 'fixture$hash', 'STOCK_CREW', 1, 200)`,
+        )
+        .run();
+    } finally {
+      checkDb.close();
+    }
   } finally {
     database.cleanup();
   }

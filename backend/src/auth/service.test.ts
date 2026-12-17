@@ -22,7 +22,7 @@ import {
 import { hashPassword } from "./password.ts";
 import { assertRole } from "./validation.ts";
 import { LOGIN_ROLES } from "./session.ts";
-import { bootstrapFirstAdmin } from "./bootstrap.ts";
+import { bootstrapFirstAdmin, issueOfflineRecoveryToken } from "./bootstrap.ts";
 import { createAuthService } from "./service.ts";
 import { createSessionStore, type Role, type SessionStore, type SessionUser } from "./session.ts";
 import { createSecurityLogger } from "../security/securityLog.ts";
@@ -809,5 +809,89 @@ test("V2-TASK-029: daftar akun ADMIN mengeluarkan role belum didukung dari DTO s
   } finally {
     db.close();
     database.cleanup();
+  }
+});
+
+test("V2-WP-058-S2 / NEG-02: emergency_recovery_tokens offline membuka ADMIN terkunci dan menolak replay/expired/revoked", () => {
+  const ctx = setup();
+  let currentNow = FIXED_NOW;
+  try {
+    const sysPassword = makeRuntimePassword("sys");
+    ctx.db
+      .prepare(
+        `INSERT INTO users (id, username, password_hash, role, active, created_at_ms)
+         VALUES (50, 'sys.admin', ?, 'SYSTEM_ADMIN', 1, ?)`,
+      )
+      .run(hashPassword(sysPassword), FIXED_NOW);
+    // Kunci akun ADMIN sehingga tidak bisa login.
+    ctx.db.prepare("UPDATE users SET active = 0 WHERE id = ?").run(ctx.admin.userId);
+
+    const sessions = createSessionStore(ctx.db, { secret: makeRuntimeSecret(), ttlMs: 60_000, now: () => currentNow });
+    const auth = createAuthService(ctx.db, {
+      sessions,
+      securityLog: createSecurityLogger({ sink: (line) => ctx.securityLines.push(line), now: () => currentNow }),
+      now: () => currentNow,
+    });
+
+    const sysLogin = auth.login({ username: "sys.admin", password: sysPassword });
+    assert.equal(sysLogin.user.role, "SYSTEM_ADMIN");
+    const sysActor: SessionUser = { userId: sysLogin.user.id, username: sysLogin.user.username, role: "SYSTEM_ADMIN" };
+
+    // Terbitkan token darurat untuk ADMIN terkunci dan pastikan token plaintext tidak disimpan di DB/audit.
+    const issued = auth.issueRecoveryToken(sysActor, { targetUserId: ctx.admin.userId, ttlMs: 120_000 });
+    const storedRow = ctx.db
+      .prepare("SELECT token_hash, consumed_at_ms, revoked_at_ms FROM emergency_recovery_tokens WHERE id = ?")
+      .get(issued.tokenId) as { token_hash: Uint8Array; consumed_at_ms: number | null; revoked_at_ms: number | null };
+    assert.equal(storedRow.token_hash.byteLength, 32);
+    assert.equal(storedRow.consumed_at_ms, null);
+    assert.equal(storedRow.revoked_at_ms, null);
+
+    // Pakai token secara offline untuk membuka kembali akun ADMIN dengan sandi baru.
+    const recoveredPassword = makeRuntimePassword("recovered");
+    const consumed = auth.consumeRecoveryToken({ token: issued.token, newPassword: recoveredPassword });
+    assert.equal(consumed.recovered, true);
+    assert.equal(consumed.userId, ctx.admin.userId);
+
+    // ADMIN kini aktif kembali dan dapat login memakai sandi baru.
+    const adminLogin = auth.login({ username: ctx.admin.username, password: recoveredPassword });
+    assert.equal(adminLogin.user.role, "ADMIN");
+
+    // NEG-02: replay token yang sudah dipakai wajib ditolak.
+    assert.throws(
+      () => auth.consumeRecoveryToken({ token: issued.token, newPassword: makeRuntimePassword("replay") }),
+      InvalidCredentialsError,
+    );
+
+    // NEG-02: token kedaluwarsa wajib ditolak.
+    const expiring = issueOfflineRecoveryToken(ctx.db, {
+      targetUserId: ctx.admin.userId,
+      ttlMs: 60_000,
+      nowMs: currentNow,
+    });
+    currentNow += 61_000;
+    assert.throws(
+      () => auth.consumeRecoveryToken({ token: expiring.token, newPassword: makeRuntimePassword("expired") }),
+      InvalidCredentialsError,
+    );
+
+    // NEG-02: token yang dicabut wajib ditolak.
+    const revocable = auth.issueRecoveryToken(sysActor, { targetUserId: ctx.admin.userId, ttlMs: 120_000 });
+    assert.deepEqual(auth.revokeRecoveryToken(sysActor, revocable.tokenId), { revoked: true });
+    assert.throws(
+      () => auth.consumeRecoveryToken({ token: revocable.token, newPassword: makeRuntimePassword("revoked") }),
+      InvalidCredentialsError,
+    );
+
+    // Pastikan tidak ada token plaintext yang bocor ke audit_log.
+    const auditText = JSON.stringify(
+      ctx.db.prepare("SELECT action, details FROM audit_log").all(),
+    );
+    assert.equal(auditText.includes(issued.token), false);
+    assert.ok(auditText.includes("EMERGENCY_RECOVERY_ISSUED"));
+    assert.ok(auditText.includes("EMERGENCY_RECOVERY_CONSUMED"));
+    assert.ok(auditText.includes("EMERGENCY_RECOVERY_REVOKED"));
+  } finally {
+    ctx.db.close();
+    ctx.database.cleanup();
   }
 });

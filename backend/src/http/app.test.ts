@@ -1057,8 +1057,10 @@ test("V2-WP-015: global role check menolak STOCK_CREW meski route mengizinkan at
   // Route authenticated tanpa daftar role (roles: null, authenticated: true) tetap wajib melewati guard global.
   assert.equal(authorizeRoute(null, { roles: null, authenticated: true }), "AUTH_REQUIRED");
   assert.equal(authorizeRoute({ role: "STOCK_CREW" }, { roles: null, authenticated: true }), "FORBIDDEN");
-  assert.equal(authorizeRoute({ role: "SYSTEM_ADMIN" as "ADMIN" }, { roles: null, authenticated: true }), "FORBIDDEN");
+  assert.equal(authorizeRoute({ role: "MANAGER" as "ADMIN" }, { roles: null, authenticated: true }), "FORBIDDEN");
   assert.equal(authorizeRoute({ role: "CASHIER" }, { roles: null, authenticated: true }), "ALLOW");
+  // SYSTEM_ADMIN aktif untuk pemulihan, tetapi ditolak pada route bisnis.
+  assert.equal(authorizeRoute({ role: "SYSTEM_ADMIN" }, { roles: ["ADMIN", "CASHIER"] }), "FORBIDDEN");
 
   // Kontrol: peran aktif yang diizinkan route tetap lolos.
   assert.equal(authorizeRoute({ role: "CASHIER" }, { roles: ["CASHIER"] }), "ALLOW");
@@ -1191,6 +1193,127 @@ test("NEG-02: STOCK_CREW/SYSTEM_ADMIN ditolak 403 pada endpoint kasir/uang/stok 
       )
       .get();
     assert.deepEqual(preparedAttemptAfter, preparedAttemptBefore, "checkout_attempts yang sudah disiapkan tidak boleh berubah");
+    assert.ok(securityLines.join("").includes("ACCESS_DENIED"));
+  } finally {
+    await running?.close();
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-WP-058 NEG-01 / AUTH-V2-18/19: SYSTEM_ADMIN hanya health/backup/recovery dan wajib 403 pada uang/stok/bisnis", async () => {
+  const { database, db } = createDatabase();
+  const now = () => FIXED_NOW;
+  const sysPassword = makeRuntimePassword("syshttp");
+  db.prepare(
+    `INSERT INTO users (id, username, password_hash, role, active, created_at_ms)
+     VALUES (50, 'sys.http', ?, 'SYSTEM_ADMIN', 1, ?)`,
+  ).run(hashPassword(sysPassword), FIXED_NOW);
+  db.prepare("INSERT INTO categories (id, name) VALUES (1, 'Kategori WP58')").run();
+  db.prepare(
+    "INSERT INTO products (id, category_id, sku, name, price_rp, active) VALUES (1, 1, 'WP58-001', 'Produk WP58', 5000, 1)",
+  ).run();
+  db.prepare(
+    `INSERT INTO inventory_movements (product_id, kind, delta, opening_batch_ref, actor_id, created_at_ms)
+     VALUES (1, 'OPENING', 10, 'wp58-open', 1, ?)`,
+  ).run(FIXED_NOW);
+
+  const sessions = createSessionStore(db, { secret: makeRuntimeSecret(), ttlMs: 60_000, now });
+  const securityLines: string[] = [];
+  const securityLog = createSecurityLogger({ sink: (line) => securityLines.push(line), now });
+  const auth = createAuthService(db, { sessions, securityLog, now });
+  const env = {
+    ...process.env,
+    POS_DB_PATH: database.dbPath,
+    POS_BACKUP_DIR: path.join(database.dir, "backups"),
+    POS_RESTORE_TEST_DIR: path.join(database.dir, "restore-test"),
+  };
+
+  let running: RunningServer | undefined;
+  try {
+    running = await startHttpServer({
+      auth,
+      sessions,
+      securityLog,
+      backupDbPath: database.dbPath,
+      backupEnv: env,
+      catalog: createCatalogService(db, { now }),
+      receiving: createReceivingService(db),
+      checkout: createCheckoutService(db),
+      shift: createShiftService(db),
+      now,
+      port: 0,
+    });
+    const base = running.url;
+    const sysLogin = await login(base, "sys.http", sysPassword);
+    assert.equal(sysLogin.status, 200);
+    const sysToken = (sysLogin.json as { data: { token: string } }).data.token;
+
+    // 1. SYSTEM_ADMIN boleh mengakses GET /system/health & GET/POST /backups.
+    const health = await call(base, "/system/health", { method: "GET", token: sysToken });
+    assert.equal(health.status, 200);
+    assert.equal((health.json as { data: { status: string; offlineReady: boolean } }).data.status, "ok");
+    assert.equal((health.json as { data: { offlineReady: boolean } }).data.offlineReady, true);
+
+    const backup = await call(base, "/backups", { method: "POST", token: sysToken, payload: JSON.stringify({}) });
+    assert.equal(backup.status, 200);
+
+    // 2. NEG-01 (AUTH-V2-18/19): SYSTEM_ADMIN ditolak 403 pada semua endpoint uang/stok/bisnis.
+    const tables = ["sales", "payments", "inventory_movements", "checkout_attempts", "shifts", "users"];
+    const before = Object.fromEntries(tables.map((t) => [t, countRows(db, t)]));
+    for (const attempt of [
+      { method: "GET", path: "/products" },
+      { method: "GET", path: "/users" },
+      { method: "POST", path: "/shifts/open", payload: JSON.stringify({ openingCashRp: 50_000 }) },
+      {
+        method: "POST",
+        path: "/goods-receipts",
+        payload: JSON.stringify({ receiptKey: "sys-rcv", supplierId: 1, items: [{ productId: 1, quantity: 2 }] }),
+      },
+      {
+        method: "POST",
+        path: "/checkouts/prepare",
+        payload: JSON.stringify({
+          attemptKey: "sys-co",
+          shiftId: 1,
+          items: [{ productId: 1, quantity: 1 }],
+          payment: { method: "CASH" },
+        }),
+      },
+    ]) {
+      const res = await call(base, attempt.path, { method: attempt.method, token: sysToken, payload: attempt.payload });
+      assert.equal(res.status, 403, `SYSTEM_ADMIN ${attempt.path} wajib 403`);
+    }
+    for (const table of tables) {
+      assert.equal(countRows(db, table), before[table], `${table} tidak boleh berubah`);
+    }
+
+    // 3. Emergency recovery end-to-end via HTTP offline: kunci ADMIN -> issue -> consume -> login baru -> replay 401.
+    db.prepare("UPDATE users SET active = 0 WHERE id = 1").run();
+    const issued = await call(base, "/system/recovery-tokens", {
+      method: "POST",
+      token: sysToken,
+      payload: JSON.stringify({ targetUserId: 1, ttlMs: 120_000 }),
+    });
+    assert.equal(issued.status, 201);
+    const rawToken = (issued.json as { data: { token: string } }).data.token;
+
+    const newAdminPassword = makeRuntimePassword("adminrec");
+    const consumed = await call(base, "/auth/recovery/consume", {
+      method: "POST",
+      payload: JSON.stringify({ token: rawToken, newPassword: newAdminPassword }),
+    });
+    assert.equal(consumed.status, 200);
+    assert.equal((consumed.json as { data: { recovered: boolean } }).data.recovered, true);
+
+    const adminLogin = await login(base, "admin.http", newAdminPassword);
+    assert.equal(adminLogin.status, 200);
+
+    const replay = await call(base, "/auth/recovery/consume", {
+      method: "POST",
+      payload: JSON.stringify({ token: rawToken, newPassword: makeRuntimePassword("replay") }),
+    });
+    assert.equal(replay.status, 401);
     assert.ok(securityLines.join("").includes("ACCESS_DENIED"));
   } finally {
     await running?.close();

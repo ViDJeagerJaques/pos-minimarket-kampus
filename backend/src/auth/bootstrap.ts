@@ -1,6 +1,7 @@
+import { createHash, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { writeAuthAudit } from "./audit.ts";
-import { ConflictError } from "./errors.ts";
+import { ConflictError, NotFoundError, ValidationError } from "./errors.ts";
 import { hashPassword } from "./password.ts";
 import type { UserDto } from "./service.ts";
 import { assertPassword, assertUsername } from "./validation.ts";
@@ -123,4 +124,65 @@ export function bootstrapFirstAdmin(
     }
     throw error;
   }
+}
+
+const DEFAULT_RECOVERY_TTL_MS = 15 * 60_000;
+const MIN_RECOVERY_TTL_MS = 60_000;
+const MAX_RECOVERY_TTL_MS = 60 * 60_000;
+
+export type IssuedRecoveryToken = {
+  tokenId: number;
+  token: string;
+  targetUserId: number;
+  expiresAtMs: number;
+};
+
+/**
+ * Menerbitkan emergency_recovery_tokens secara offline (hanya hash SHA-256 yang
+ * disimpan di SQLite, sekali pakai, kedaluwarsa singkat, teraudit).
+ */
+export function issueOfflineRecoveryToken(
+  db: DatabaseSync,
+  input: { targetUserId: number; issuedBy?: number | null; ttlMs?: number; nowMs?: number },
+): IssuedRecoveryToken {
+  const nowMs = input.nowMs ?? Date.now();
+  const ttlMs = input.ttlMs ?? DEFAULT_RECOVERY_TTL_MS;
+  if (!Number.isSafeInteger(ttlMs) || ttlMs < MIN_RECOVERY_TTL_MS || ttlMs > MAX_RECOVERY_TTL_MS) {
+    throw new ValidationError(
+      `ttlMs harus antara ${MIN_RECOVERY_TTL_MS} dan ${MAX_RECOVERY_TTL_MS} ms.`,
+      "ttlMs",
+    );
+  }
+  const target = db
+    .prepare("SELECT id, username, role FROM users WHERE id = ?")
+    .get(input.targetUserId) as { id: number; username: string; role: string } | undefined;
+  if (!target || target.role !== "ADMIN") {
+    throw new NotFoundError("Akun ADMIN target tidak ditemukan.");
+  }
+  const token = randomBytes(32).toString("base64url");
+  const tokenHash = createHash("sha256").update(token).digest();
+  const expiresAtMs = nowMs + ttlMs;
+  const auditActorId = input.issuedBy ?? target.id;
+
+  const result = db
+    .prepare(
+      `INSERT INTO emergency_recovery_tokens
+         (token_hash, target_user_id, issued_by, expires_at_ms, created_at_ms)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    .run(tokenHash, target.id, input.issuedBy ?? null, expiresAtMs, nowMs);
+  const tokenId = Number(result.lastInsertRowid);
+  writeAuthAudit(db, {
+    actorId: auditActorId,
+    action: "EMERGENCY_RECOVERY_ISSUED",
+    entityType: "emergency_recovery_tokens",
+    entityId: tokenId,
+    details: {
+      targetUserId: target.id,
+      issuedBy: input.issuedBy ?? null,
+      expiresAtMs,
+    },
+    nowMs,
+  });
+  return { tokenId, token, targetUserId: target.id, expiresAtMs };
 }

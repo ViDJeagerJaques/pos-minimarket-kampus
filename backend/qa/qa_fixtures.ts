@@ -323,7 +323,7 @@ function assertExistingDbIsNotOperational(dbPath: string): void {
  * bukan sekadar status "test passed".
  */
 export const EXPECTED_QA_SNAPSHOT = {
-  userVersion: 4,
+  userVersion: 5,
   counts: {
     users: 4,
     categories: 3,

@@ -8,12 +8,16 @@ import type { DatabaseSync } from "node:sqlite";
  */
 export const LOGIN_ROLES = ["ADMIN", "CASHIER"] as const;
 export type LoginRole = (typeof LOGIN_ROLES)[number];
-export type Role = LoginRole | "STOCK_CREW";
+export const SYSTEM_ROLES = ["SYSTEM_ADMIN"] as const;
+export type SystemRole = (typeof SYSTEM_ROLES)[number];
+export const ACTIVE_ROLES = ["ADMIN", "CASHIER", "SYSTEM_ADMIN"] as const;
+export type ActiveRole = (typeof ACTIVE_ROLES)[number];
+export type Role = ActiveRole | "STOCK_CREW";
 
 export type SessionUser = {
   userId: number;
   username: string;
-  role: LoginRole;
+  role: ActiveRole;
 };
 
 export type SessionStore = {
@@ -106,13 +110,21 @@ export function createSessionStore(db: DatabaseSync, deps: SessionStoreDeps): Se
         return null;
       }
       // Deny by default: hanya peran aktif yang boleh membentuk sesi.
-      if (!LOGIN_ROLES.includes(row.role as LoginRole)) {
+      // SYSTEM_ADMIN ditolak di produksi kecuali pengesahan tertulis BIZ-21 aktif.
+      if (!ACTIVE_ROLES.includes(row.role as ActiveRole)) {
+        return null;
+      }
+      if (
+        row.role === "SYSTEM_ADMIN" &&
+        process.env.NODE_ENV === "production" &&
+        process.env.POS_BIZ_21_APPROVED !== "1"
+      ) {
         return null;
       }
       return {
         userId: Number(row.user_id),
         username: String(row.username),
-        role: row.role as LoginRole,
+        role: row.role as ActiveRole,
       };
     },
 

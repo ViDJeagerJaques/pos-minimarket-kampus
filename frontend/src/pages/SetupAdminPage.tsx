@@ -8,6 +8,7 @@ interface SetupAdminPageProps {
   dataSource: PosDataSource;
   onCompleted: (username: string) => void;
   onAlreadyExists: () => void;
+  onRecoverAdmin?: (input: { token: string; newPassword: string }) => Promise<{ username: string }>;
 }
 
 const USERNAME_PATTERN = /^[A-Za-z0-9._-]+$/;
@@ -35,12 +36,17 @@ function validateSetup(username: string, password: string, confirmPassword: stri
  * Layar setup pertama kali (BUG-151): hanya tampil ketika database belum
  * memiliki akun sama sekali. Backend menolak bootstrap kedua dengan 409.
  */
-export function SetupAdminPage({ dataSource, onCompleted, onAlreadyExists }: SetupAdminPageProps) {
+export function SetupAdminPage({ dataSource, onCompleted, onAlreadyExists, onRecoverAdmin }: SetupAdminPageProps) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [recoveryMode, setRecoveryMode] = useState(false);
+  const [recoveryToken, setRecoveryToken] = useState("");
+  const [recoveryPassword, setRecoveryPassword] = useState("");
+  const [recoveryConfirm, setRecoveryConfirm] = useState("");
+  const [recoveryMessage, setRecoveryMessage] = useState<string | null>(null);
   const usernameRef = useRef<HTMLInputElement>(null);
   const submittingRef = useRef(false);
   const usernameId = useId();
@@ -94,6 +100,138 @@ export function SetupAdminPage({ dataSource, onCompleted, onAlreadyExists }: Set
       submittingRef.current = false;
       setIsSubmitting(false);
     }
+  }
+
+  async function handleRecoverySubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submittingRef.current) return;
+    if (recoveryToken.trim().length === 0) {
+      setError("Token pemulihan darurat wajib diisi.");
+      return;
+    }
+    if (recoveryPassword.length < PASSWORD_MIN_LENGTH || recoveryPassword.length > PASSWORD_MAX_LENGTH) {
+      setError(`Kata sandi baru harus ${PASSWORD_MIN_LENGTH}-${PASSWORD_MAX_LENGTH} karakter.`);
+      return;
+    }
+    if (recoveryPassword !== recoveryConfirm) {
+      setError("Konfirmasi kata sandi baru tidak cocok.");
+      return;
+    }
+
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    setError(null);
+    setRecoveryMessage(null);
+    try {
+      let recoveredUsername: string;
+      if (onRecoverAdmin) {
+        const res = await onRecoverAdmin({ token: recoveryToken.trim(), newPassword: recoveryPassword });
+        recoveredUsername = res.username;
+      } else {
+        const response = await fetch("/api/v1/auth/recovery/consume", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: recoveryToken.trim(), newPassword: recoveryPassword }),
+        });
+        const payload = (await response.json()) as { data?: { username?: string }; error?: { message?: string } };
+        if (!response.ok || !payload.data?.username) {
+          throw new Error(payload.error?.message ?? "Pemulihan akun admin gagal.");
+        }
+        recoveredUsername = payload.data.username;
+      }
+      setRecoveryToken("");
+      setRecoveryPassword("");
+      setRecoveryConfirm("");
+      setRecoveryMessage(`Akun ADMIN ${recoveredUsername} berhasil dipulihkan secara lokal.`);
+      onCompleted(recoveredUsername);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Pemulihan akun admin gagal.");
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  }
+
+  if (recoveryMode) {
+    return (
+      <div className="login">
+        <DemoBanner authMode={dataSource.authMode} />
+        <form
+          className="login__card panel"
+          onSubmit={handleRecoverySubmit}
+          aria-labelledby="recovery-admin-title"
+          aria-busy={isSubmitting}
+          noValidate
+        >
+          <h1 id="recovery-admin-title" className="login__title">
+            Pemulihan darurat akun ADMIN
+          </h1>
+          <p className="muted">
+            Gunakan token sekali pakai (`emergency_recovery_tokens`) secara offline untuk membuka akun ADMIN yang terkunci.
+          </p>
+          <label htmlFor="recovery-token" className="field-label">
+            Token pemulihan
+          </label>
+          <input
+            id="recovery-token"
+            className="input"
+            type="password"
+            autoComplete="off"
+            value={recoveryToken}
+            onChange={(event) => setRecoveryToken(event.target.value)}
+            required
+          />
+          <label htmlFor="recovery-password" className="field-label">
+            Kata sandi baru
+          </label>
+          <input
+            id="recovery-password"
+            className="input"
+            type="password"
+            autoComplete="new-password"
+            maxLength={PASSWORD_MAX_LENGTH}
+            value={recoveryPassword}
+            onChange={(event) => setRecoveryPassword(event.target.value)}
+            required
+          />
+          <label htmlFor="recovery-confirm" className="field-label">
+            Ulangi kata sandi baru
+          </label>
+          <input
+            id="recovery-confirm"
+            className="input"
+            type="password"
+            autoComplete="new-password"
+            maxLength={PASSWORD_MAX_LENGTH}
+            value={recoveryConfirm}
+            onChange={(event) => setRecoveryConfirm(event.target.value)}
+            required
+          />
+          {recoveryMessage && <p className="muted" role="status">{recoveryMessage}</p>}
+          {error && (
+            <p id={errorId} className="field-error" role="alert">
+              {error}
+            </p>
+          )}
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            <Button type="submit" disabled={isSubmitting}>
+              {isSubmitting ? "Memulihkan…" : "Pulihkan akun ADMIN"}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={isSubmitting}
+              onClick={() => {
+                setRecoveryMode(false);
+                setError(null);
+              }}
+            >
+              Kembali ke setup
+            </Button>
+          </div>
+        </form>
+      </div>
+    );
   }
 
   return (
@@ -167,6 +305,17 @@ export function SetupAdminPage({ dataSource, onCompleted, onAlreadyExists }: Set
         )}
         <Button type="submit" disabled={isSubmitting}>
           {isSubmitting ? "Menyimpan…" : "Buat akun admin"}
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={isSubmitting}
+          onClick={() => {
+            setRecoveryMode(true);
+            setError(null);
+          }}
+        >
+          Pulihkan akun admin (token darurat)
         </Button>
       </form>
     </div>
