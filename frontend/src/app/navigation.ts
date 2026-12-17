@@ -13,6 +13,7 @@ export type PageId =
   | "product-list"
   | "receiving"
   | "stock-adjustment"
+  | "inventory"
   | "reports"
   | "accounts"
   | "password"
@@ -32,6 +33,18 @@ export const NAV_BY_ROLE: Record<Role, readonly NavItem[]> = {
     { id: "history", label: "Riwayat/Struk" },
     { id: "shift", label: "Shift" },
     { id: "password", label: "Ganti Sandi" },
+  ],
+  /**
+   * SK target: ADMIN 8, CASHIER 5, STOCK_CREW 4 (AUTHORIZATION §5).
+   * Menu CASHIER untuk Member/Operasional masih tertahan scope dan tidak ditambahkan;
+   * 4 entri yang tersedia memakai PageId existing. Menu bukan otorisasi — backend tetap menolak.
+   */
+  STOCK_CREW: [
+    { id: "dashboard", label: "Dashboard", group: "Utama" },
+    { id: "products", label: "Barang/Stok", group: "Barang & Persediaan" },
+    { id: "receiving", label: "Penerimaan", group: "Barang & Persediaan" },
+    { id: "inventory", label: "Inventaris", group: "Barang & Persediaan" },
+    { id: "password", label: "Ganti Sandi", group: "Sistem" },
   ],
   ADMIN: [
     { id: "dashboard", label: "Dashboard", group: "Utama" },

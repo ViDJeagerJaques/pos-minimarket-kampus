@@ -43,7 +43,17 @@ type Status = { tone: StatusTone; text: string };
 
 const USERNAME_PATTERN = /^[A-Za-z0-9._-]+$/;
 const PASSWORD_MIN_LENGTH = 8;
-const ROLE_LABEL: Record<Role, string> = { ADMIN: "Admin", CASHIER: "Kasir" };
+const ROLE_LABEL: Record<Role, string> = {
+  ADMIN: "Admin",
+  CASHIER: "Kasir",
+  STOCK_CREW: "Kru Stok",
+};
+
+/** Role tersimpan yang belum didukung runtime ditampilkan apa adanya, bukan disamarkan. */
+function roleLabel(account: AccountSummary): string {
+  if (account.roleSupported === false) return `${ROLE_LABEL[account.role]} (belum aktif)`;
+  return ROLE_LABEL[account.role] ?? String(account.role);
+}
 
 function sortAccounts(accounts: AccountSummary[]): AccountSummary[] {
   return [...accounts].sort((left, right) =>
@@ -693,7 +703,14 @@ export function AccountsPage({
                               </span>
                             )}
                           </td>
-                          <td>{ROLE_LABEL[account.role]}</td>
+                          <td>
+                            {roleLabel(account)}
+                            {account.roleSupported === false && (
+                              <span className="chip chip--warning" style={{ marginLeft: "8px" }}>
+                                Peran belum tersedia
+                              </span>
+                            )}
+                          </td>
                           <td>
                             {account.active ? (
                               <span className="badge badge--ok">Aktif</span>

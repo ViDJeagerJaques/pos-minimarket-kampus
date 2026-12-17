@@ -108,11 +108,12 @@ function truncateToCodeUnits(text: string, maxUnits: number): string {
  */
 export function ProductsPage({
   dataSource,
-  currentUser: _currentUser,
+  currentUser,
   onSessionExpired,
   view = "all",
   onNavigateToCreate,
 }: ProductsPageProps) {
+  const isReadOnly = currentUser.role !== "ADMIN";
   const [categories, setCategories] = useState<CategorySummary[] | null>(null);
   const [suppliers, setSuppliers] = useState<SupplierSummary[] | null>(null);
   const [products, setProducts] = useState<CatalogProduct[] | null>(null);
@@ -687,11 +688,13 @@ export function ProductsPage({
           <p className="admin-header__subtitle">
             {isMasterView
               ? "Tambahkan produk master serta kelola data kategori, supplier, dan pencetakan tag harga rak."
-              : "Cari, periksa saldo stok terkini, dan kelola status maupun harga katalog barang terdaftar."}
+              : isReadOnly
+                ? "Cari dan periksa saldo stok serta detail katalog barang terdaftar (hanya lihat)."
+                : "Cari, periksa saldo stok terkini, dan kelola status maupun harga katalog barang terdaftar."}
           </p>
         </div>
 
-        {isCatalogView && onNavigateToCreate && (
+        {isCatalogView && !isReadOnly && onNavigateToCreate && (
           <div className="admin-header__actions">
             <Button type="button" variant="primary" onClick={onNavigateToCreate}>
               <IconPlus size={18} />
@@ -1342,7 +1345,7 @@ export function ProductsPage({
             </div>
           </div>
 
-          {edit && (
+          {!isReadOnly && edit && (
             <form className="admin-card product-form" style={{ margin: 0 }} onSubmit={handleSaveEdit} aria-label="Ubah produk">
               <div className="admin-card__header">
                 <div>
@@ -1713,7 +1716,7 @@ export function ProductsPage({
                         </th>
                         <th scope="col">Status</th>
                         <th scope="col">Barcode</th>
-                        <th scope="col">Aksi</th>
+                        {!isReadOnly && <th scope="col">Aksi</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -1749,38 +1752,40 @@ export function ProductsPage({
                               <span className="barcode-cell">{product.barcodes.join(", ")}</span>
                             )}
                           </td>
-                          <td>
-                            <div className="table-actions">
-                              <Button
-                                variant="secondary"
-                                aria-label={`Ubah ${product.sku}`}
-                                disabled={busyProductId !== null || isSubmitting}
-                                onClick={() =>
-                                  setEdit({
-                                    product,
-                                    name: product.name,
-                                    price: String(product.priceRp),
-                                    categoryId: String(product.categoryId),
-                                    newBarcode: "",
-                                  })
-                                }
-                              >
-                                <IconEdit size={14} />
-                                <span>Ubah</span>
-                              </Button>
-                              <Button
-                                variant={product.active ? "secondary" : "primary"}
-                                className={product.active ? "btn--outline-danger" : undefined}
-                                aria-label={`${product.active ? "Nonaktifkan" : "Aktifkan"} ${product.sku}`}
-                                disabled={busyProductId !== null || isSubmitting}
-                                onClick={() =>
-                                  setConfirmation({ kind: "toggle", product, nextActive: !product.active })
-                                }
-                              >
-                                {product.active ? "Nonaktifkan" : "Aktifkan"}
-                              </Button>
-                            </div>
-                          </td>
+                          {!isReadOnly && (
+                            <td>
+                              <div className="table-actions">
+                                <Button
+                                  variant="secondary"
+                                  aria-label={`Ubah ${product.sku}`}
+                                  disabled={busyProductId !== null || isSubmitting}
+                                  onClick={() =>
+                                    setEdit({
+                                      product,
+                                      name: product.name,
+                                      price: String(product.priceRp),
+                                      categoryId: String(product.categoryId),
+                                      newBarcode: "",
+                                    })
+                                  }
+                                >
+                                  <IconEdit size={14} />
+                                  <span>Ubah</span>
+                                </Button>
+                                <Button
+                                  variant={product.active ? "secondary" : "primary"}
+                                  className={product.active ? "btn--outline-danger" : undefined}
+                                  aria-label={`${product.active ? "Nonaktifkan" : "Aktifkan"} ${product.sku}`}
+                                  disabled={busyProductId !== null || isSubmitting}
+                                  onClick={() =>
+                                    setConfirmation({ kind: "toggle", product, nextActive: !product.active })
+                                  }
+                                >
+                                  {product.active ? "Nonaktifkan" : "Aktifkan"}
+                                </Button>
+                              </div>
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -1859,7 +1864,7 @@ export function ProductsPage({
           onCancel={() => setConfirmation(null)}
         />
       )}
-      {confirmation?.kind === "toggle" && (
+      {!isReadOnly && confirmation?.kind === "toggle" && (
         <ConfirmDialog
           title={confirmation.nextActive ? "Aktifkan produk?" : "Nonaktifkan produk?"}
           message={
@@ -1874,7 +1879,7 @@ export function ProductsPage({
           onCancel={() => setConfirmation(null)}
         />
       )}
-      {confirmation?.kind === "remove-barcode" && (
+      {!isReadOnly && confirmation?.kind === "remove-barcode" && (
         <ConfirmDialog
           title="Hapus barcode?"
           message={`Barcode "${confirmation.barcode}" akan dihapus dari ${confirmation.product.sku}. Barcode ini tidak lagi dapat dipakai untuk scan.`}

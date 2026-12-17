@@ -31,7 +31,11 @@ interface AppShellProps {
   children: ReactNode;
 }
 
-const ROLE_LABEL = { ADMIN: "Administrator", CASHIER: "Kasir" } as const;
+const ROLE_LABEL = {
+  ADMIN: "Administrator",
+  CASHIER: "Kasir",
+  STOCK_CREW: "Kru Stok",
+} as const;
 
 function renderAdminNavIcon(id: PageId) {
   switch (id) {
@@ -45,6 +49,8 @@ function renderAdminNavIcon(id: PageId) {
       return <IconPackageCheck size={20} />;
     case "stock-adjustment":
       return <IconSliders size={20} />;
+    case "inventory":
+      return <IconPackage size={20} />;
     case "reports":
       return <IconBarChart size={20} />;
     case "accounts":
@@ -82,7 +88,8 @@ export function AppShell({
   shiftActive,
   children,
 }: AppShellProps) {
-  if (user.role === "ADMIN") {
+  // Kru Stok memakai shell sidebar yang sama dengan ADMIN, tetapi hanya 4 menu.
+  if (user.role === "ADMIN" || user.role === "STOCK_CREW") {
     const groups: Array<{ group: NavGroup | null; items: NavItem[] }> = [];
     for (const item of navItems) {
       const groupKey = item.group ?? null;
@@ -103,7 +110,9 @@ export function AppShell({
             </span>
             <div className="admin-sidebar__brand-text">
               <span className="admin-sidebar__title">POS MINIMARKET</span>
-              <span className="admin-sidebar__subtitle">Administrator</span>
+              <span className="admin-sidebar__subtitle">
+                {user.role === "STOCK_CREW" ? "Kru Stok" : "Administrator"}
+              </span>
             </div>
           </div>
 

@@ -795,3 +795,48 @@ it("UI_UX_ADMIN §4.2 & §4.3: tidak menampilkan tombol Sinkronkan Spreadsheet d
   await user.click(screen.getByRole("tab", { name: /Tag Harga/ }));
   expect(screen.getByRole("button", { name: /Cetak \/ PDF Tag Harga/ })).toBeTruthy();
 });
+
+it("V2-WP-016: STOCK_CREW hanya lihat pada Barang/Stok tanpa Tambah Barang, Edit, edit barcode, atau toggle aktif", async () => {
+  const crew: SessionUser = {
+    userId: 3,
+    username: "kru.stok",
+    displayName: "Kru Stok",
+    role: "STOCK_CREW",
+  };
+  const source = Object.assign(createMockDataSource({ latencyMs: 0 }), {
+    listCategories: vi.fn(async () => [{ id: 1, name: "Minuman" }]),
+    listSuppliers: vi.fn(async () => [{ id: 1, name: "PT Segar" }]),
+    listCatalogProducts: vi.fn(async () => [
+      {
+        id: 1,
+        sku: "SKU-001",
+        name: "Air Mineral 600ml",
+        categoryId: 1,
+        categoryName: "Minuman",
+        priceRp: 3500,
+        active: true,
+        barcodes: ["8991234567890"],
+        stockOnHand: 24,
+      },
+    ]),
+  });
+
+  render(
+    <ProductsPage
+      dataSource={source}
+      currentUser={crew}
+      view="list"
+      onNavigateToCreate={vi.fn()}
+      onSessionExpired={vi.fn()}
+    />,
+  );
+
+  await screen.findByText("Air Mineral 600ml");
+  expect(screen.getByText("8991234567890")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Tambah Barang/i })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Ubah SKU-001/i })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Nonaktifkan SKU-001/i })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Aktifkan SKU-001/i })).toBeNull();
+  expect(screen.queryByRole("columnheader", { name: "Aksi" })).toBeNull();
+  expect(screen.queryByRole("form", { name: "Ubah produk" })).toBeNull();
+});

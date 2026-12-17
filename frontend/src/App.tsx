@@ -10,8 +10,10 @@ import { isUnresolvedReceipt, type ReceiptAttempt } from "./domain/receivingAtte
 import { clearReceivingRecovery, hasCheckoutRecovery, hasPendingClose, loadReceivingRecovery, saveReceivingRecovery } from "./domain/shiftCloseRecovery";
 import { AccountsPage } from "./pages/AccountsPage";
 import { CashierPage } from "./pages/CashierPage";
+import { CrewDashboardPage } from "./pages/CrewDashboardPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { ForbiddenPage } from "./pages/ForbiddenPage";
+import { InventoryViewPage } from "./pages/InventoryViewPage";
 import { LoginPage } from "./pages/LoginPage";
 import { SetupAdminPage } from "./pages/SetupAdminPage";
 import { StockAdjustmentPage } from "./pages/StockAdjustmentPage";
@@ -37,13 +39,14 @@ const PAGE_LABEL: Record<PageId, string> = {
   "product-list": "Daftar Barang",
   receiving: "Penerimaan",
   "stock-adjustment": "Koreksi Stok",
+  inventory: "Inventaris",
   reports: "Laporan",
   accounts: "Akun",
   password: "Ganti Sandi",
   backup: "Cadangan Data",
 };
 
-const ROLE_LABEL = { ADMIN: "Admin", CASHIER: "Kasir" } as const;
+const ROLE_LABEL = { ADMIN: "Admin", CASHIER: "Kasir", STOCK_CREW: "Kru Stok" } as const;
 
 function newDraftId(): string {
   return globalThis.crypto.randomUUID();
@@ -468,6 +471,9 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
   }
 
   function renderPage() {
+    if (activePage === "dashboard" && currentUser.role === "STOCK_CREW") {
+      return <CrewDashboardPage onNavigate={navigateTo} />;
+    }
     if (activePage === "dashboard") {
       return (
         <DashboardPage
@@ -571,6 +577,7 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
       );
     }
     if (activePage === "stock-adjustment") return <StockAdjustmentPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
+    if (activePage === "inventory") return <InventoryViewPage dataSource={dataSource} onSessionExpired={handleSessionExpired} />;
     return <BackupPage dataSource={dataSource} onSessionExpired={handleSessionExpired} />;
   }
 
