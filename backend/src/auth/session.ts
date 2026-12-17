@@ -1,12 +1,19 @@
 import { createHmac, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
-export type Role = "ADMIN" | "CASHIER";
+/**
+ * V2-WP-015 / AUTHORIZATION.md §3: STOCK_CREW adalah identifier yang dikenal,
+ * tetapi belum dapat login atau bertindak sampai matriks izin per operasi
+ * disahkan. Peran online Manajer/Owner bukan peran tabel users lokal.
+ */
+export const LOGIN_ROLES = ["ADMIN", "CASHIER"] as const;
+export type LoginRole = (typeof LOGIN_ROLES)[number];
+export type Role = LoginRole | "STOCK_CREW";
 
 export type SessionUser = {
   userId: number;
   username: string;
-  role: Role;
+  role: LoginRole;
 };
 
 export type SessionStore = {
@@ -98,13 +105,14 @@ export function createSessionStore(db: DatabaseSync, deps: SessionStoreDeps): Se
       if (Number(row.active) !== 1) {
         return null;
       }
-      if (row.role !== "ADMIN" && row.role !== "CASHIER") {
+      // Deny by default: hanya peran aktif yang boleh membentuk sesi.
+      if (!LOGIN_ROLES.includes(row.role as LoginRole)) {
         return null;
       }
       return {
         userId: Number(row.user_id),
         username: String(row.username),
-        role: row.role,
+        role: row.role as LoginRole,
       };
     },
 

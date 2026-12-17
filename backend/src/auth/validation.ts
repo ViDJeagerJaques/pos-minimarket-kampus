@@ -1,5 +1,6 @@
 import { ValidationError } from "./errors.ts";
 import { assertPasswordInput } from "./password.ts";
+import { LOGIN_ROLES, type LoginRole } from "./session.ts";
 
 const USERNAME_PATTERN = /^[A-Za-z0-9._-]+$/;
 
@@ -35,11 +36,15 @@ export function assertPassword(value: unknown, field = "password"): string {
   return value;
 }
 
-export function assertRole(value: unknown, field = "role"): "ADMIN" | "CASHIER" {
-  if (value !== "ADMIN" && value !== "CASHIER") {
+/**
+ * Hanya peran aktif yang boleh dibuat/diubah lewat API. STOCK_CREW dan peran
+ * lain tetap ditolak hingga migrasi dan matriks izin per operasi disahkan.
+ */
+export function assertRole(value: unknown, field = "role"): LoginRole {
+  if (!LOGIN_ROLES.includes(value as LoginRole)) {
     throw new ValidationError(`${field} harus ADMIN atau CASHIER.`, field);
   }
-  return value;
+  return value as LoginRole;
 }
 
 export function assertId(value: unknown, field: string): number {
