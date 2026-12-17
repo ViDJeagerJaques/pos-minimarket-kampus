@@ -81,6 +81,7 @@
 | `V2-WP-003` | Disposisi koordinator 2026-12-16: **Selesai** | Spreadsheet ROADMAP & TASK V2 mengalahkan catatan lama; laporan QA pada tab V2-WP-003. |
 | `V2-WP-053` | **`REVIEW`** (kandidat pembaruan pada branch `task/v2-wp-053`) | Close guard terpasang; 4 perintah wajib PASS; uji X/Alt+F4 & NEG-01/02 masih NOT RUN. Lihat `docs/laporan/V2-WP-053.md`. |
 | `V2-WP-015` | **`SEBAGIAN`** (kandidat pembaruan pada branch `task/v2-wp-015`) | Pagar akses RBAC backend saja (`STOCK_CREW` belum bisa disimpan, migrasi `0005` belum dibuat, `NEG-01` `NOT RUN`). `V2-TASK-029` selesai, `V2-TASK-031` sebagian, `NEG-02` `PASS`. Lihat `docs/laporan/V2-WP-015.md`. |
+| `V2-WP-016` | **`SEBAGIAN`** (kandidat pembaruan pada branch `task/v2-wp-016`) | Shell/menu 4 entri Kru Stok, guard UI, dashboard & inventaris read-only, tampilan akun role usang selesai. Frontend 290/290 PASS, typecheck/build PASS. Login kru stok & UAT NOT RUN (migrasi 0005 belum ada). Lihat `docs/laporan/V2-WP-016.md`. |
 
 ---
 
@@ -149,6 +150,7 @@ Sebelum mengambil atau melanjutkan pekerjaan apa pun, setiap AI agent (Antigravi
 
 | Tanggal | Aktivitas | Branch / SHA | Status |
 | --- | --- | --- | --- |
+| `2026-12-17` | V2-WP-016 shell Kru Stok (4 menu, guard UI, dashboard/inventaris read-only, akun role usang): kandidat `PROGRESS.md` + laporan `docs/laporan/V2-WP-016.md`; gate dibuka David tertulis, BIZ-21/24 tertulis pending, migrasi 0005 belum ada. | `task/v2-wp-016` (base `b5ffec8`) | `SEBAGIAN` |
 | `2026-12-17` | V2-WP-015 pagar akses RBAC backend (role belum bisa disimpan, migrasi 0005 belum dibuat, NEG-01 NOT RUN): kandidat `PROGRESS.md` + laporan `docs/laporan/V2-WP-015.md`; BIZ-21/24 lisan 14 Des, tertulis masih pending. | `task/v2-wp-015` (base `9e7dcdb`) | `SEBAGIAN` |
 | `2026-12-16` | V2-WP-053 close guard: kandidat `PROGRESS.md` + laporan `docs/laporan/V2-WP-053.md`; gate dibuka David (WP-003 selesai, BIZ/VAL lisan, GAP-083 di PR #70). | `task/v2-wp-053` (worktree, base `efc83ec`) | `REVIEW` |
 | `2026-12-08` | Finalisasi Batch H (PR #63): investigasi LF/CRLF (`core.autocrlf=true`, tanpa `.gitattributes`), pemisahan `MANIFEST.archive.sha256` & `MANIFEST.sha256` (`LF` kanonik), dokumentasi metode verifikasi di `docs/planning/v2/README.md` §6 (`29/29 PASS` lintas OS), dan penetapan status `BATCH-H -> DONE` (`B-01` berikutnya). | `docs/batch-h-done` (PR #63) | `DONE` (PR #63 siap merge) |

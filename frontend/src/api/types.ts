@@ -5,7 +5,8 @@
  * File ini TIDAK mengubah kontrak backend. Bila kontrak berubah lewat review,
  * sesuaikan di sini dan pindahkan DTO ke `shared/` (CODING_STANDARDS §2).
  */
-export type Role = "ADMIN" | "CASHIER";
+/** STOCK_CREW adalah peran target WP-015/016; tidak aktif sebelum migrasi & izin. */
+export type Role = "ADMIN" | "CASHIER" | "STOCK_CREW";
 
 /** `DEMO` = mock di memori; `LOCAL_API` = backend loopback nyata. */
 export type AuthMode = "DEMO" | "LOCAL_API";
@@ -365,6 +366,8 @@ export interface AccountSummary {
   username: string;
   role: Role;
   active: boolean;
+  /** false bila backend melaporkan role tersimpan yang belum didukung runtime. */
+  roleSupported?: boolean;
 }
 
 /** `POST /users` TASK-009; kata sandi hanya dikirim ke backend, tidak disimpan UI. */

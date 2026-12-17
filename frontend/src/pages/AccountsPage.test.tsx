@@ -43,6 +43,27 @@ async function fillCreateForm(user: ReturnType<typeof userEvent.setup>, password
   return password;
 }
 
+describe("V2-WP-016 pengaturan akun", () => {
+  it("melaporkan role tersimpan yang belum didukung secara eksplisit", async () => {
+    const source = makeSource({
+      listAccounts: vi.fn(async (): Promise<AccountSummary[]> => [
+        ADMIN_ACCOUNT,
+        {
+          id: 3,
+          username: "kru.usang",
+          role: "STOCK_CREW",
+          active: true,
+          roleSupported: false,
+        },
+      ]),
+    });
+    renderAccounts(source);
+    const table = await screen.findByRole("table", { name: "Daftar akun" });
+    expect(within(table).getByText("Kru Stok (belum aktif)")).toBeTruthy();
+    expect(within(table).getByText("Peran belum tersedia")).toBeTruthy();
+  });
+});
+
 describe("TASK-011 halaman pengelolaan akun ADMIN", () => {
   it("memuat daftar akun dari sumber data dan menandai akun nonaktif", async () => {
     const source = makeSource({

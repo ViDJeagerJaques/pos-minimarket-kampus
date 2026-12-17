@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "./App";
@@ -351,3 +351,26 @@ describe("TASK-007 Kerangka layar lokal (MODE DEMO)", () => {
   expect(field.type).toBe("password");
   expect(login).not.toHaveBeenCalled();
  });
+
+it("V2-WP-016: Kru Stok melihat shell khusus dengan 4 menu dan tidak melihat menu admin/kasir", async () => {
+  const crew = {
+    userId: 3,
+    username: "kru.demo",
+    displayName: "Kru Stok DEMO",
+    role: "STOCK_CREW" as const,
+  };
+  const { user } = renderDemoApp({
+    login: vi.fn(async () => ({ ok: true as const, user: crew })),
+  });
+  await loginAs(user, "kru.demo");
+
+  const nav = await screen.findByRole("navigation", { name: "Menu utama" });
+  const labels = within(nav).getAllByRole("button").map((button) => button.textContent);
+  expect(labels).toEqual(["Dashboard", "Barang/Stok", "Penerimaan", "Inventaris"]);
+  expect(screen.getAllByText("Kru Stok").length).toBeGreaterThan(0);
+  expect(screen.getByRole("heading", { name: "Dashboard Kru Stok" })).toBeTruthy();
+  expect(within(nav).queryByRole("button", { name: "Kasir" })).toBeNull();
+  expect(within(nav).queryByRole("button", { name: "Akun" })).toBeNull();
+  expect(within(nav).queryByRole("button", { name: "Laporan" })).toBeNull();
+  expect(within(nav).queryByRole("button", { name: "Koreksi Stok" })).toBeNull();
+});
