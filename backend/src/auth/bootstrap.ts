@@ -199,6 +199,7 @@ export function issueOfflineRecoveryToken(
       details: {
         targetUserId: target.id,
         issuedBy: input.issuedBy ?? null,
+        origin: input.issuedBy == null ? "offline_cli" : "system_admin",
         expiresAtMs,
       },
       nowMs,

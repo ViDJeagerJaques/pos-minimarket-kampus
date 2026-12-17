@@ -23,6 +23,8 @@ export function LoginPage({ dataSource, onLoggedIn, notice = null }: LoginPagePr
   const [recoveryMode, setRecoveryMode] = useState(false);
   const [recoveredNotice, setRecoveredNotice] = useState<string | null>(null);
   const usernameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const recoveryTriggerRef = useRef<HTMLButtonElement>(null);
   // Ref menutup celah Enter ganda sebelum re-render menonaktifkan tombol.
   const submittingRef = useRef(false);
   const usernameId = useId();
@@ -66,16 +68,19 @@ export function LoginPage({ dataSource, onLoggedIn, notice = null }: LoginPagePr
     return (
       <EmergencyRecoveryForm
         authMode={dataSource.authMode}
+        dataSource={dataSource}
         onRecovered={(recoveredUsername) => {
           setRecoveryMode(false);
           setUsername(recoveredUsername);
           setPassword("");
           setError(null);
           setRecoveredNotice(`Akun ADMIN ${recoveredUsername} dipulihkan. Silakan masuk dengan sandi baru.`);
+          setTimeout(() => passwordRef.current?.focus(), 0);
         }}
         onCancel={() => {
           setRecoveryMode(false);
           setError(null);
+          setTimeout(() => recoveryTriggerRef.current?.focus(), 0);
         }}
       />
     );
@@ -119,6 +124,7 @@ export function LoginPage({ dataSource, onLoggedIn, notice = null }: LoginPagePr
           Kata sandi
         </label>
         <div className="login__input-wrap"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4m-4 4v2"/></svg><input
+          ref={passwordRef}
           id={passwordId}
           className="input"
           type={showPassword ? "text" : "password"}
@@ -140,10 +146,13 @@ export function LoginPage({ dataSource, onLoggedIn, notice = null }: LoginPagePr
         <div className="login__help">
           Belum memiliki akun atau lupa kata sandi? <strong>Hubungi administrator.</strong>{" "}
           <button
+            ref={recoveryTriggerRef}
             type="button"
             className="btn btn--secondary"
             style={{ marginTop: "8px" }}
+            disabled={isSubmitting}
             onClick={() => {
+              if (submittingRef.current) return;
               setRecoveryMode(true);
               setError(null);
             }}

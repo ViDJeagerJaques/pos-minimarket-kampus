@@ -34,11 +34,13 @@ function validateSetup(username: string, password: string, confirmPassword: stri
 
 export function EmergencyRecoveryForm({
   authMode,
+  dataSource,
   onRecovered,
   onCancel,
   onRecoverAdmin,
 }: {
   authMode: PosDataSource["authMode"];
+  dataSource?: PosDataSource;
   onRecovered: (username: string) => void;
   onCancel: () => void;
   onRecoverAdmin?: (input: { token: string; newPassword: string }) => Promise<{ username: string }>;
@@ -49,8 +51,13 @@ export function EmergencyRecoveryForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [recoveryMessage, setRecoveryMessage] = useState<string | null>(null);
+  const tokenRef = useRef<HTMLInputElement>(null);
   const submittingRef = useRef(false);
   const errorId = useId();
+
+  useEffect(() => {
+    tokenRef.current?.focus();
+  }, []);
 
   async function handleRecoverySubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -76,6 +83,9 @@ export function EmergencyRecoveryForm({
       let recoveredUsername: string;
       if (onRecoverAdmin) {
         const res = await onRecoverAdmin({ token: recoveryToken.trim(), newPassword: recoveryPassword });
+        recoveredUsername = res.username;
+      } else if (typeof dataSource?.recoverAdmin === "function") {
+        const res = await dataSource.recoverAdmin({ token: recoveryToken.trim(), newPassword: recoveryPassword });
         recoveredUsername = res.username;
       } else {
         const response = await fetch("/api/v1/auth/recovery/consume", {
@@ -122,12 +132,16 @@ export function EmergencyRecoveryForm({
           Token pemulihan
         </label>
         <input
+          ref={tokenRef}
           id="recovery-token"
           className="input"
           type="password"
           autoComplete="off"
           value={recoveryToken}
-          onChange={(event) => setRecoveryToken(event.target.value)}
+          onChange={(event) => {
+            setRecoveryToken(event.target.value);
+            setError(null);
+          }}
           required
         />
         <label htmlFor="recovery-password" className="field-label">
@@ -140,7 +154,10 @@ export function EmergencyRecoveryForm({
           autoComplete="new-password"
           maxLength={PASSWORD_MAX_LENGTH}
           value={recoveryPassword}
-          onChange={(event) => setRecoveryPassword(event.target.value)}
+          onChange={(event) => {
+            setRecoveryPassword(event.target.value);
+            setError(null);
+          }}
           required
         />
         <label htmlFor="recovery-confirm" className="field-label">
@@ -153,7 +170,10 @@ export function EmergencyRecoveryForm({
           autoComplete="new-password"
           maxLength={PASSWORD_MAX_LENGTH}
           value={recoveryConfirm}
-          onChange={(event) => setRecoveryConfirm(event.target.value)}
+          onChange={(event) => {
+            setRecoveryConfirm(event.target.value);
+            setError(null);
+          }}
           required
         />
         {recoveryMessage && <p className="muted" role="status">{recoveryMessage}</p>}
@@ -250,10 +270,15 @@ export function SetupAdminPage({ dataSource, onCompleted, onAlreadyExists, onRec
     return (
       <EmergencyRecoveryForm
         authMode={dataSource.authMode}
-        onRecovered={onCompleted}
+        dataSource={dataSource}
+        onRecovered={(recovered) => {
+          setRecoveryMode(false);
+          onCompleted(recovered);
+        }}
         onCancel={() => {
           setRecoveryMode(false);
           setError(null);
+          setTimeout(() => usernameRef.current?.focus(), 0);
         }}
         onRecoverAdmin={onRecoverAdmin}
       />

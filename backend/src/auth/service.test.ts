@@ -908,15 +908,49 @@ test("V2-WP-058-S2 / NEG-02: emergency_recovery_tokens offline membuka ADMIN ter
       InvalidCredentialsError,
     );
 
-    // NEG-02: token kedaluwarsa wajib ditolak.
+    // NEG-02: token kedaluwarsa wajib ditolak (batas inklusif expires_at_ms).
+    // Terima sesaat sebelum kedaluwarsa (expiresAtMs - 1), tolak tepat pada expiresAtMs.
+    const almostExpired = issueOfflineRecoveryToken(ctx.db, {
+      targetUserId: ctx.admin.userId,
+      ttlMs: 60_000,
+      nowMs: currentNow,
+    });
+    currentNow += 59_999;
+    assert.equal(
+      auth.consumeRecoveryToken({ token: almostExpired.token, newPassword: makeRuntimePassword("edge") }).recovered,
+      true,
+    );
+
     const expiring = issueOfflineRecoveryToken(ctx.db, {
       targetUserId: ctx.admin.userId,
       ttlMs: 60_000,
       nowMs: currentNow,
     });
-    currentNow += 61_000;
+    currentNow += 60_000;
     assert.throws(
       () => auth.consumeRecoveryToken({ token: expiring.token, newPassword: makeRuntimePassword("expired") }),
+      InvalidCredentialsError,
+    );
+
+    // Validasi ttlMs skalar pada issueRecoveryToken (array/objek/null/string ditolak ValidationError).
+    for (const badTtl of [null, "120000", [120_000], { ms: 120_000 }, true]) {
+      assert.throws(
+        () => auth.issueRecoveryToken(sysActor, { targetUserId: ctx.admin.userId, ttlMs: badTtl }),
+        ValidationError,
+      );
+    }
+
+    // Ganti sandi normal memensiunkan token recovery yang belum terpakai.
+    const adminPassBeforeChange = makeRuntimePassword("beforechg");
+    const preChangeToken = auth.issueRecoveryToken(sysActor, { targetUserId: ctx.admin.userId, ttlMs: 120_000 });
+    auth.consumeRecoveryToken({ token: preChangeToken.token, newPassword: adminPassBeforeChange });
+    const unusedBeforeChange = auth.issueRecoveryToken(sysActor, { targetUserId: ctx.admin.userId, ttlMs: 120_000 });
+    auth.changePassword(ctx.admin, {
+      oldPassword: adminPassBeforeChange,
+      newPassword: makeRuntimePassword("afterchg"),
+    });
+    assert.throws(
+      () => auth.consumeRecoveryToken({ token: unusedBeforeChange.token, newPassword: makeRuntimePassword("stale") }),
       InvalidCredentialsError,
     );
 

@@ -279,8 +279,15 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
         const row = db.prepare("SELECT password_hash, active FROM users WHERE id = ?").get(actor.userId) as { password_hash: string; active: number } | undefined;
         if (!row || row.active !== 1) throw new AuthRequiredError();
         if (!verifyPassword(old, row.password_hash)) throw new ValidationError("Sandi lama tidak cocok.", "oldPassword");
+        const changedAt = now();
         db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(next), actor.userId);
-        writeAuthAudit(db, { actorId: actor.userId, action: "PASSWORD_CHANGED", entityType: "users", entityId: actor.userId, details: {}, nowMs: now() });
+        // Pensiunkan token recovery yang belum dipakai saat sandi normal diubah.
+        db.prepare(
+          `UPDATE emergency_recovery_tokens
+           SET revoked_at_ms = ?
+           WHERE target_user_id = ? AND consumed_at_ms IS NULL AND revoked_at_ms IS NULL`,
+        ).run(changedAt, actor.userId);
+        writeAuthAudit(db, { actorId: actor.userId, action: "PASSWORD_CHANGED", entityType: "users", entityId: actor.userId, details: {}, nowMs: changedAt });
         deps.sessions.revokeAllForUser(actor.userId);
         return { changed: true };
       });
@@ -296,14 +303,20 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
       return withTransaction(() => {
         assertActiveAdmin(actor);
         const target = findUserRow(id);
+        const resetAt = now();
         db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(next), target.id);
+        db.prepare(
+          `UPDATE emergency_recovery_tokens
+           SET revoked_at_ms = ?
+           WHERE target_user_id = ? AND consumed_at_ms IS NULL AND revoked_at_ms IS NULL`,
+        ).run(resetAt, target.id);
         writeAuthAudit(db, {
           actorId: actor.userId,
           action: "PASSWORD_CHANGED",
           entityType: "users",
           entityId: target.id,
           details: { resetByAdmin: true },
-          nowMs: now(),
+          nowMs: resetAt,
         });
         deps.sessions.revokeAllForUser(target.id);
         return { changed: true };
@@ -469,7 +482,13 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
     ) {
       requireSystemAdmin(actor);
       const targetUserId = assertId(input?.targetUserId, "targetUserId");
-      const ttlMs = input?.ttlMs === undefined ? undefined : Number(input.ttlMs);
+      let ttlMs: number | undefined;
+      if (input?.ttlMs !== undefined) {
+        if (typeof input.ttlMs !== "number" || !Number.isSafeInteger(input.ttlMs)) {
+          throw new ValidationError("ttlMs harus berupa bilangan bulat.", "ttlMs");
+        }
+        ttlMs = input.ttlMs;
+      }
       return withTransaction(() => {
         assertActiveSystemAdmin(actor);
         return issueOfflineRecoveryToken(db, {
@@ -555,7 +574,7 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
           !record ||
           record.consumed_at_ms !== null ||
           record.revoked_at_ms !== null ||
-          currentMs > Number(record.expires_at_ms)
+          currentMs >= Number(record.expires_at_ms)
         ) {
           deps.securityLog.log({
             action: "ACCESS_DENIED",

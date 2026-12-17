@@ -1039,6 +1039,17 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     return toAccountSummary(data);
   }
 
+  async function recoverAdmin(input: { token: string; newPassword: string }): Promise<{ username: string }> {
+    const data = await request("POST", "/auth/recovery/consume", {
+      token: input.token,
+      newPassword: input.newPassword,
+    });
+    if (!isRecord(data) || data.recovered !== true || typeof data.username !== "string" || data.username.length === 0) {
+      throw invalidResponse("Respons pemulihan akun admin tidak valid.");
+    }
+    return { username: data.username };
+  }
+
   async function createAccount(input: CreateAccountInput): Promise<AccountSummary> {
     const activeToken = requireToken();
     const data = await request(
@@ -1394,6 +1405,7 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     async openExcelSync() { return window.POS_SPIKE?.openExcelFile(requireToken()) ?? false; },
     getBootstrapStatus,
     bootstrapAdmin,
+    recoverAdmin,
     login,
     logout,
     getProfile,

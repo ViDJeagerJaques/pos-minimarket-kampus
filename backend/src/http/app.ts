@@ -840,7 +840,7 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
       pattern: /^\/system\/recovery-tokens\/(?<id>\d+)\/revoke$/,
       roles: ["SYSTEM_ADMIN"],
       handler: (ctx) => ({
-        data: auth.revokeRecoveryToken(ctx.actor as SessionUser, ctx.params.id),
+        data: auth.revokeRecoveryToken(ctx.actor as SessionUser, Number(ctx.params.id)),
       }),
     },
     {
@@ -1112,6 +1112,36 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
           ? await readJsonBody(req, maxBodyBytes)
           : undefined;
 
+      // Validasi ulang sesi & otorisasi sesudah parsing body pada rute terproteksi.
+      const currentActor =
+        route.roles !== null || route.authenticated === true
+          ? token === null
+            ? null
+            : sessions.verify(token)
+          : actor;
+      if (route.roles !== null || route.authenticated === true) {
+        const postBodyDecision = authorizeRoute(currentActor, route);
+        if (postBodyDecision === "AUTH_REQUIRED") {
+          sendJson(res, 401, {
+            error: { code: "AUTH_REQUIRED", message: "Sesi tidak valid atau sudah berakhir.", requestId, retryable: false },
+          });
+          return;
+        }
+        if (postBodyDecision === "FORBIDDEN") {
+          securityLog.log({
+            action: "ACCESS_DENIED",
+            requestId,
+            username: currentActor!.username,
+            userId: currentActor!.userId,
+            result: "DENIED",
+          });
+          sendJson(res, 403, {
+            error: { code: "FORBIDDEN", message: "Akses hanya untuk petugas berwenang.", requestId, retryable: false },
+          });
+          return;
+        }
+      }
+
       const result = (await route.handler({
         requestId,
         method: req.method ?? "GET",
@@ -1120,7 +1150,7 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
         headers: req.headers,
         remoteAddress: req.socket?.remoteAddress ?? "127.0.0.1",
         token,
-        actor,
+        actor: currentActor,
         params,
         body,
       })) as HandlerResult | undefined;
