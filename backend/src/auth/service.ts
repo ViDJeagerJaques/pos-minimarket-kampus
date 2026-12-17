@@ -213,8 +213,8 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
         throw new InvalidCredentialsError();
       }
 
-      // V2-WP-015 / V2-WP-058: peran yang belum diaktifkan (mis. STOCK_CREW) tidak boleh
-      // membentuk sesi. SYSTEM_ADMIN diizinkan pada non-produksi atau setelah BIZ-21 tertulis.
+      // V2-WP-015 / V2-WP-058 (fail-closed): SYSTEM_ADMIN diblokir apa pun NODE_ENV-nya
+      // kecuali BIZ-21 disetujui eksplisit (POS_BIZ_21_APPROVED=1).
       if (!ACTIVE_ROLES.includes(row.role as ActiveRole)) {
         deps.securityLog.log({
           action: "LOGIN_FAILED",
@@ -224,11 +224,7 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
         });
         throw new InvalidCredentialsError();
       }
-      if (
-        row.role === "SYSTEM_ADMIN" &&
-        process.env.NODE_ENV === "production" &&
-        process.env.POS_BIZ_21_APPROVED !== "1"
-      ) {
+      if (row.role === "SYSTEM_ADMIN" && process.env.POS_BIZ_21_APPROVED !== "1") {
         deps.securityLog.log({
           action: "LOGIN_FAILED",
           username,
@@ -572,17 +568,29 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
 
         const targetId = Number(record.target_user_id);
         const target = db
-          .prepare("SELECT id, username, role FROM users WHERE id = ?")
-          .get(targetId) as { id: number; username: string; role: string } | undefined;
+          .prepare("SELECT id, username, role, active FROM users WHERE id = ?")
+          .get(targetId) as { id: number; username: string; role: string; active: number } | undefined;
         if (!target || target.role !== "ADMIN") {
           throw new NotFoundError("Akun ADMIN target tidak ditemukan.");
+        }
+        // Bedakan ADMIN terkunci (active=1) vs ADMIN sengaja dinonaktifkan (active=0).
+        if (Number(target.active) !== 1) {
+          deps.securityLog.log({
+            action: "ACCESS_DENIED",
+            username: String(target.username),
+            userId: targetId,
+            result: "DENIED",
+          });
+          throw new ForbiddenError(
+            "Akun ADMIN ini dinonaktifkan secara administratif dan tidak dapat diaktifkan ulang lewat token pemulihan.",
+          );
         }
 
         db.prepare("UPDATE emergency_recovery_tokens SET consumed_at_ms = ? WHERE id = ?").run(
           currentMs,
           Number(record.id),
         );
-        db.prepare("UPDATE users SET password_hash = ?, active = 1 WHERE id = ?").run(
+        db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(
           hashPassword(newPassword),
           targetId,
         );
@@ -591,7 +599,7 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
           action: "EMERGENCY_RECOVERY_CONSUMED",
           entityType: "emergency_recovery_tokens",
           entityId: Number(record.id),
-          details: { targetUserId: targetId, reactivated: true },
+          details: { targetUserId: targetId, unlocked: true },
           nowMs: currentMs,
         });
         writeAuthAudit(db, {

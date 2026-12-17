@@ -174,7 +174,7 @@ test("migrasi baru pada database berisi data membuat cadangan pramigrasi yang va
   }
 });
 
-test("NEG-01 migrasi 0005: rebuild tabel users mempertahankan data lama dan foreign key aktif", () => {
+test("MIG-05-01 migrasi 0005: rebuild tabel users mempertahankan data lama dan foreign key aktif", () => {
   const database = createTempDatabase();
   const migrationsDir = path.join(database.dir, "migrations-0004");
   try {

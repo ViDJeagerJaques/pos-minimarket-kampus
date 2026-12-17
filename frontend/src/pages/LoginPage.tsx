@@ -4,6 +4,7 @@ import type { PosDataSource, SessionUser } from "../api/types";
 import { Button } from "../components/Button";
 import { IconStore, IconEye, IconEyeOff } from "../components/AdminIcons";
 import { DemoBanner } from "../components/DemoBanner";
+import { EmergencyRecoveryForm } from "./SetupAdminPage";
 
 interface LoginPageProps {
   dataSource: PosDataSource;
@@ -19,6 +20,8 @@ export function LoginPage({ dataSource, onLoggedIn, notice = null }: LoginPagePr
   const [password, setPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [recoveryMode, setRecoveryMode] = useState(false);
+  const [recoveredNotice, setRecoveredNotice] = useState<string | null>(null);
   const usernameRef = useRef<HTMLInputElement>(null);
   // Ref menutup celah Enter ganda sebelum re-render menonaktifkan tombol.
   const submittingRef = useRef(false);
@@ -59,6 +62,25 @@ export function LoginPage({ dataSource, onLoggedIn, notice = null }: LoginPagePr
     }
   }
 
+  if (recoveryMode) {
+    return (
+      <EmergencyRecoveryForm
+        authMode={dataSource.authMode}
+        onRecovered={(recoveredUsername) => {
+          setRecoveryMode(false);
+          setUsername(recoveredUsername);
+          setPassword("");
+          setError(null);
+          setRecoveredNotice(`Akun ADMIN ${recoveredUsername} dipulihkan. Silakan masuk dengan sandi baru.`);
+        }}
+        onCancel={() => {
+          setRecoveryMode(false);
+          setError(null);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="login">
       <DemoBanner authMode={dataSource.authMode} />
@@ -73,9 +95,9 @@ export function LoginPage({ dataSource, onLoggedIn, notice = null }: LoginPagePr
       >
         <h2 id="login-title" className="login__title">Masuk ke akun</h2>
         <p className="login__description">Gunakan akun yang telah diberikan oleh pengelola.</p>
-        {notice && (
+        {(notice || recoveredNotice) && (
           <p className="status status--warning" role="status" aria-live="polite">
-            <strong className="status__label">Info:</strong> {notice}
+            <strong className="status__label">Info:</strong> {recoveredNotice ?? notice}
           </p>
         )}
         <label htmlFor={usernameId} className="field-label">
@@ -115,7 +137,20 @@ export function LoginPage({ dataSource, onLoggedIn, notice = null }: LoginPagePr
         <Button type="submit" variant="primary" block disabled={isSubmitting || !username.trim() || !password}>
           {isSubmitting ? "Sedang masuk..." : "Masuk"}
         </Button>
-        <div className="login__help">Belum memiliki akun atau lupa kata sandi? <strong>Hubungi administrator.</strong></div>
+        <div className="login__help">
+          Belum memiliki akun atau lupa kata sandi? <strong>Hubungi administrator.</strong>{" "}
+          <button
+            type="button"
+            className="btn btn--secondary"
+            style={{ marginTop: "8px" }}
+            onClick={() => {
+              setRecoveryMode(true);
+              setError(null);
+            }}
+          >
+            Pulihkan akun ADMIN (token darurat)
+          </button>
+        </div>
       </form>
       <p className="login__local">Sistem lokal - Mendukung mode offline</p>
       <footer>POS Minimarket Kampus</footer>

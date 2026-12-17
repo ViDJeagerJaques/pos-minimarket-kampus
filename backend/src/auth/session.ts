@@ -109,16 +109,12 @@ export function createSessionStore(db: DatabaseSync, deps: SessionStoreDeps): Se
       if (Number(row.active) !== 1) {
         return null;
       }
-      // Deny by default: hanya peran aktif yang boleh membentuk sesi.
-      // SYSTEM_ADMIN ditolak di produksi kecuali pengesahan tertulis BIZ-21 aktif.
+      // Deny by default (fail-closed): SYSTEM_ADMIN diblokir apa pun NODE_ENV-nya
+      // kecuali BIZ-21 disetujui secara eksplisit (POS_BIZ_21_APPROVED=1).
       if (!ACTIVE_ROLES.includes(row.role as ActiveRole)) {
         return null;
       }
-      if (
-        row.role === "SYSTEM_ADMIN" &&
-        process.env.NODE_ENV === "production" &&
-        process.env.POS_BIZ_21_APPROVED !== "1"
-      ) {
+      if (row.role === "SYSTEM_ADMIN" && process.env.POS_BIZ_21_APPROVED !== "1") {
         return null;
       }
       return {

@@ -214,6 +214,12 @@ function applyOneMigration(db: DatabaseSync, migration: Migration, now: () => nu
     db.exec("BEGIN IMMEDIATE");
     try {
       db.exec(migration.sql);
+      // Verifikasi integritas FK di dalam transaksi sebelum COMMIT agar
+      // pelanggaran pada table rebuild langsung membatalkan migrasi.
+      const fkViolations = db.prepare("PRAGMA foreign_key_check").all();
+      if (fkViolations.length > 0) {
+        throw new Error(`Pelanggaran foreign key (${fkViolations.length} baris) pada migrasi ${migration.fileName}.`);
+      }
       db.prepare(
         `INSERT INTO schema_migrations (version, name, checksum, applied_at_ms)
          VALUES (?, ?, ?, ?)`,

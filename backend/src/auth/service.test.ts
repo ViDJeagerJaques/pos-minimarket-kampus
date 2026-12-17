@@ -22,7 +22,7 @@ import {
 import { hashPassword } from "./password.ts";
 import { assertRole } from "./validation.ts";
 import { LOGIN_ROLES } from "./session.ts";
-import { bootstrapFirstAdmin, issueOfflineRecoveryToken } from "./bootstrap.ts";
+import { bootstrapFirstAdmin, bootstrapSystemAdmin, issueOfflineRecoveryToken } from "./bootstrap.ts";
 import { createAuthService } from "./service.ts";
 import { createSessionStore, type Role, type SessionStore, type SessionUser } from "./session.ts";
 import { createSecurityLogger } from "../security/securityLog.ts";
@@ -812,19 +812,51 @@ test("V2-TASK-029: daftar akun ADMIN mengeluarkan role belum didukung dari DTO s
   }
 });
 
-test("V2-WP-058-S2 / NEG-02: emergency_recovery_tokens offline membuka ADMIN terkunci dan menolak replay/expired/revoked", () => {
+test("V2-WP-058-S1: gate SYSTEM_ADMIN fail-closed tanpa POS_BIZ_21_APPROVED=1 (apa pun NODE_ENV)", () => {
+  const ctx = setup();
+  const prevBiz21 = process.env.POS_BIZ_21_APPROVED;
+  delete process.env.POS_BIZ_21_APPROVED;
+  try {
+    const sysPassword = makeRuntimePassword("sysgate");
+    const created = bootstrapSystemAdmin(ctx.db, { username: "sys.gate", password: sysPassword, nowMs: FIXED_NOW });
+    assert.equal(created.role, "SYSTEM_ADMIN");
+
+    const sessions = createSessionStore(ctx.db, { secret: makeRuntimeSecret(), ttlMs: 60_000, now: () => FIXED_NOW });
+    const auth = createAuthService(ctx.db, {
+      sessions,
+      securityLog: createSecurityLogger({ sink: (line) => ctx.securityLines.push(line), now: () => FIXED_NOW }),
+      now: () => FIXED_NOW,
+    });
+
+    // Fail-closed: login & verify ditolak bila BIZ-21 belum disetujui eksplisit.
+    assert.throws(() => auth.login({ username: "sys.gate", password: sysPassword }), InvalidCredentialsError);
+    const rawSession = sessions.create(created.id);
+    assert.equal(sessions.verify(rawSession.token), null);
+
+    // Setelah persetujuan eksplisit BIZ-21 di fixture, login & verify aktif.
+    process.env.POS_BIZ_21_APPROVED = "1";
+    const okLogin = auth.login({ username: "sys.gate", password: sysPassword });
+    assert.equal(okLogin.user.role, "SYSTEM_ADMIN");
+    assert.equal(sessions.verify(okLogin.token)?.role, "SYSTEM_ADMIN");
+  } finally {
+    if (prevBiz21 === undefined) {
+      delete process.env.POS_BIZ_21_APPROVED;
+    } else {
+      process.env.POS_BIZ_21_APPROVED = prevBiz21;
+    }
+    ctx.db.close();
+    ctx.database.cleanup();
+  }
+});
+
+test("V2-WP-058-S2 / NEG-02: emergency_recovery_tokens offline membuka ADMIN terkunci, mencabut token lama, menolak replay/expired/revoked dan ADMIN nonaktif", () => {
   const ctx = setup();
   let currentNow = FIXED_NOW;
+  const prevBiz21 = process.env.POS_BIZ_21_APPROVED;
+  process.env.POS_BIZ_21_APPROVED = "1";
   try {
     const sysPassword = makeRuntimePassword("sys");
-    ctx.db
-      .prepare(
-        `INSERT INTO users (id, username, password_hash, role, active, created_at_ms)
-         VALUES (50, 'sys.admin', ?, 'SYSTEM_ADMIN', 1, ?)`,
-      )
-      .run(hashPassword(sysPassword), FIXED_NOW);
-    // Kunci akun ADMIN sehingga tidak bisa login.
-    ctx.db.prepare("UPDATE users SET active = 0 WHERE id = ?").run(ctx.admin.userId);
+    const sysUser = bootstrapSystemAdmin(ctx.db, { username: "sys.admin", password: sysPassword, nowMs: FIXED_NOW });
 
     const sessions = createSessionStore(ctx.db, { secret: makeRuntimeSecret(), ttlMs: 60_000, now: () => currentNow });
     const auth = createAuthService(ctx.db, {
@@ -835,10 +867,25 @@ test("V2-WP-058-S2 / NEG-02: emergency_recovery_tokens offline membuka ADMIN ter
 
     const sysLogin = auth.login({ username: "sys.admin", password: sysPassword });
     assert.equal(sysLogin.user.role, "SYSTEM_ADMIN");
-    const sysActor: SessionUser = { userId: sysLogin.user.id, username: sysLogin.user.username, role: "SYSTEM_ADMIN" };
+    const sysActor: SessionUser = { userId: sysUser.id, username: sysUser.username, role: "SYSTEM_ADMIN" };
 
-    // Terbitkan token darurat untuk ADMIN terkunci dan pastikan token plaintext tidak disimpan di DB/audit.
+    // Terbitkan token pertama lalu terbitkan token kedua: token pertama otomatis dicabut.
+    const firstIssued = issueOfflineRecoveryToken(ctx.db, {
+      targetUserId: ctx.admin.userId,
+      issuedBy: null,
+      ttlMs: 120_000,
+      nowMs: currentNow,
+    });
     const issued = auth.issueRecoveryToken(sysActor, { targetUserId: ctx.admin.userId, ttlMs: 120_000 });
+    const firstRow = ctx.db
+      .prepare("SELECT revoked_at_ms FROM emergency_recovery_tokens WHERE id = ?")
+      .get(firstIssued.tokenId) as { revoked_at_ms: number | null };
+    assert.notEqual(firstRow.revoked_at_ms, null, "token lama wajib dicabut saat token baru diterbitkan");
+    assert.throws(
+      () => auth.consumeRecoveryToken({ token: firstIssued.token, newPassword: makeRuntimePassword("old") }),
+      InvalidCredentialsError,
+    );
+
     const storedRow = ctx.db
       .prepare("SELECT token_hash, consumed_at_ms, revoked_at_ms FROM emergency_recovery_tokens WHERE id = ?")
       .get(issued.tokenId) as { token_hash: Uint8Array; consumed_at_ms: number | null; revoked_at_ms: number | null };
@@ -846,13 +893,12 @@ test("V2-WP-058-S2 / NEG-02: emergency_recovery_tokens offline membuka ADMIN ter
     assert.equal(storedRow.consumed_at_ms, null);
     assert.equal(storedRow.revoked_at_ms, null);
 
-    // Pakai token secara offline untuk membuka kembali akun ADMIN dengan sandi baru.
+    // Pakai token secara offline untuk membuka kembali akun ADMIN terkunci (active=1) dengan sandi baru.
     const recoveredPassword = makeRuntimePassword("recovered");
     const consumed = auth.consumeRecoveryToken({ token: issued.token, newPassword: recoveredPassword });
     assert.equal(consumed.recovered, true);
     assert.equal(consumed.userId, ctx.admin.userId);
 
-    // ADMIN kini aktif kembali dan dapat login memakai sandi baru.
     const adminLogin = auth.login({ username: ctx.admin.username, password: recoveredPassword });
     assert.equal(adminLogin.user.role, "ADMIN");
 
@@ -882,6 +928,22 @@ test("V2-WP-058-S2 / NEG-02: emergency_recovery_tokens offline membuka ADMIN ter
       InvalidCredentialsError,
     );
 
+    // Bedakan ADMIN terkunci vs ADMIN sengaja dinonaktifkan (active=0): wajib ditolak.
+    const disabledToken = issueOfflineRecoveryToken(ctx.db, {
+      targetUserId: ctx.admin.userId,
+      ttlMs: 120_000,
+      nowMs: currentNow,
+    });
+    ctx.db.prepare("UPDATE users SET active = 0 WHERE id = ?").run(ctx.admin.userId);
+    assert.throws(
+      () => auth.consumeRecoveryToken({ token: disabledToken.token, newPassword: makeRuntimePassword("disabled") }),
+      ForbiddenError,
+    );
+    assert.throws(
+      () => issueOfflineRecoveryToken(ctx.db, { targetUserId: ctx.admin.userId, nowMs: currentNow }),
+      ForbiddenError,
+    );
+
     // Pastikan tidak ada token plaintext yang bocor ke audit_log.
     const auditText = JSON.stringify(
       ctx.db.prepare("SELECT action, details FROM audit_log").all(),
@@ -891,6 +953,11 @@ test("V2-WP-058-S2 / NEG-02: emergency_recovery_tokens offline membuka ADMIN ter
     assert.ok(auditText.includes("EMERGENCY_RECOVERY_CONSUMED"));
     assert.ok(auditText.includes("EMERGENCY_RECOVERY_REVOKED"));
   } finally {
+    if (prevBiz21 === undefined) {
+      delete process.env.POS_BIZ_21_APPROVED;
+    } else {
+      process.env.POS_BIZ_21_APPROVED = prevBiz21;
+    }
     ctx.db.close();
     ctx.database.cleanup();
   }

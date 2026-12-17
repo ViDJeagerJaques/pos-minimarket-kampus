@@ -1201,8 +1201,10 @@ test("NEG-02: STOCK_CREW/SYSTEM_ADMIN ditolak 403 pada endpoint kasir/uang/stok 
   }
 });
 
-test("V2-WP-058 NEG-01 / AUTH-V2-18/19: SYSTEM_ADMIN hanya health/backup/recovery dan wajib 403 pada uang/stok/bisnis", async () => {
+test("NEG-01 (AUTH-V2-18/19): SYSTEM_ADMIN hanya health/backup/recovery dan wajib 403 pada uang/stok/bisnis", async () => {
   const { database, db } = createDatabase();
+  const prevBiz21 = process.env.POS_BIZ_21_APPROVED;
+  process.env.POS_BIZ_21_APPROVED = "1";
   const now = () => FIXED_NOW;
   const sysPassword = makeRuntimePassword("syshttp");
   db.prepare(
@@ -1288,8 +1290,7 @@ test("V2-WP-058 NEG-01 / AUTH-V2-18/19: SYSTEM_ADMIN hanya health/backup/recover
       assert.equal(countRows(db, table), before[table], `${table} tidak boleh berubah`);
     }
 
-    // 3. Emergency recovery end-to-end via HTTP offline: kunci ADMIN -> issue -> consume -> login baru -> replay 401.
-    db.prepare("UPDATE users SET active = 0 WHERE id = 1").run();
+    // 3. Emergency recovery end-to-end via HTTP offline untuk ADMIN aktif yang terkunci sandinya.
     const issued = await call(base, "/system/recovery-tokens", {
       method: "POST",
       token: sysToken,
@@ -1316,6 +1317,11 @@ test("V2-WP-058 NEG-01 / AUTH-V2-18/19: SYSTEM_ADMIN hanya health/backup/recover
     assert.equal(replay.status, 401);
     assert.ok(securityLines.join("").includes("ACCESS_DENIED"));
   } finally {
+    if (prevBiz21 === undefined) {
+      delete process.env.POS_BIZ_21_APPROVED;
+    } else {
+      process.env.POS_BIZ_21_APPROVED = prevBiz21;
+    }
     await running?.close();
     db.close();
     database.cleanup();
