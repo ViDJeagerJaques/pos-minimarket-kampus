@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import type { ProductSummary } from "../api/types";
+import { ApiError } from "../api/errors";
+import type { ProductSummary, SaleIdentityLookupDto } from "../api/types";
 import { IconPlus, IconSearch } from "./AdminIcons";
 import { Button } from "./Button";
 import { MoneyText } from "./MoneyText";
@@ -11,15 +12,32 @@ type SearchState =
   | { kind: "error" }
   | { kind: "done"; results: ProductSummary[] };
 
+type IdentityLookupState =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "error"; message: string }
+  | { kind: "done"; identity: SaleIdentityLookupDto | null };
+
 interface ProductSearchProps {
   search: (query: string) => Promise<ProductSummary[]>;
   onAdd: (product: ProductSummary) => void;
   disabled?: boolean;
+  /**
+   * Kandidat V2-WP-018: lookup identitas jual (satuan/varian/paket) untuk
+   * barcode. Tidak aktif bila prop tidak diberikan; hanya read-only snapshot.
+   */
+  lookupSaleIdentity?: (barcode: string) => Promise<SaleIdentityLookupDto | null>;
 }
 
-export function ProductSearch({ search, onAdd, disabled = false }: ProductSearchProps) {
+export function ProductSearch({
+  search,
+  onAdd,
+  disabled = false,
+  lookupSaleIdentity,
+}: ProductSearchProps) {
   const [query, setQuery] = useState("");
   const [state, setState] = useState<SearchState>({ kind: "idle" });
+  const [identityLookup, setIdentityLookup] = useState<IdentityLookupState>({ kind: "idle" });
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const searchSeqRef = useRef(0);
@@ -65,6 +83,7 @@ export function ProductSearch({ search, onAdd, disabled = false }: ProductSearch
     searchSeqRef.current += 1;
     setQuery(nextValue);
     setState({ kind: "idle" });
+    setIdentityLookup({ kind: "idle" });
     setIsOpen(false);
     setActiveIndex(-1);
   }
@@ -75,20 +94,47 @@ export function ProductSearch({ search, onAdd, disabled = false }: ProductSearch
     if (trimmed.length === 0) {
       searchSeqRef.current += 1;
       setState({ kind: "idle" });
+      setIdentityLookup({ kind: "idle" });
       setIsOpen(false);
       setActiveIndex(-1);
       return;
     }
     const requestSeq = ++searchSeqRef.current;
     setState({ kind: "loading" });
+    const isBarcodeLike = /^[\x21-\x7e]+$/.test(trimmed);
+    const shouldLookupIdentity =
+      typeof lookupSaleIdentity === "function" && isBarcodeLike && !disabled;
+    setIdentityLookup(shouldLookupIdentity ? { kind: "loading" } : { kind: "idle" });
+    type IdentityLookupOutcome =
+      | { kind: "done"; identity: SaleIdentityLookupDto | null }
+      | { kind: "error"; message: string };
+    const identityPromise: Promise<IdentityLookupOutcome | null> = shouldLookupIdentity
+      ? lookupSaleIdentity(trimmed).then(
+          (identity): IdentityLookupOutcome => ({ kind: "done", identity }),
+          (error: unknown): IdentityLookupOutcome => ({
+            kind: "error",
+            message:
+              error instanceof ApiError
+                ? error.message
+                : "Lookup identitas jual kandidat gagal.",
+          }),
+        )
+      : Promise.resolve(null);
     try {
-      const results = await search(trimmed);
+      const [results, identityOutcome] = await Promise.all([search(trimmed), identityPromise]);
       if (requestSeq !== searchSeqRef.current) {
         return;
       }
       setState({ kind: "done", results });
       setIsOpen(results.length > 0);
       setActiveIndex(results.length > 0 ? 0 : -1);
+      if (shouldLookupIdentity && identityOutcome) {
+        if (identityOutcome.kind === "error") {
+          setIdentityLookup({ kind: "error", message: identityOutcome.message });
+        } else {
+          setIdentityLookup({ kind: "done", identity: identityOutcome.identity });
+        }
+      }
     } catch {
       if (requestSeq !== searchSeqRef.current) {
         return;
@@ -96,6 +142,9 @@ export function ProductSearch({ search, onAdd, disabled = false }: ProductSearch
       setState({ kind: "error" });
       setIsOpen(false);
       setActiveIndex(-1);
+      if (shouldLookupIdentity) {
+        setIdentityLookup({ kind: "idle" });
+      }
     }
   }
 
@@ -172,6 +221,56 @@ export function ProductSearch({ search, onAdd, disabled = false }: ProductSearch
       {state.kind === "done" && state.results.length === 0 && (
         <p className="muted">Barang tidak ditemukan. Periksa barcode atau cari nama barang.</p>
       )}
+      {lookupSaleIdentity && identityLookup.kind === "loading" && (
+        <p className="muted">Memeriksa identitas jual kandidat…</p>
+      )}
+      {lookupSaleIdentity && identityLookup.kind === "error" && (
+        <p className="field-error" role="alert">
+          {identityLookup.message}
+        </p>
+      )}
+      {lookupSaleIdentity &&
+        identityLookup.kind === "done" &&
+        identityLookup.identity === null && (
+          <p className="muted">Tidak ada identitas jual kandidat untuk kode ini.</p>
+        )}
+      {lookupSaleIdentity &&
+        identityLookup.kind === "done" &&
+        identityLookup.identity !== null && (
+          <div className="admin-card" role="note" aria-label="Identitas jual kandidat dari scan">
+            <p style={{ margin: 0 }}>
+              <strong>
+                Kandidat {identityLookup.identity.kind}: {identityLookup.identity.label}
+              </strong>{" "}
+              · <code>{identityLookup.identity.code}</code>
+            </p>
+            <p className="muted" style={{ margin: "4px 0" }}>
+              Rasio {identityLookup.identity.baseNum}/{identityLookup.identity.baseDen} · status{" "}
+              {identityLookup.identity.ratioStatus} · identitas{" "}
+              {identityLookup.identity.active ? "aktif" : "nonaktif"}
+            </p>
+            {identityLookup.identity.priceRp !== null ? (
+              <p style={{ margin: 0 }}>
+                Harga snapshot: <MoneyText amountRp={identityLookup.identity.priceRp} />{" "}
+                <span className="muted">
+                  (efektif{" "}
+                  {identityLookup.identity.priceEffectiveAtMs !== null
+                    ? new Date(identityLookup.identity.priceEffectiveAtMs).toLocaleString("id-ID")
+                    : "—"}
+                  )
+                </span>
+              </p>
+            ) : (
+              <p className="muted" style={{ margin: 0 }}>
+                Harga snapshot identitas belum tersedia.
+              </p>
+            )}
+            <p className="field-hint">
+              Kandidat V2-WP-018 — belum aktif untuk transaksi toko sampai BIZ-01..03 disahkan;
+              harga ditampilkan dari backend, bukan dihitung UI.
+            </p>
+          </div>
+        )}
       {isOpen && state.kind === "done" && state.results.length > 0 && (
         <ul id={listboxId} className="search__results" role="listbox" aria-label="Hasil pencarian">
           {state.results.map((product, index) => (

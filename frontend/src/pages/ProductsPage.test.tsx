@@ -1,13 +1,18 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+﻿import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/errors";
 import { createMockDataSource } from "../api/mockDataSource";
 import type {
+  AddIdentityPriceInput,
   CatalogProduct,
   CategorySummary,
   CreateProductInput,
+  CreateSaleIdentityInput,
+  PackageCompositionApprovalDto,
+  PackageCompositionDto,
   PosDataSource,
+  SaleIdentityDto,
   SessionUser,
   SupplierSummary,
 } from "../api/types";
@@ -839,4 +844,360 @@ it("V2-WP-016: STOCK_CREW hanya lihat pada Barang/Stok tanpa Tambah Barang, Edit
   expect(screen.queryByRole("button", { name: /Aktifkan SKU-001/i })).toBeNull();
   expect(screen.queryByRole("columnheader", { name: "Aksi" })).toBeNull();
   expect(screen.queryByRole("form", { name: "Ubah produk" })).toBeNull();
+});
+
+const IDENTITY_UNIT: SaleIdentityDto = {
+  id: 21,
+  productId: 7,
+  kind: "UNIT",
+  code: "UJI-UNIT",
+  label: "Satuan Uji Kandidat",
+  baseNum: 2,
+  baseDen: 1,
+  active: false,
+  ratioStatus: "UNVERIFIED",
+  version: 1,
+  barcodes: ["000555"],
+};
+
+describe("V2-WP-018 kandidat: satuan, barcode, harga, paket dan varian", () => {
+  it("NEG-01: rasio tidak valid ditolak pesan backend tanpa mutasi daftar identitas", async () => {
+    const createSaleIdentity = vi.fn(
+      async (_input: CreateSaleIdentityInput): Promise<SaleIdentityDto> => {
+        throw new ApiError(
+          422,
+          "VALIDATION_ERROR",
+          "baseNum dan baseDen wajib diisi untuk UNIT/VARIANT.",
+        );
+      },
+    );
+    const listSaleIdentities = vi.fn(async () => []);
+    const source = buildSource({
+      listCatalogProducts: vi.fn(async () => [PRODUCT]),
+      listSaleIdentities,
+      createSaleIdentity,
+    });
+    const { user } = renderPage(source);
+
+    await screen.findByText("Produk Uji");
+    await user.click(screen.getByRole("button", { name: "Ubah SKU-001" }));
+    const form = screen.getByRole("form", { name: "Ubah produk" });
+    await within(form).findByText("Belum ada identitas jual kandidat untuk produk ini.");
+
+    await user.type(within(form).getByLabelText("Kode identitas kandidat"), "UJI-RASIO");
+    await user.type(within(form).getByLabelText("Label identitas kandidat"), "Satuan Uji");
+    await user.type(within(form).getByLabelText("Pembilang rasio kandidat"), "1");
+    await user.type(within(form).getByLabelText("Penyebut rasio kandidat"), "0");
+    await user.click(within(form).getByRole("button", { name: "Tambah identitas kandidat" }));
+
+    await waitFor(() =>
+      expect(createSaleIdentity).toHaveBeenCalledWith({
+        productId: 7,
+        kind: "UNIT",
+        code: "UJI-RASIO",
+        label: "Satuan Uji",
+        baseNum: 1,
+        baseDen: 0,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toContain(
+        "baseNum dan baseDen wajib diisi untuk UNIT/VARIANT.",
+      ),
+    );
+    expect(within(form).queryByText("UJI-RASIO")).toBeNull();
+    expect((within(form).getByLabelText("Kode identitas kandidat") as HTMLInputElement).value).toBe(
+      "UJI-RASIO",
+    );
+    expect(listSaleIdentities).toHaveBeenCalledTimes(1);
+  });
+
+  it("NEG-01: barcode identitas duplikat ditolak backend dan draft dipertahankan tanpa duplikasi chip", async () => {
+    const addIdentityBarcode = vi.fn(
+      async (_identityId: number, _barcode: string): Promise<SaleIdentityDto> => {
+        throw new ApiError(409, "DUPLICATE_BARCODE", "Barcode 000555 sudah dipakai.");
+      },
+    );
+    const source = buildSource({
+      listCatalogProducts: vi.fn(async () => [PRODUCT]),
+      listSaleIdentities: vi.fn(async () => [IDENTITY_UNIT]),
+      addIdentityBarcode,
+    });
+    const { user } = renderPage(source);
+
+    await screen.findByText("Produk Uji");
+    await user.click(screen.getByRole("button", { name: "Ubah SKU-001" }));
+    const form = screen.getByRole("form", { name: "Ubah produk" });
+    await within(form).findByText("Satuan · Satuan Uji Kandidat");
+
+    const barcodeInput = within(form).getByLabelText("Barcode baru identitas UJI-UNIT");
+    await user.type(barcodeInput, "000555");
+    await user.click(within(form).getByRole("button", { name: "Tambah barcode UJI-UNIT" }));
+
+    await waitFor(() => expect(addIdentityBarcode).toHaveBeenCalledWith(21, "000555"));
+    expect(typeof addIdentityBarcode.mock.calls[0]?.[1]).toBe("string");
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toContain("Barcode 000555 sudah dipakai."),
+    );
+    const chipList = within(form).getByLabelText("Barcode identitas UJI-UNIT");
+    expect(within(chipList).getAllByText("000555")).toHaveLength(1);
+    expect((barcodeInput as HTMLInputElement).value).toBe("000555");
+  });
+
+  it("NEG-02: barcode nol awal identitas dikirim sebagai string dan produk lama tetap tampil", async () => {
+    const productStok: CatalogProduct = { ...PRODUCT, stockOnHand: 24 };
+    const updatedIdentity: SaleIdentityDto = {
+      ...IDENTITY_UNIT,
+      barcodes: ["000555", "000777"],
+    };
+    const addIdentityBarcode = vi.fn(async (_identityId: number, _barcode: string): Promise<SaleIdentityDto> => updatedIdentity);
+    const source = buildSource({
+      listCatalogProducts: vi.fn(async () => [productStok]),
+      listSaleIdentities: vi.fn(async () => [IDENTITY_UNIT]),
+      addIdentityBarcode,
+    });
+    const { user } = renderPage(source);
+
+    const table = await screen.findByRole("table", { name: "Daftar barang" });
+    expect(table.textContent).toContain("Produk Uji");
+    expect(table.textContent).toContain("000123");
+
+    await user.click(screen.getByRole("button", { name: "Ubah SKU-001" }));
+    const form = screen.getByRole("form", { name: "Ubah produk" });
+    await within(form).findByText("Satuan · Satuan Uji Kandidat");
+
+    await user.type(within(form).getByLabelText("Barcode baru identitas UJI-UNIT"), "000777");
+    await user.click(within(form).getByRole("button", { name: "Tambah barcode UJI-UNIT" }));
+
+    await waitFor(() => expect(addIdentityBarcode).toHaveBeenCalledWith(21, "000777"));
+    expect(typeof addIdentityBarcode.mock.calls[0]?.[1]).toBe("string");
+    const chipList = within(form).getByLabelText("Barcode identitas UJI-UNIT");
+    await waitFor(() => expect(within(chipList).getByText("000777")).toBeTruthy());
+    expect(within(chipList).getByText("000555")).toBeTruthy();
+
+    const tableAfter = screen.getByRole("table", { name: "Daftar barang" });
+    expect(tableAfter.textContent).toContain("Produk Uji");
+    expect(tableAfter.textContent).toContain("000123");
+    expect(tableAfter.querySelector(".stock-cell__qty")?.textContent).toBe("24");
+  });
+
+  it("TASK-036/042: varian kandidat mengirim rasio apa adanya ke backend dan tetap nonaktif/UNVERIFIED", async () => {
+    const created: SaleIdentityDto = {
+      id: 23,
+      productId: 7,
+      kind: "VARIANT",
+      code: "UJI-VARIAN",
+      label: "Varian Rasa Uji",
+      baseNum: 3,
+      baseDen: 2,
+      active: false,
+      ratioStatus: "UNVERIFIED",
+      version: 1,
+      barcodes: [],
+    };
+    const createSaleIdentity = vi.fn(async () => created);
+    const source = buildSource({
+      listCatalogProducts: vi.fn(async () => [PRODUCT]),
+      listSaleIdentities: vi.fn(async () => []),
+      createSaleIdentity,
+    });
+    const { user } = renderPage(source);
+
+    await screen.findByText("Produk Uji");
+    await user.click(screen.getByRole("button", { name: "Ubah SKU-001" }));
+    const form = screen.getByRole("form", { name: "Ubah produk" });
+    await within(form).findByText("Belum ada identitas jual kandidat untuk produk ini.");
+
+    await user.selectOptions(within(form).getByLabelText("Jenis identitas kandidat"), "VARIANT");
+    await user.type(within(form).getByLabelText("Kode identitas kandidat"), "UJI-VARIAN");
+    await user.type(within(form).getByLabelText("Label identitas kandidat"), "Varian Rasa Uji");
+    await user.type(within(form).getByLabelText("Pembilang rasio kandidat"), "3");
+    await user.type(within(form).getByLabelText("Penyebut rasio kandidat"), "2");
+    await user.click(within(form).getByRole("button", { name: "Tambah identitas kandidat" }));
+
+    await waitFor(() =>
+      expect(createSaleIdentity).toHaveBeenCalledWith({
+        productId: 7,
+        kind: "VARIANT",
+        code: "UJI-VARIAN",
+        label: "Varian Rasa Uji",
+        baseNum: 3,
+        baseDen: 2,
+      }),
+    );
+    await within(form).findByText("Varian · Varian Rasa Uji");
+    expect(within(form).getByText("Rasio 3/2")).toBeTruthy();
+    expect(within(form).getByText("Nonaktif")).toBeTruthy();
+    expect(within(form).getByText("UNVERIFIED")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("belum aktif untuk toko");
+  });
+
+  it("TASK-038: konflik harga efektif 409 menampilkan pesan backend dan mempertahankan draft harga/alasan", async () => {
+    const addIdentityPrice = vi.fn(
+      async (_identityId: number, _input: AddIdentityPriceInput) => {
+        throw new ApiError(
+          409,
+          "DUPLICATE_SKU",
+          "Harga untuk waktu efektif tersebut sudah tersimpan.",
+        );
+      },
+    );
+    const source = buildSource({
+      listCatalogProducts: vi.fn(async () => [PRODUCT]),
+      listSaleIdentities: vi.fn(async () => [IDENTITY_UNIT]),
+      getIdentityPrice: vi.fn(async () => null),
+      addIdentityPrice,
+    });
+    const { user } = renderPage(source);
+
+    await screen.findByText("Produk Uji");
+    await user.click(screen.getByRole("button", { name: "Ubah SKU-001" }));
+    const form = screen.getByRole("form", { name: "Ubah produk" });
+    await within(form).findByText("Satuan · Satuan Uji Kandidat");
+
+    const priceInput = within(form).getByLabelText("Harga identitas UJI-UNIT");
+    const reasonInput = within(form).getByLabelText("Alasan harga UJI-UNIT");
+    await user.type(priceInput, "4500");
+    await user.type(reasonInput, "uji konflik harga");
+    await user.click(within(form).getByRole("button", { name: "Simpan harga UJI-UNIT" }));
+
+    await waitFor(() =>
+      expect(addIdentityPrice).toHaveBeenCalledWith(21, {
+        priceRp: 4500,
+        reason: "uji konflik harga",
+      }),
+    );
+    await waitFor(() => {
+      const statusText = screen.getByRole("status").textContent ?? "";
+      expect(statusText).toContain("Konflik harga dari backend");
+      expect(statusText).toContain("Harga untuk waktu efektif tersebut sudah tersimpan.");
+      expect(statusText).toContain("draft harga dipertahankan");
+    });
+    expect((priceInput as HTMLInputElement).value).toBe("4500");
+    expect((reasonInput as HTMLInputElement).value).toBe("uji konflik harga");
+    expect(within(form).getByText("Harga snapshot identitas belum tersedia.")).toBeTruthy();
+  });
+
+  it("TASK-040: komposisi paket berversi dibuat dan disetujui kandidat tanpa mengaktifkan identitas", async () => {
+    const component: CatalogProduct = {
+      ...PRODUCT,
+      id: 8,
+      sku: "SKU-002",
+      name: "Komponen Uji",
+      barcodes: [],
+    };
+    const packageIdentity: SaleIdentityDto = {
+      id: 22,
+      productId: 7,
+      kind: "PACKAGE",
+      code: "PKG-1",
+      label: "Paket Uji",
+      baseNum: 1,
+      baseDen: 1,
+      active: false,
+      ratioStatus: "UNVERIFIED",
+      version: 1,
+      barcodes: [],
+    };
+    const composition: PackageCompositionDto = {
+      packageIdentityId: 22,
+      version: 1,
+      components: [{ componentProductId: 8, qtyBase: 2 }],
+    };
+    const approval: PackageCompositionApprovalDto = {
+      packageIdentityId: 22,
+      compositionVersion: 1,
+      baseNum: 1,
+      baseDen: 1,
+      roundingPolicy: "EXACT",
+      approvedBy: 1,
+      approvedAtMs: 1_800_000_000_000,
+    };
+    const createPackageComposition = vi.fn(async () => composition);
+    const approvePackageComposition = vi.fn(async () => approval);
+    const source = buildSource({
+      listCatalogProducts: vi.fn(async () => [PRODUCT, component]),
+      listSaleIdentities: vi.fn(async () => [packageIdentity]),
+      createPackageComposition,
+      approvePackageComposition,
+    });
+    const { user } = renderPage(source);
+
+    await screen.findByText("Produk Uji");
+    await user.click(screen.getByRole("button", { name: "Ubah SKU-001" }));
+    const form = screen.getByRole("form", { name: "Ubah produk" });
+    await within(form).findByText("Paket · Paket Uji");
+
+    await user.click(within(form).getByRole("button", { name: "Komposisi paket PKG-1" }));
+    await user.selectOptions(
+      within(form).getByLabelText("Komponen paket PKG-1 #1"),
+      "8",
+    );
+    await user.type(within(form).getByLabelText("Qty dasar #1"), "2");
+    await user.click(within(form).getByRole("button", { name: "Simpan komposisi PKG-1" }));
+
+    await waitFor(() =>
+      expect(createPackageComposition).toHaveBeenCalledWith(22, [
+        { componentProductId: 8, qtyBase: 2 },
+      ]),
+    );
+    const approveButton = await within(form).findByRole("button", {
+      name: "Sahkan komposisi versi 1 (kandidat)",
+    });
+    expect((approveButton as HTMLButtonElement).disabled).toBe(false);
+    await user.click(approveButton);
+
+    await waitFor(() => expect(approvePackageComposition).toHaveBeenCalledWith(22, 1));
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toContain("identitas tetap belum aktif untuk toko"),
+    );
+    expect(within(form).getByText(/Komposisi versi 1 disahkan/).textContent).toContain(
+      "pembulatan EXACT",
+    );
+    expect(within(form).getByText("Nonaktif")).toBeTruthy();
+    expect(within(form).queryByRole("button", { name: /Aktifkan/i })).toBeNull();
+  });
+
+  it("V2-WP-016/018: STOCK_CREW hanya melihat identitas kandidat tanpa form/aksi mutasi dan tanpa includeInactive", async () => {
+    const crew: SessionUser = {
+      userId: 3,
+      username: "kru.stok",
+      displayName: "Kru Stok",
+      role: "STOCK_CREW",
+    };
+    const listSaleIdentities = vi.fn(async () => [IDENTITY_UNIT]);
+    const source = buildSource({
+      listCatalogProducts: vi.fn(async () => [{ ...PRODUCT, stockOnHand: 24 }]),
+      listSaleIdentities,
+    });
+
+    render(
+      <ProductsPage
+        dataSource={source}
+        currentUser={crew}
+        view="list"
+        onSessionExpired={vi.fn()}
+      />,
+    );
+
+    await screen.findByText("Produk Uji");
+    await userEvent.setup().click(
+      screen.getByRole("button", { name: "Lihat identitas kandidat SKU-001" }),
+    );
+
+    const section = await screen.findByRole("region", {
+      name: "Identitas jual kandidat hanya lihat",
+    });
+    expect(listSaleIdentities).toHaveBeenCalledWith(7, undefined);
+    expect(section.textContent).toContain("Satuan · Satuan Uji Kandidat");
+    expect(section.textContent).toContain("Nonaktif");
+    expect(section.textContent).toContain("UNVERIFIED");
+    expect(section.textContent).toContain("000555");
+    expect(within(section).queryByRole("button", { name: "Tambah identitas kandidat" })).toBeNull();
+    expect(within(section).queryByRole("button", { name: "Tambah barcode UJI-UNIT" })).toBeNull();
+    expect(within(section).queryByRole("button", { name: "Simpan harga UJI-UNIT" })).toBeNull();
+    expect(screen.queryByRole("form", { name: "Ubah produk" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Tambah Barang/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Ubah SKU-001/i })).toBeNull();
+  });
 });

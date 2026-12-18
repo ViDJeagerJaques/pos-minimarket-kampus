@@ -3,7 +3,12 @@ import { ApiError } from "../api/errors";
 import type {
   CatalogProduct,
   CategorySummary,
+  IdentityPriceDto,
+  PackageCompositionApprovalDto,
+  PackageCompositionDto,
   PosDataSource,
+  SaleIdentityDto,
+  SaleIdentityKind,
   SessionUser,
   SupplierSummary,
 } from "../api/types";
@@ -61,6 +66,31 @@ type Confirmation =
   | { kind: "toggle"; product: CatalogProduct; nextActive: boolean }
   | { kind: "remove-barcode"; product: CatalogProduct; barcode: string }
   | { kind: "create-product" };
+
+type IdentityDraft = { barcode: string; price: string; priceReason: string };
+type CompositionRowDraft = { componentProductId: string; qtyBase: string };
+type NewIdentityDraft = {
+  kind: SaleIdentityKind;
+  code: string;
+  label: string;
+  baseNum: string;
+  baseDen: string;
+};
+
+const EMPTY_IDENTITY_DRAFT: IdentityDraft = { barcode: "", price: "", priceReason: "" };
+const EMPTY_NEW_IDENTITY: NewIdentityDraft = {
+  kind: "UNIT",
+  code: "",
+  label: "",
+  baseNum: "",
+  baseDen: "",
+};
+const IDENTITY_KIND_LABEL: Record<SaleIdentityKind, string> = {
+  BASE: "Satuan dasar",
+  UNIT: "Satuan",
+  VARIANT: "Varian",
+  PACKAGE: "Paket",
+};
 
 const MAX_PRODUCTS = 100;
 
@@ -142,6 +172,24 @@ export function ProductsPage({
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [edit, setEdit] = useState<EditState | null>(null);
 
+  // Kandidat V2-WP-018: satuan/varian/paket, barcode identitas, harga snapshot.
+  const [candidateProduct, setCandidateProduct] = useState<CatalogProduct | null>(null);
+  const [saleIdentities, setSaleIdentities] = useState<SaleIdentityDto[] | null>(null);
+  const [saleIdentityLoading, setSaleIdentityLoading] = useState(false);
+  const [saleIdentityError, setSaleIdentityError] = useState<string | null>(null);
+  const [saleIdentityReloadKey, setSaleIdentityReloadKey] = useState(0);
+  const [identityPrices, setIdentityPrices] = useState<Record<number, IdentityPriceDto | null>>({});
+  const [identityDrafts, setIdentityDrafts] = useState<Record<number, IdentityDraft>>({});
+  const [newIdentity, setNewIdentity] = useState<NewIdentityDraft>(EMPTY_NEW_IDENTITY);
+  const [compositionIdentityId, setCompositionIdentityId] = useState<number | null>(null);
+  const [compositionRows, setCompositionRows] = useState<CompositionRowDraft[]>([
+    { componentProductId: "", qtyBase: "" },
+  ]);
+  const [compositions, setCompositions] = useState<Record<number, PackageCompositionDto | null>>({});
+  const [compositionApprovals, setCompositionApprovals] = useState<
+    Record<number, PackageCompositionApprovalDto | null>
+  >({});
+
   // Form produk baru.
   const [newSku, setNewSku] = useState("");
   const [newName, setNewName] = useState("");
@@ -180,6 +228,123 @@ export function ProductsPage({
     },
     [onSessionExpired],
   );
+
+  const candidateTargetProduct =
+    !isReadOnly && edit !== null ? edit.product : isReadOnly ? candidateProduct : null;
+  const candidateTargetId = candidateTargetProduct?.id ?? null;
+
+  useEffect(() => {
+    const listSaleIdentities = dataSource.listSaleIdentities;
+    if (candidateTargetId === null || typeof listSaleIdentities !== "function") {
+      setSaleIdentities(null);
+      setSaleIdentityLoading(false);
+      setSaleIdentityError(null);
+      setIdentityPrices({});
+      return;
+    }
+    let isActive = true;
+    setSaleIdentities(null);
+    setIdentityPrices({});
+    setSaleIdentityLoading(true);
+    setSaleIdentityError(null);
+    const options = isReadOnly ? undefined : { includeInactive: true };
+    Promise.resolve()
+      .then(() => listSaleIdentities(candidateTargetId, options))
+      .then((rows) => {
+        if (!isActive) return;
+        setSaleIdentities(Array.isArray(rows) ? rows : []);
+      })
+      .catch((error: unknown) => {
+        if (!isActive) return;
+        if (error instanceof ApiError && error.isSessionExpired) {
+          onSessionExpired();
+          return;
+        }
+        setSaleIdentities(null);
+        setSaleIdentityError(
+          error instanceof ApiError
+            ? error.message
+            : "Identitas jual kandidat gagal dimuat.",
+        );
+      })
+      .finally(() => {
+        if (isActive) setSaleIdentityLoading(false);
+      });
+    return () => {
+      isActive = false;
+    };
+  }, [dataSource, candidateTargetId, isReadOnly, saleIdentityReloadKey, onSessionExpired]);
+
+  useEffect(() => {
+    const getIdentityPrice = dataSource.getIdentityPrice;
+    if (saleIdentities === null || typeof getIdentityPrice !== "function") {
+      setIdentityPrices({});
+      return;
+    }
+    let isActive = true;
+    const options = isReadOnly ? undefined : { includeInactive: true };
+    Promise.all(
+      saleIdentities.map(async (identity) => {
+        try {
+          const price = await getIdentityPrice(identity.id, options);
+          return [identity.id, price] as const;
+        } catch (error: unknown) {
+          if (error instanceof ApiError && error.isSessionExpired) {
+            onSessionExpired();
+          }
+          return [identity.id, null] as const;
+        }
+      }),
+    ).then((entries) => {
+      if (!isActive) return;
+      const next: Record<number, IdentityPriceDto | null> = {};
+      for (const [identityId, price] of entries) {
+        next[identityId] = price;
+      }
+      setIdentityPrices(next);
+    });
+    return () => {
+      isActive = false;
+    };
+  }, [saleIdentities, dataSource, isReadOnly, onSessionExpired]);
+
+  useEffect(() => {
+    const getApproval = dataSource.getPackageCompositionApproval;
+    if (saleIdentities === null || typeof getApproval !== "function") {
+      setCompositionApprovals({});
+      return;
+    }
+    const packages = saleIdentities.filter((identity) => identity.kind === "PACKAGE");
+    if (packages.length === 0) {
+      setCompositionApprovals({});
+      return;
+    }
+    let isActive = true;
+    const options = isReadOnly ? undefined : { includeInactive: true };
+    Promise.all(
+      packages.map(async (identity) => {
+        try {
+          const approval = await getApproval(identity.id, options);
+          return [identity.id, approval] as const;
+        } catch (error: unknown) {
+          if (error instanceof ApiError && error.isSessionExpired) {
+            onSessionExpired();
+          }
+          return [identity.id, null] as const;
+        }
+      }),
+    ).then((entries) => {
+      if (!isActive) return;
+      const next: Record<number, PackageCompositionApprovalDto | null> = {};
+      for (const [identityId, approval] of entries) {
+        next[identityId] = approval;
+      }
+      setCompositionApprovals(next);
+    });
+    return () => {
+      isActive = false;
+    };
+  }, [saleIdentities, dataSource, isReadOnly, onSessionExpired]);
 
   useEffect(() => {
     let isActive = true;
@@ -576,6 +741,261 @@ export function ProductsPage({
     void confirmRemoveBarcode();
   }
 
+  function updateIdentityDraft(identityId: number, patch: Partial<IdentityDraft>): void {
+    setIdentityDrafts((previous) => ({
+      ...previous,
+      [identityId]: { ...(previous[identityId] ?? EMPTY_IDENTITY_DRAFT), ...patch },
+    }));
+  }
+
+  async function handleCreateSaleIdentity(): Promise<void> {
+    const createSaleIdentity = dataSource.createSaleIdentity;
+    if (edit === null || submitLockRef.current) return;
+    if (isReadOnly || typeof createSaleIdentity !== "function") {
+      setStatus({
+        tone: "warning",
+        text: "API identitas jual kandidat belum terhubung ke backend lokal.",
+      });
+      return;
+    }
+    submitLockRef.current = true;
+    setBusyProductId(edit.product.id);
+    try {
+      const kind = newIdentity.kind;
+      const payload = {
+        productId: edit.product.id,
+        kind,
+        code: newIdentity.code.trim(),
+        label: newIdentity.label.trim(),
+        ...(kind === "UNIT" || kind === "VARIANT"
+          ? { baseNum: Number(newIdentity.baseNum), baseDen: Number(newIdentity.baseDen) }
+          : {}),
+      };
+      const created = await createSaleIdentity(payload);
+      setSaleIdentities((previous) =>
+        previous === null ? [created] : [...previous, created],
+      );
+      setNewIdentity(EMPTY_NEW_IDENTITY);
+      setStatus({
+        tone: "success",
+        text: `Identitas kandidat "${created.code}" (${created.kind}) tersimpan nonaktif/UNVERIFIED; belum aktif untuk toko.`,
+      });
+    } catch (error) {
+      handleActionError(error, "Identitas jual kandidat gagal disimpan.");
+    } finally {
+      submitLockRef.current = false;
+      setBusyProductId(null);
+    }
+  }
+
+  async function handleAddIdentityBarcode(identity: SaleIdentityDto): Promise<void> {
+    const addIdentityBarcode = dataSource.addIdentityBarcode;
+    if (isReadOnly || submitLockRef.current || typeof addIdentityBarcode !== "function") return;
+    const draft = identityDrafts[identity.id] ?? EMPTY_IDENTITY_DRAFT;
+    const barcode = draft.barcode.trim();
+    if (barcode.length === 0) {
+      setStatus({ tone: "danger", text: "Barcode identitas wajib diisi." });
+      return;
+    }
+    submitLockRef.current = true;
+    setBusyProductId(identity.productId);
+    try {
+      const updated = await addIdentityBarcode(identity.id, barcode);
+      setSaleIdentities((previous) =>
+        previous === null
+          ? previous
+          : previous.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      updateIdentityDraft(identity.id, { barcode: "" });
+      setStatus({
+        tone: "success",
+        text: `Barcode "${barcode}" ditambahkan ke identitas kandidat "${updated.code}" (belum aktif untuk toko).`,
+      });
+    } catch (error) {
+      handleActionError(error, "Barcode identitas gagal ditambahkan.");
+    } finally {
+      submitLockRef.current = false;
+      setBusyProductId(null);
+    }
+  }
+
+  async function handleAddIdentityPrice(identity: SaleIdentityDto): Promise<void> {
+    const addIdentityPrice = dataSource.addIdentityPrice;
+    if (isReadOnly || submitLockRef.current || typeof addIdentityPrice !== "function") return;
+    const draft = identityDrafts[identity.id] ?? EMPTY_IDENTITY_DRAFT;
+    const priceRp = parsePrice(draft.price);
+    const reason = draft.priceReason.trim();
+    if (priceRp === null) {
+      setStatus({
+        tone: "danger",
+        text: "Harga identitas harus bilangan rupiah bulat dan tidak negatif.",
+      });
+      return;
+    }
+    if (reason.length === 0) {
+      setStatus({ tone: "danger", text: "Alasan perubahan harga identitas wajib diisi." });
+      return;
+    }
+    submitLockRef.current = true;
+    setBusyProductId(identity.productId);
+    try {
+      const price = await addIdentityPrice(identity.id, { priceRp, reason });
+      setIdentityPrices((previous) => ({ ...previous, [identity.id]: price }));
+      updateIdentityDraft(identity.id, { price: "", priceReason: "" });
+      setStatus({
+        tone: "success",
+        text: `Harga snapshot identitas kandidat "${identity.code}" disimpan Rp ${price.priceRp} (belum aktif untuk toko).`,
+      });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        setStatus({
+          tone: "warning",
+          text: `Konflik harga dari backend: ${error.message} Muat ulang identitas lalu periksa kembali; draft harga dipertahankan.`,
+        });
+      } else {
+        handleActionError(error, "Harga identitas gagal disimpan.");
+      }
+    } finally {
+      submitLockRef.current = false;
+      setBusyProductId(null);
+    }
+  }
+
+  async function handleOpenComposition(identity: SaleIdentityDto): Promise<void> {
+    if (compositionIdentityId === identity.id) {
+      setCompositionIdentityId(null);
+      return;
+    }
+    setCompositionIdentityId(identity.id);
+    setCompositionRows([{ componentProductId: "", qtyBase: "" }]);
+    const options = isReadOnly ? undefined : { includeInactive: true };
+    const getComposition = dataSource.getPackageComposition;
+    if (typeof getComposition === "function") {
+      try {
+        const composition = await getComposition(identity.id, undefined, options);
+        setCompositions((previous) => ({ ...previous, [identity.id]: composition }));
+        setCompositionRows(
+          composition.components.length > 0
+            ? composition.components.map((component) => ({
+                componentProductId: String(component.componentProductId),
+                qtyBase: String(component.qtyBase),
+              }))
+            : [{ componentProductId: "", qtyBase: "" }],
+        );
+      } catch (error) {
+        if (error instanceof ApiError && error.isSessionExpired) {
+          onSessionExpired();
+          return;
+        }
+        if (error instanceof ApiError && error.status === 404) {
+          setCompositions((previous) => ({ ...previous, [identity.id]: null }));
+        } else {
+          handleActionError(error, "Komposisi paket gagal dimuat.");
+        }
+      }
+    }
+    const getApproval = dataSource.getPackageCompositionApproval;
+    if (typeof getApproval === "function") {
+      try {
+        const approval = await getApproval(identity.id, options);
+        setCompositionApprovals((previous) => ({ ...previous, [identity.id]: approval }));
+      } catch (error) {
+        if (error instanceof ApiError && error.isSessionExpired) {
+          onSessionExpired();
+          return;
+        }
+        handleActionError(error, "Persetujuan komposisi paket gagal dimuat.");
+      }
+    }
+  }
+
+  function updateCompositionRow(index: number, patch: Partial<CompositionRowDraft>): void {
+    setCompositionRows((previous) =>
+      previous.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)),
+    );
+  }
+
+  function addCompositionRow(): void {
+    setCompositionRows((previous) => [...previous, { componentProductId: "", qtyBase: "" }]);
+  }
+
+  function removeCompositionRow(index: number): void {
+    setCompositionRows((previous) =>
+      previous.length <= 1 ? previous : previous.filter((_, rowIndex) => rowIndex !== index),
+    );
+  }
+
+  async function handleCreateComposition(identity: SaleIdentityDto): Promise<void> {
+    const createPackageComposition = dataSource.createPackageComposition;
+    if (isReadOnly || submitLockRef.current || typeof createPackageComposition !== "function") {
+      return;
+    }
+    const usedRows = compositionRows.filter(
+      (row) => row.componentProductId !== "" || row.qtyBase.trim() !== "",
+    );
+    if (
+      usedRows.length === 0 ||
+      usedRows.some((row) => row.componentProductId === "" || row.qtyBase.trim() === "")
+    ) {
+      setStatus({
+        tone: "danger",
+        text: "Pilih produk komponen dan isi qty dasar untuk setiap baris paket.",
+      });
+      return;
+    }
+    const components = usedRows.map((row) => ({
+      componentProductId: Number(row.componentProductId),
+      qtyBase: Number(row.qtyBase),
+    }));
+    submitLockRef.current = true;
+    setBusyProductId(identity.productId);
+    try {
+      const composition = await createPackageComposition(identity.id, components);
+      setCompositions((previous) => ({ ...previous, [identity.id]: composition }));
+      setCompositionApprovals((previous) => ({ ...previous, [identity.id]: null }));
+      setCompositionRows(
+        composition.components.map((component) => ({
+          componentProductId: String(component.componentProductId),
+          qtyBase: String(component.qtyBase),
+        })),
+      );
+      setStatus({
+        tone: "success",
+        text: `Komposisi paket versi ${composition.version} disimpan sebagai kandidat; belum aktif untuk toko.`,
+      });
+    } catch (error) {
+      handleActionError(error, "Komposisi paket gagal disimpan.");
+    } finally {
+      submitLockRef.current = false;
+      setBusyProductId(null);
+    }
+  }
+
+  async function handleApproveComposition(
+    identity: SaleIdentityDto,
+    version: number,
+  ): Promise<void> {
+    const approvePackageComposition = dataSource.approvePackageComposition;
+    if (isReadOnly || submitLockRef.current || typeof approvePackageComposition !== "function") {
+      return;
+    }
+    submitLockRef.current = true;
+    setBusyProductId(identity.productId);
+    try {
+      const approval = await approvePackageComposition(identity.id, version);
+      setCompositionApprovals((previous) => ({ ...previous, [identity.id]: approval }));
+      setStatus({
+        tone: "success",
+        text: `Komposisi paket versi ${approval.compositionVersion} disahkan (kandidat, pembulatan ${approval.roundingPolicy}); identitas tetap belum aktif untuk toko.`,
+      });
+    } catch (error) {
+      handleActionError(error, "Persetujuan komposisi paket gagal.");
+    } finally {
+      submitLockRef.current = false;
+      setBusyProductId(null);
+    }
+  }
+
   function toggleSupplier(idValue: number): void {
     setNewSupplierIds((previous) =>
       previous.includes(idValue)
@@ -677,6 +1097,556 @@ export function ProductsPage({
   const showCategorySection = view === "all" || (isMasterView && masterTab === "category");
   const showSupplierSection = view === "all" || (isMasterView && masterTab === "supplier");
   const showTagSection = view === "all" || (isMasterView && masterTab === "tags");
+
+  function renderSaleIdentitySection(targetProduct: CatalogProduct, readOnly: boolean) {
+    const listAvailable = typeof dataSource.listSaleIdentities === "function";
+    const createAvailable = typeof dataSource.createSaleIdentity === "function";
+    const barcodeAvailable = typeof dataSource.addIdentityBarcode === "function";
+    const priceAvailable = typeof dataSource.addIdentityPrice === "function";
+    const compositionAvailable = typeof dataSource.createPackageComposition === "function";
+    const approvalAvailable = typeof dataSource.approvePackageComposition === "function";
+
+    return (
+      <section
+        className="candidate-identity"
+        aria-label={
+          readOnly ? "Identitas jual kandidat hanya lihat" : "Pengaturan identitas jual kandidat"
+        }
+      >
+        <div className="admin-card__header" style={{ alignItems: "flex-start", gap: "12px" }}>
+          <div>
+            <h3 className="section-title">
+              {readOnly
+                ? "Identitas Jual Kandidat (hanya lihat)"
+                : "Satuan, Varian, Paket & Harga (Kandidat)"}
+            </h3>
+            <p className="admin-card__desc">
+              Kandidat V2-WP-018 untuk {targetProduct.sku} · {targetProduct.name}. Identitas baru
+              selalu nonaktif dan rasio UNVERIFIED; belum boleh diaktifkan untuk toko.
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={saleIdentityLoading}
+            onClick={() => setSaleIdentityReloadKey((previous) => previous + 1)}
+          >
+            <IconRotateCcw size={16} />
+            <span>Muat ulang identitas kandidat</span>
+          </Button>
+        </div>
+
+        <p className="status status--warning">
+          <strong className="status__label">Perhatian:</strong> Keputusan bisnis BIZ-01..03 masih
+          PENDING. Identitas kandidat tidak boleh dipakai untuk penjualan toko sebelum disahkan.
+        </p>
+        <p className="field-hint">
+          Konversi kuantitas dasar exact dihitung backend (BigInt) saat transaksi. UI tidak
+          menghitung konversi atau saldo otoritatif dan hanya menampilkan data dari kontrak domain.
+        </p>
+
+        {!listAvailable && (
+          <p className="status status--warning">
+            <strong className="status__label">Perhatian:</strong> Route HTTP identitas jual kandidat
+            belum terhubung ke backend lokal. Panel ini hanya menampilkan status belum terhubung.
+          </p>
+        )}
+
+        {saleIdentityError && (
+          <div className="account-load-error" style={{ marginBottom: "12px" }}>
+            <p className="field-error" role="alert" style={{ margin: 0 }}>
+              {saleIdentityError}
+            </p>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setSaleIdentityReloadKey((previous) => previous + 1)}
+            >
+              Coba lagi
+            </Button>
+          </div>
+        )}
+
+        {listAvailable && saleIdentityLoading && (
+          <p className="muted">Memuat identitas jual kandidat…</p>
+        )}
+
+        {listAvailable &&
+          !saleIdentityLoading &&
+          !saleIdentityError &&
+          saleIdentities !== null &&
+          saleIdentities.length === 0 && (
+            <p className="muted">Belum ada identitas jual kandidat untuk produk ini.</p>
+          )}
+
+        {saleIdentities !== null && saleIdentities.length > 0 && (
+          <ul
+            className="catalog-list"
+            aria-label="Daftar identitas jual kandidat"
+            style={{ listStyle: "none", paddingLeft: 0, display: "grid", gap: "10px", margin: 0 }}
+          >
+            {saleIdentities.map((identity) => {
+              const draft = identityDrafts[identity.id] ?? EMPTY_IDENTITY_DRAFT;
+              const hasPriceEntry = Object.prototype.hasOwnProperty.call(
+                identityPrices,
+                identity.id,
+              );
+              const price = hasPriceEntry ? (identityPrices[identity.id] ?? null) : null;
+              const composition = compositions[identity.id] ?? null;
+              const approval = compositionApprovals[identity.id] ?? null;
+              const isPackage = identity.kind === "PACKAGE";
+              const compositionOpen = compositionIdentityId === identity.id;
+              return (
+                <li
+                  key={identity.id}
+                  style={{
+                    border: "1px solid var(--color-border)",
+                    borderRadius: "8px",
+                    padding: "10px",
+                    display: "grid",
+                    gap: "8px",
+                  }}
+                >
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}>
+                    <strong>
+                      {IDENTITY_KIND_LABEL[identity.kind]} · {identity.label}
+                    </strong>
+                    <code>{identity.code}</code>
+                    <span className="badge">{identity.active ? "Aktif" : "Nonaktif"}</span>
+                    <span className="badge">{identity.ratioStatus}</span>
+                    <span className="muted">
+                      Rasio {identity.baseNum}/{identity.baseDen}
+                    </span>
+                    <span className="muted">Versi {identity.version}</span>
+                  </div>
+
+                  <div>
+                    {identity.barcodes.length === 0 ? (
+                      <span className="muted">Belum ada barcode identitas.</span>
+                    ) : (
+                      <div
+                        className="barcode-chip-list"
+                        aria-label={`Barcode identitas ${identity.code}`}
+                      >
+                        {identity.barcodes.map((code) => (
+                          <span key={code} className="barcode-chip">
+                            <span>{code}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    {hasPriceEntry ? (
+                      price ? (
+                        <span>
+                          Harga snapshot: <MoneyText amountRp={price.priceRp} />{" "}
+                          <span className="muted">
+                            (berlaku {new Date(price.effectiveAtMs).toLocaleString("id-ID")})
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="muted">Harga snapshot identitas belum tersedia.</span>
+                      )
+                    ) : (
+                      <span className="muted">Harga snapshot belum dimuat.</span>
+                    )}
+                  </div>
+
+                  {!readOnly && barcodeAvailable && (
+                    <div
+                      className="search__row"
+                      style={{ alignItems: "flex-end", marginTop: 0, maxWidth: "460px" }}
+                    >
+                      <div style={{ flex: 1 }}>
+                        <label
+                          htmlFor={`identity-barcode-${targetProduct.id}-${identity.id}`}
+                          className="field-label"
+                        >
+                          Barcode baru identitas {identity.code}
+                        </label>
+                        <input
+                          id={`identity-barcode-${targetProduct.id}-${identity.id}`}
+                          className="input"
+                          type="text"
+                          maxLength={64}
+                          placeholder="000123"
+                          value={draft.barcode}
+                          onChange={(event) =>
+                            updateIdentityDraft(identity.id, { barcode: event.target.value })
+                          }
+                          disabled={busyProductId !== null}
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        style={{ marginTop: 0 }}
+                        disabled={busyProductId !== null || draft.barcode.trim().length === 0}
+                        onClick={() => void handleAddIdentityBarcode(identity)}
+                      >
+                        <IconPlus size={16} />
+                        <span>Tambah barcode {identity.code}</span>
+                      </Button>
+                    </div>
+                  )}
+
+                  {!readOnly && priceAvailable && (
+                    <div
+                      className="search__row"
+                      style={{ alignItems: "flex-end", marginTop: 0, maxWidth: "720px" }}
+                    >
+                      <div style={{ flex: 1 }}>
+                        <label
+                          htmlFor={`identity-price-${targetProduct.id}-${identity.id}`}
+                          className="field-label"
+                        >
+                          Harga identitas {identity.code}
+                        </label>
+                        <input
+                          id={`identity-price-${targetProduct.id}-${identity.id}`}
+                          className="input"
+                          type="text"
+                          inputMode="numeric"
+                          placeholder="4000"
+                          value={draft.price}
+                          onChange={(event) =>
+                            updateIdentityDraft(identity.id, { price: event.target.value })
+                          }
+                          disabled={busyProductId !== null}
+                        />
+                      </div>
+                      <div style={{ flex: 1 }}>
+                        <label
+                          htmlFor={`identity-price-reason-${targetProduct.id}-${identity.id}`}
+                          className="field-label"
+                        >
+                          Alasan harga {identity.code}
+                        </label>
+                        <input
+                          id={`identity-price-reason-${targetProduct.id}-${identity.id}`}
+                          className="input"
+                          type="text"
+                          maxLength={120}
+                          placeholder="Contoh: harga kandidat uji"
+                          value={draft.priceReason}
+                          onChange={(event) =>
+                            updateIdentityDraft(identity.id, { priceReason: event.target.value })
+                          }
+                          disabled={busyProductId !== null}
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        style={{ marginTop: 0 }}
+                        disabled={
+                          busyProductId !== null ||
+                          draft.price.trim().length === 0 ||
+                          draft.priceReason.trim().length === 0
+                        }
+                        onClick={() => void handleAddIdentityPrice(identity)}
+                      >
+                        Simpan harga {identity.code}
+                      </Button>
+                    </div>
+                  )}
+
+                  {isPackage && (
+                    <div>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => void handleOpenComposition(identity)}
+                      >
+                        {compositionOpen
+                          ? `Tutup komposisi ${identity.code}`
+                          : `Komposisi paket ${identity.code}`}
+                      </Button>
+                      {composition && (
+                        <p className="field-hint">
+                          Versi komposisi terakhir: {composition.version} · komponen:{" "}
+                          {composition.components
+                            .map(
+                              (component) =>
+                                `#${component.componentProductId} (${component.qtyBase} dasar)`,
+                            )
+                            .join(", ")}
+                        </p>
+                      )}
+                      {approval && (
+                        <p className="field-hint">
+                          Komposisi versi {approval.compositionVersion} disahkan (pembulatan{" "}
+                          {approval.roundingPolicy}, rasio {approval.baseNum}/{approval.baseDen});
+                          identitas paket tetap {identity.active ? "aktif" : "nonaktif"}.
+                        </p>
+                      )}
+                      {compositionOpen && !readOnly && compositionAvailable && (
+                        <div style={{ marginTop: "8px", display: "grid", gap: "8px" }}>
+                          {compositionRows.map((row, rowIndex) => (
+                            <div
+                              key={rowIndex}
+                              className="search__row"
+                              style={{ margin: 0, alignItems: "flex-end" }}
+                            >
+                              <div style={{ flex: 1 }}>
+                                <label
+                                  htmlFor={`composition-product-${identity.id}-${rowIndex}`}
+                                  className="field-label"
+                                >
+                                  Komponen paket {identity.code} #{rowIndex + 1}
+                                </label>
+                                <select
+                                  id={`composition-product-${identity.id}-${rowIndex}`}
+                                  className="input"
+                                  value={row.componentProductId}
+                                  onChange={(event) =>
+                                    updateCompositionRow(rowIndex, {
+                                      componentProductId: event.target.value,
+                                    })
+                                  }
+                                  disabled={busyProductId !== null}
+                                >
+                                  <option value="">Pilih produk komponen…</option>
+                                  {(products ?? [])
+                                    .filter((item) => item.id !== targetProduct.id)
+                                    .map((item) => (
+                                      <option key={item.id} value={item.id}>
+                                        {item.sku} — {item.name}
+                                      </option>
+                                    ))}
+                                </select>
+                              </div>
+                              <div style={{ width: "120px" }}>
+                                <label
+                                  htmlFor={`composition-qty-${identity.id}-${rowIndex}`}
+                                  className="field-label"
+                                >
+                                  Qty dasar #{rowIndex + 1}
+                                </label>
+                                <input
+                                  id={`composition-qty-${identity.id}-${rowIndex}`}
+                                  className="input"
+                                  type="text"
+                                  inputMode="numeric"
+                                  placeholder="1"
+                                  value={row.qtyBase}
+                                  onChange={(event) =>
+                                    updateCompositionRow(rowIndex, { qtyBase: event.target.value })
+                                  }
+                                  disabled={busyProductId !== null}
+                                />
+                              </div>
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                style={{ marginTop: 0 }}
+                                disabled={busyProductId !== null || compositionRows.length <= 1}
+                                onClick={() => removeCompositionRow(rowIndex)}
+                              >
+                                Hapus baris
+                              </Button>
+                            </div>
+                          ))}
+                          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              disabled={busyProductId !== null}
+                              onClick={addCompositionRow}
+                            >
+                              <IconPlus size={16} />
+                              <span>Tambah komponen</span>
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="primary"
+                              disabled={busyProductId !== null}
+                              onClick={() => void handleCreateComposition(identity)}
+                            >
+                              Simpan komposisi {identity.code}
+                            </Button>
+                            {approvalAvailable && (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                disabled={busyProductId !== null || composition === null}
+                                onClick={() =>
+                                  void handleApproveComposition(
+                                    identity,
+                                    composition?.version ?? 0,
+                                  )
+                                }
+                              >
+                                Sahkan komposisi versi {composition?.version ?? "?"} (kandidat)
+                              </Button>
+                            )}
+                          </div>
+                          <p className="field-hint">
+                            Backend menolak komponen ganda, produk hilang, dan siklus paket.
+                            Persetujuan versi komposisi tidak mengaktifkan identitas maupun
+                            penjualan toko.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        {!readOnly && (
+          <div className="catalog-barcodes" style={{ marginTop: "12px" }}>
+            <h4 className="section-title">Tambah identitas jual kandidat</h4>
+            {!createAvailable && (
+              <p className="status status--warning">
+                <strong className="status__label">Perhatian:</strong> Metode createSaleIdentity
+                belum tersedia pada data source ini; formulir tambah identitas kandidat dinonaktifkan.
+              </p>
+            )}
+            <div className="form-grid">
+              <div>
+                <label
+                  htmlFor={`identity-kind-${targetProduct.id}`}
+                  className="field-label"
+                >
+                  Jenis identitas kandidat
+                </label>
+                <select
+                  id={`identity-kind-${targetProduct.id}`}
+                  className="input"
+                  value={newIdentity.kind}
+                  onChange={(event) =>
+                    setNewIdentity((previous) => ({
+                      ...previous,
+                      kind: event.target.value as SaleIdentityKind,
+                    }))
+                  }
+                  disabled={busyProductId !== null || !createAvailable}
+                >
+                  <option value="UNIT">UNIT (satuan jual)</option>
+                  <option value="VARIANT">VARIANT (varian)</option>
+                  <option value="PACKAGE">PACKAGE (paket)</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor={`identity-code-${targetProduct.id}`}
+                  className="field-label"
+                >
+                  Kode identitas kandidat
+                </label>
+                <input
+                  id={`identity-code-${targetProduct.id}`}
+                  className="input"
+                  type="text"
+                  maxLength={64}
+                  placeholder="Contoh: UJI-UNIT"
+                  value={newIdentity.code}
+                  onChange={(event) =>
+                    setNewIdentity((previous) => ({ ...previous, code: event.target.value }))
+                  }
+                  disabled={busyProductId !== null || !createAvailable}
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor={`identity-label-${targetProduct.id}`}
+                  className="field-label"
+                >
+                  Label identitas kandidat
+                </label>
+                <input
+                  id={`identity-label-${targetProduct.id}`}
+                  className="input"
+                  type="text"
+                  maxLength={120}
+                  placeholder="Contoh: Satuan Uji Sintetis"
+                  value={newIdentity.label}
+                  onChange={(event) =>
+                    setNewIdentity((previous) => ({ ...previous, label: event.target.value }))
+                  }
+                  disabled={busyProductId !== null || !createAvailable}
+                />
+              </div>
+              {newIdentity.kind !== "PACKAGE" && (
+                <>
+                  <div>
+                    <label
+                      htmlFor={`identity-num-${targetProduct.id}`}
+                      className="field-label"
+                    >
+                      Pembilang rasio kandidat
+                    </label>
+                    <input
+                      id={`identity-num-${targetProduct.id}`}
+                      className="input"
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="1"
+                      value={newIdentity.baseNum}
+                      onChange={(event) =>
+                        setNewIdentity((previous) => ({
+                          ...previous,
+                          baseNum: event.target.value,
+                        }))
+                      }
+                      disabled={busyProductId !== null || !createAvailable}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor={`identity-den-${targetProduct.id}`}
+                      className="field-label"
+                    >
+                      Penyebut rasio kandidat
+                    </label>
+                    <input
+                      id={`identity-den-${targetProduct.id}`}
+                      className="input"
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="1"
+                      value={newIdentity.baseDen}
+                      onChange={(event) =>
+                        setNewIdentity((previous) => ({
+                          ...previous,
+                          baseDen: event.target.value,
+                        }))
+                      }
+                      disabled={busyProductId !== null || !createAvailable}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+            <p className="field-hint">
+              {newIdentity.kind === "PACKAGE"
+                ? "Rasio paket ditetapkan backend 1/1; komponen dipilih setelah identitas paket tersimpan."
+                : "Nilai rasio dikirim apa adanya ke backend untuk validasi exact; UI tidak menghitung konversi."}
+            </p>
+            <div
+              className="dialog__actions"
+              style={{ borderTop: "1px solid var(--color-border)", paddingTop: "12px" }}
+            >
+              <Button
+                type="button"
+                variant="primary"
+                disabled={busyProductId !== null || !createAvailable}
+                onClick={() => void handleCreateSaleIdentity()}
+              >
+                <IconPlus size={16} />
+                <span>Tambah identitas kandidat</span>
+              </Button>
+            </div>
+          </div>
+        )}
+      </section>
+    );
+  }
 
   return (
     <section className="admin-page" aria-labelledby="products-title" aria-busy={isLoading}>
@@ -1462,6 +2432,10 @@ export function ProductsPage({
                 </div>
               </div>
 
+              <div style={{ borderTop: "1px solid var(--color-border)", marginTop: "12px", paddingTop: "12px" }}>
+                {renderSaleIdentitySection(edit.product, false)}
+              </div>
+
               <div className="dialog__actions" style={{ borderTop: "1px solid var(--color-border)", paddingTop: "12px" }}>
                 <Button
                   variant="secondary"
@@ -1478,6 +2452,24 @@ export function ProductsPage({
                 </Button>
               </div>
             </form>
+          )}
+
+          {isReadOnly && candidateProduct !== null && (
+            <div className="admin-card">
+              {renderSaleIdentitySection(candidateProduct, true)}
+              <div
+                className="dialog__actions"
+                style={{ borderTop: "1px solid var(--color-border)", paddingTop: "12px" }}
+              >
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setCandidateProduct(null)}
+                >
+                  Tutup identitas kandidat
+                </Button>
+              </div>
+            </div>
           )}
 
           <div className="admin-card">
@@ -1716,6 +2708,7 @@ export function ProductsPage({
                         </th>
                         <th scope="col">Status</th>
                         <th scope="col">Barcode</th>
+                        {isReadOnly && <th scope="col">Identitas Kandidat</th>}
                         {!isReadOnly && <th scope="col">Aksi</th>}
                       </tr>
                     </thead>
@@ -1752,6 +2745,19 @@ export function ProductsPage({
                               <span className="barcode-cell">{product.barcodes.join(", ")}</span>
                             )}
                           </td>
+                          {isReadOnly && (
+                            <td>
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                aria-label={`Lihat identitas kandidat ${product.sku}`}
+                                onClick={() => setCandidateProduct(product)}
+                              >
+                                <IconLayers size={14} />
+                                <span>Lihat identitas</span>
+                              </Button>
+                            </td>
+                          )}
                           {!isReadOnly && (
                             <td>
                               <div className="table-actions">
