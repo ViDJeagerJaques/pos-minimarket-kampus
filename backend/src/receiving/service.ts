@@ -191,7 +191,7 @@ export type ReceivingService = {
   approveReceivingDraft(
     actor: SessionUser,
     draftId: unknown,
-    input?: { note?: unknown },
+    input?: { note?: unknown; expectedVersion?: unknown },
   ): { draft: ReceivingDraftDto; approval: ReceivingApprovalDto };
   commitReceivingDraft(
     actor: SessionUser,
@@ -218,7 +218,14 @@ export type ReceivingService = {
   ): ReceivingAttachmentDto & { contentBytes: Buffer };
   listReceivingHistory(
     actor: SessionUser,
-    options?: { limit?: unknown; supplierId?: unknown },
+    options?: {
+      limit?: unknown;
+      supplierId?: unknown;
+      productId?: unknown;
+      fromMs?: unknown;
+      toMs?: unknown;
+      cursor?: { committedAtMs?: unknown; receiptId?: unknown };
+    },
   ): ReceivingHistoryEntryDto[];
 };
 
@@ -715,8 +722,14 @@ export function createReceivingService(
       const draftId = assertPositiveInt(draftIdInput, "draftId");
       const product = this.lookupProductByBarcode(actor, input?.barcode);
       const actualQuantity = assertPositiveInt(input?.actualQuantity, "actualQuantity", MAX_QUANTITY);
-      const expectedQuantity =
-        input?.expectedQuantity === undefined || input?.expectedQuantity === null
+      const hasExplicitExpected =
+        input !== null &&
+        typeof input === "object" &&
+        Object.prototype.hasOwnProperty.call(input, "expectedQuantity") &&
+        input.expectedQuantity !== undefined;
+      const explicitExpectedQuantity = !hasExplicitExpected
+        ? undefined
+        : input.expectedQuantity === null
           ? null
           : assertNonNegativeInt(input.expectedQuantity, "expectedQuantity", MAX_QUANTITY);
       const purchasePriceRp = assertNonNegativeInt(input?.purchasePriceRp, "purchasePriceRp");
@@ -728,20 +741,33 @@ export function createReceivingService(
         const draft = requireEditableDraft(db, draftId);
         const existingItem = db
           .prepare(
-            `SELECT id, actual_quantity FROM receiving_draft_items
+            `SELECT id, actual_quantity, expected_quantity FROM receiving_draft_items
              WHERE draft_id = ? AND product_id = ?`,
           )
           .get(draftId, product.productId) as
-          | { id: number; actual_quantity: number }
+          | { id: number; actual_quantity: number; expected_quantity: number | null }
           | undefined;
         if (existingItem) {
+          const nextActualQuantity = Number(existingItem.actual_quantity) + actualQuantity;
+          if (!Number.isSafeInteger(nextActualQuantity) || nextActualQuantity > MAX_QUANTITY) {
+            throw new ValidationError(
+              `actualQuantity kumulatif melebihi batas maksimum ${MAX_QUANTITY}.`,
+              "actualQuantity",
+            );
+          }
+          const nextExpectedQuantity =
+            explicitExpectedQuantity === undefined
+              ? existingItem.expected_quantity === null
+                ? null
+                : Number(existingItem.expected_quantity)
+              : explicitExpectedQuantity;
           db.prepare(
             `UPDATE receiving_draft_items
              SET actual_quantity = ?, expected_quantity = ?, purchase_price_rp = ?
              WHERE id = ?`,
           ).run(
-            Number(existingItem.actual_quantity) + actualQuantity,
-            expectedQuantity,
+            nextActualQuantity,
+            nextExpectedQuantity,
             purchasePriceRp,
             Number(existingItem.id),
           );
@@ -750,7 +776,13 @@ export function createReceivingService(
             `INSERT INTO receiving_draft_items
                (draft_id, product_id, actual_quantity, expected_quantity, purchase_price_rp)
              VALUES (?, ?, ?, ?, ?)`,
-          ).run(draftId, product.productId, actualQuantity, expectedQuantity, purchasePriceRp);
+          ).run(
+            draftId,
+            product.productId,
+            actualQuantity,
+            explicitExpectedQuantity === undefined ? null : explicitExpectedQuantity,
+            purchasePriceRp,
+          );
         }
         invalidateDraftApprovalIfNeeded(db, draft, actor.userId, nowMs, "Item draft diubah via barcode");
         const result = loadDraft(db, draftId);
@@ -872,10 +904,7 @@ export function createReceivingService(
           }
         }
         if (loaded.purchaseInvoice) {
-          const computedTotal = loaded.items.reduce(
-            (sum, item) => sum + item.actualQuantity * item.purchasePriceRp,
-            0,
-          );
+          const computedTotal = computeCheckedItemsTotalRp(loaded.items);
           if (loaded.purchaseInvoice.amountRp !== computedTotal) {
             throw new ReceiptConflictError(
               `Selisih total faktur (${loaded.purchaseInvoice.amountRp}) vs total item (${computedTotal}). Draft ditahan.`,
@@ -915,12 +944,22 @@ export function createReceivingService(
       const draftId = assertPositiveInt(draftIdInput, "draftId");
       const note =
         input?.note === undefined || input?.note === null ? null : assertSupplierRef(input.note);
+      const expectedVersion =
+        input?.expectedVersion === undefined || input?.expectedVersion === null
+          ? null
+          : assertPositiveInt(input.expectedVersion, "expectedVersion");
       const nowMs = now();
 
       db.exec("BEGIN IMMEDIATE");
       try {
         assertActiveAdmin(actor);
         const draft = requireEditableDraft(db, draftId);
+        if (expectedVersion !== null && draft.version !== expectedVersion) {
+          throw new ReceiptConflictError(
+            `Versi draft (${draft.version}) tidak cocok dengan versi yang ditinjau (${expectedVersion}).`,
+            "version",
+          );
+        }
         if (draft.status !== "SUBMITTED") {
           throw new ReceiptConflictError(
             "Draft harus diajukan (SUBMITTED) sebelum dapat disetujui.",
@@ -975,7 +1014,8 @@ export function createReceivingService(
         const itemsForHash = loadedDraft.items
           .map((item) => ({ productId: item.productId, quantity: item.actualQuantity }))
           .sort((a, b) => a.productId - b.productId);
-        const hash = computeRequestHash({
+        const hash = computeDraftCommitHash({
+          draftId,
           receiptKey,
           supplierId: loadedDraft.supplierId,
           receivedBy: actor.userId,
@@ -983,15 +1023,19 @@ export function createReceivingService(
           items: itemsForHash,
         });
 
-        // NEG-01: Cek idempotensi attempt/receiptKey sebelum mutasi stok.
+        // NEG-01: Cek idempotensi attempt/receiptKey sebelum validasi katalog agar retry valid tetap berhasil.
         const existing = db
           .prepare("SELECT id, request_hash FROM goods_receipts WHERE receipt_key = ?")
           .get(receiptKey) as { id: number; request_hash: Uint8Array } | undefined;
         if (existing) {
-          if (Buffer.compare(Buffer.from(existing.request_hash), hash.bytes) !== 0) {
+          const existingId = Number(existing.id);
+          if (
+            loadedDraft.committedReceiptId !== existingId ||
+            Buffer.compare(Buffer.from(existing.request_hash), hash.bytes) !== 0
+          ) {
             throw new IdempotencyConflictError();
           }
-          const result = loadResult(Number(existing.id), true);
+          const result = loadResult(existingId, true);
           db.exec("COMMIT");
           return result;
         }
@@ -1157,10 +1201,39 @@ export function createReceivingService(
       db.exec("BEGIN IMMEDIATE");
       try {
         assertActiveReceivingReader(actor);
+        let effectiveReceiptId: number | null = receiptId;
         if (draftId !== null) {
-          requireDraftRow(db, draftId);
-        }
-        if (receiptId !== null) {
+          const draftRow = db
+            .prepare("SELECT id, status, committed_receipt_id FROM receiving_drafts WHERE id = ?")
+            .get(draftId) as
+            | { id: number; status: ReceivingDraftStatus; committed_receipt_id: number | null }
+            | undefined;
+          if (!draftRow) {
+            throw new NotFoundError(`Draft penerimaan ${draftId} tidak ditemukan.`);
+          }
+          if (draftRow.status === "COMMITTED") {
+            const committedId =
+              draftRow.committed_receipt_id === null ? null : Number(draftRow.committed_receipt_id);
+            if (committedId === null) {
+              throw new ReceiptConflictError("Draft committed tidak memiliki receiptId terkait.", "draftId");
+            }
+            if (receiptId !== null && receiptId !== committedId) {
+              throw new ReceiptConflictError(
+                `receiptId (${receiptId}) tidak cocok dengan penerimaan committed (${committedId}) dari draft ini.`,
+                "receiptId",
+              );
+            }
+            effectiveReceiptId = committedId;
+          } else {
+            if (receiptId !== null) {
+              throw new ReceiptConflictError(
+                "Draft belum committed sehingga tidak dapat ditautkan ke receiptId.",
+                "receiptId",
+              );
+            }
+            effectiveReceiptId = null;
+          }
+        } else if (receiptId !== null) {
           const r = db.prepare("SELECT id FROM goods_receipts WHERE id = ?").get(receiptId);
           if (!r) throw new NotFoundError(`Penerimaan ${receiptId} tidak ditemukan.`);
         }
@@ -1173,7 +1246,7 @@ export function createReceivingService(
           )
           .run(
             draftId,
-            receiptId,
+            effectiveReceiptId,
             docType,
             validatedFile.safeName,
             validatedFile.mimeType,
@@ -1273,6 +1346,32 @@ export function createReceivingService(
         options?.supplierId === undefined
           ? null
           : assertPositiveInt(options.supplierId, "supplierId");
+      const productFilter =
+        options?.productId === undefined
+          ? null
+          : assertPositiveInt(options.productId, "productId");
+      const fromMs =
+        options?.fromMs === undefined
+          ? null
+          : assertNonNegativeInt(options.fromMs, "fromMs");
+      const toMs =
+        options?.toMs === undefined
+          ? null
+          : assertNonNegativeInt(options.toMs, "toMs");
+      const cursorCommittedAtMs =
+        options?.cursor?.committedAtMs === undefined
+          ? null
+          : assertNonNegativeInt(options.cursor.committedAtMs, "cursor.committedAtMs");
+      const cursorReceiptId =
+        options?.cursor?.receiptId === undefined
+          ? null
+          : assertPositiveInt(options.cursor.receiptId, "cursor.receiptId");
+      if ((cursorCommittedAtMs === null) !== (cursorReceiptId === null)) {
+        throw new ValidationError(
+          "cursor wajib menyertakan committedAtMs dan receiptId sekaligus.",
+          "cursor",
+        );
+      }
       const receiptRows = db
         .prepare(
           `SELECT gr.id, gr.receipt_key, gr.supplier_id, s.name AS supplier_name, gr.supplier_ref,
@@ -1281,10 +1380,31 @@ export function createReceivingService(
            JOIN suppliers s ON s.id = gr.supplier_id
            JOIN users u ON u.id = gr.received_by
            WHERE (? IS NULL OR gr.supplier_id = ?)
+             AND (? IS NULL OR EXISTS (
+               SELECT 1 FROM receipt_items ri_f
+               WHERE ri_f.receipt_id = gr.id AND ri_f.product_id = ?
+             ))
+             AND (? IS NULL OR gr.committed_at_ms >= ?)
+             AND (? IS NULL OR gr.committed_at_ms <= ?)
+             AND (? IS NULL OR gr.committed_at_ms < ? OR (gr.committed_at_ms = ? AND gr.id < ?))
            ORDER BY gr.committed_at_ms DESC, gr.id DESC
            LIMIT ?`,
         )
-        .all(supplierFilter, supplierFilter, limit) as Array<{
+        .all(
+          supplierFilter,
+          supplierFilter,
+          productFilter,
+          productFilter,
+          fromMs,
+          fromMs,
+          toMs,
+          toMs,
+          cursorCommittedAtMs,
+          cursorCommittedAtMs,
+          cursorCommittedAtMs,
+          cursorReceiptId,
+          limit,
+        ) as Array<{
         id: number;
         receipt_key: string;
         supplier_id: number;
@@ -1453,6 +1573,44 @@ function parseCandidateItems(raw: unknown): ParsedCandidateItem[] {
   return parsed;
 }
 
+function computeDraftCommitHash(intent: {
+  draftId: number;
+  receiptKey: string;
+  supplierId: number;
+  receivedBy: number;
+  supplierRef: string | null;
+  items: Array<{ productId: number; quantity: number }>;
+}): { hex: string; bytes: Buffer } {
+  const canonical = JSON.stringify({
+    version: "goods-receipt-draft-v1",
+    draftId: intent.draftId,
+    receiptKey: intent.receiptKey,
+    supplierId: intent.supplierId,
+    receivedBy: intent.receivedBy,
+    supplierRef: intent.supplierRef,
+    items: intent.items.map((item) => ({ productId: item.productId, quantity: item.quantity })),
+  });
+  const bytes = createHash("sha256").update(canonical, "utf8").digest();
+  return { hex: bytes.toString("hex"), bytes };
+}
+
+function computeCheckedItemsTotalRp(
+  items: Array<{ actualQuantity: number; purchasePriceRp: number }>,
+): number {
+  let total = 0n;
+  const maxSafe = BigInt(Number.MAX_SAFE_INTEGER);
+  for (const item of items) {
+    total += BigInt(item.actualQuantity) * BigInt(item.purchasePriceRp);
+    if (total > maxSafe) {
+      throw new ValidationError(
+        "Total nominal penerimaan melebihi batas integer persis.",
+        "items",
+      );
+    }
+  }
+  return Number(total);
+}
+
 function parsePurchaseInvoiceInput(
   raw: unknown,
   items: ParsedCandidateItem[],
@@ -1466,10 +1624,7 @@ function parsePurchaseInvoiceInput(
   const obj = raw as ReceivingPurchaseInvoiceInput;
   const invoiceNumber = assertCleanText(obj.invoiceNumber, "purchaseInvoice.invoiceNumber", 80);
   const invoiceDateMs = assertNonNegativeInt(obj.invoiceDateMs, "purchaseInvoice.invoiceDateMs");
-  const computedTotal = items.reduce(
-    (sum, item) => sum + item.actualQuantity * item.purchasePriceRp,
-    0,
-  );
+  const computedTotal = computeCheckedItemsTotalRp(items);
   const amountRp =
     obj.declaredTotalRp === undefined || obj.declaredTotalRp === null
       ? computedTotal
@@ -1814,7 +1969,11 @@ function matchesMagicBytes(mimeType: string, bytes: Buffer): boolean {
       bytes[0] === 0x89 &&
       bytes[1] === 0x50 &&
       bytes[2] === 0x4e &&
-      bytes[3] === 0x47
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a
     );
   }
   if (mimeType === "image/jpeg") {
@@ -1852,7 +2011,9 @@ function validateAttachmentPayload(
     throw new ValidationError("mimeType wajib diisi.", "mimeType");
   }
   const mimeType = mimeTypeInput.trim().toLowerCase();
-  const allowedExts = ALLOWED_MIME_EXTENSIONS[mimeType];
+  const allowedExts = Object.prototype.hasOwnProperty.call(ALLOWED_MIME_EXTENSIONS, mimeType)
+    ? ALLOWED_MIME_EXTENSIONS[mimeType]
+    : undefined;
   if (!allowedExts || !allowedExts.includes(ext)) {
     throw new ValidationError(
       "Hanya lampiran foto (JPG/PNG/WEBP) atau PDF yang diizinkan.",

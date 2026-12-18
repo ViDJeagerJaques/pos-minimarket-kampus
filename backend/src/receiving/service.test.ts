@@ -501,3 +501,141 @@ test("V2-TASK-068: lampiran PDF/PNG valid diterima, file eksekusi/path traversal
     database.cleanup();
   }
 });
+
+test("CodeRabbit PR #82: batas kumulatif scan, preserve expectedQuantity, PNG 8-byte, prototype MIME, legacy key conflict, overflow total, attachment linkage, approval version, dan history cursor", () => {
+  const { database, db, admin } = setup();
+  try {
+    db.prepare(
+      "INSERT INTO product_barcodes (product_id, barcode) VALUES (1, '000999001'), (2, '000999002')",
+    ).run();
+    const service = createReceivingService(db, { now: () => FIXED_NOW });
+
+    // 1 & 9: Scan kumulatif <= 1_000_000 boleh, > 1_000_000 ditolak; omit expectedQuantity mempertahankan ekspektasi lama
+    const d1 = service.createReceivingDraft(admin, {
+      supplierId: 1,
+      items: [{ productId: 1, actualQuantity: 999_995, expectedQuantity: 1_000_000, purchasePriceRp: 100 }],
+    });
+    const d1Updated = service.addDraftItemByBarcode(admin, d1.id, {
+      barcode: "000999001",
+      actualQuantity: 5,
+      purchasePriceRp: 100,
+    });
+    assert.equal(d1Updated.items[0]?.actualQuantity, 1_000_000);
+    assert.equal(d1Updated.items[0]?.expectedQuantity, 1_000_000);
+    assert.throws(
+      () =>
+        service.addDraftItemByBarcode(admin, d1.id, {
+          barcode: "000999001",
+          actualQuantity: 1,
+          purchasePriceRp: 100,
+        }),
+      ValidationError,
+    );
+
+    // 2 & 3: Prototype MIME key ("constructor") & 4-byte PNG palsu ditolak ValidationError
+    assert.throws(
+      () =>
+        service.attachInvoiceFile(admin, {
+          draftId: d1.id,
+          docType: "PURCHASE_INVOICE",
+          fileName: "test.png",
+          mimeType: "constructor",
+          contentBytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        }),
+      ValidationError,
+    );
+    assert.throws(
+      () =>
+        service.attachInvoiceFile(admin, {
+          draftId: d1.id,
+          docType: "PURCHASE_INVOICE",
+          fileName: "bad8.png",
+          mimeType: "image/png",
+          contentBytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x00, 0x00, 0x00]),
+        }),
+      ValidationError,
+    );
+    const okPng = service.attachInvoiceFile(admin, {
+      draftId: d1.id,
+      docType: "PURCHASE_INVOICE",
+      fileName: "ok.png",
+      mimeType: "image/png",
+      contentBytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01]),
+    });
+    assert.equal(okPng.mimeType, "image/png");
+
+    // 5: Overflow total > MAX_SAFE_INTEGER ditolak ValidationError
+    assert.throws(
+      () =>
+        service.createReceivingDraft(admin, {
+          supplierId: 1,
+          items: [
+            {
+              productId: 1,
+              actualQuantity: 1_000_000,
+              purchasePriceRp: Number.MAX_SAFE_INTEGER,
+            },
+          ],
+          purchaseInvoice: { invoiceNumber: "INV-BIG", invoiceDateMs: FIXED_NOW },
+        }),
+      ValidationError,
+    );
+
+    // 6: Pending draft tidak boleh ditautkan ke receiptId
+    const legacy = service.receiveGoods(admin, {
+      receiptKey: "rcv-legacy-1",
+      supplierId: 1,
+      items: [{ productId: 2, quantity: 1 }],
+    });
+    assert.throws(
+      () =>
+        service.attachInvoiceFile(admin, {
+          draftId: d1.id,
+          receiptId: legacy.receiptId,
+          docType: "PURCHASE_INVOICE",
+          fileName: "link.pdf",
+          mimeType: "application/pdf",
+          contentBytes: Buffer.from("%PDF-1.4\nok"),
+        }),
+      ReceiptConflictError,
+    );
+
+    // 7: expectedVersion mismatch saat approve ditolak
+    service.submitReceivingDraft(admin, d1.id);
+    assert.throws(
+      () => service.approveReceivingDraft(admin, d1.id, { expectedVersion: d1Updated.version + 99 }),
+      ReceiptConflictError,
+    );
+    service.approveReceivingDraft(admin, d1.id, { expectedVersion: d1Updated.version });
+
+    // 4: commitReceivingDraft menolak receiptKey milik legacy receipt, dan retry valid tetap jalan walau produk dinonaktifkan
+    assert.throws(
+      () => service.commitReceivingDraft(admin, d1.id, { receiptKey: "rcv-legacy-1" }),
+      IdempotencyConflictError,
+    );
+    const committed = service.commitReceivingDraft(admin, d1.id, { receiptKey: "rcv-d1-commit" });
+    db.prepare("UPDATE products SET active = 0 WHERE id = 1").run();
+    const retryAfterDeactivate = service.commitReceivingDraft(admin, d1.id, {
+      receiptKey: "rcv-d1-commit",
+    });
+    assert.equal(retryAfterDeactivate.duplicate, true);
+    assert.equal(retryAfterDeactivate.receiptId, committed.receiptId);
+
+    // 8: listReceivingHistory filter productId + cursor stabil
+    const filteredProd1 = service.listReceivingHistory(admin, { productId: 1 });
+    assert.equal(filteredProd1.length, 1);
+    assert.equal(filteredProd1[0]?.receiptId, committed.receiptId);
+
+    const page1 = service.listReceivingHistory(admin, { limit: 1 });
+    assert.equal(page1.length, 1);
+    const page2 = service.listReceivingHistory(admin, {
+      limit: 1,
+      cursor: { committedAtMs: page1[0]!.committedAtMs, receiptId: page1[0]!.receiptId },
+    });
+    assert.equal(page2.length, 1);
+    assert.notEqual(page2[0]?.receiptId, page1[0]?.receiptId);
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
