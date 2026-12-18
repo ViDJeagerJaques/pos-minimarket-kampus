@@ -23,6 +23,7 @@ import { hashPassword } from "./password.ts";
 import { assertRole } from "./validation.ts";
 import { LOGIN_ROLES } from "./session.ts";
 import { bootstrapFirstAdmin, bootstrapSystemAdmin, issueOfflineRecoveryToken } from "./bootstrap.ts";
+import { main as authCliMain } from "./cli.ts";
 import { createAuthService } from "./service.ts";
 import { createSessionStore, type Role, type SessionStore, type SessionUser } from "./session.ts";
 import { createSecurityLogger } from "../security/securityLog.ts";
@@ -995,4 +996,15 @@ test("V2-WP-058-S2 / NEG-02: emergency_recovery_tokens offline membuka ADMIN ter
     ctx.db.close();
     ctx.database.cleanup();
   }
+});
+
+test("V2-WP-058 CLI: tolak --ttl-ms pada perintah bootstrap sebelum membuka DB", () => {
+  assert.equal(
+    authCliMain(["bootstrap-admin", "--username", "admin.uji", "--ttl-ms", "60000", "--db", "tidak-dibuka.sqlite"]),
+    1,
+  );
+  assert.equal(
+    authCliMain(["bootstrap-system-admin", "--username", "sys.uji", "--ttl-ms", "60000", "--db", "tidak-dibuka.sqlite"]),
+    1,
+  );
 });

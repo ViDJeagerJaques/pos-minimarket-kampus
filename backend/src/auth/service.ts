@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { checkIntegrity, readUserVersion } from "../../db/src/db.ts";
+import { readUserVersion } from "../../db/src/db.ts";
 import { writeAuthAudit } from "./audit.ts";
 import { bootstrapFirstAdmin, issueOfflineRecoveryToken, needsFirstAdminSetup } from "./bootstrap.ts";
 import {
@@ -276,6 +276,9 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
       }
       const old = input.oldPassword;
       return withTransaction(() => {
+        if (readUserVersion(db) < 5) {
+          throw new ConflictError("Skema database belum mutakhir; jalankan migrasi 0005 terlebih dahulu.");
+        }
         const row = db.prepare("SELECT password_hash, active FROM users WHERE id = ?").get(actor.userId) as { password_hash: string; active: number } | undefined;
         if (!row || row.active !== 1) throw new AuthRequiredError();
         if (!verifyPassword(old, row.password_hash)) throw new ValidationError("Sandi lama tidak cocok.", "oldPassword");
@@ -301,6 +304,9 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
         throw new ValidationError("Gunakan formulir ubah sandi sendiri untuk mengubah sandi Anda.", "userId");
       }
       return withTransaction(() => {
+        if (readUserVersion(db) < 5) {
+          throw new ConflictError("Skema database belum mutakhir; jalankan migrasi 0005 terlebih dahulu.");
+        }
         assertActiveAdmin(actor);
         const target = findUserRow(id);
         const resetAt = now();
@@ -349,6 +355,9 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
       const role = assertRole(input?.role);
 
       return withTransaction(() => {
+        if (readUserVersion(db) < 5) {
+          throw new ConflictError("Skema database belum mutakhir; jalankan migrasi 0005 terlebih dahulu.");
+        }
         assertActiveAdmin(actor);
         const existing = db
           .prepare("SELECT 1 AS found FROM users WHERE username = ? COLLATE NOCASE")
@@ -397,6 +406,9 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
       const nextRole = hasRole ? assertRole(input.role, "role") : null;
 
       return withTransaction(() => {
+        if (readUserVersion(db) < 5) {
+          throw new ConflictError("Skema database belum mutakhir; jalankan migrasi 0005 terlebih dahulu.");
+        }
         assertActiveAdmin(actor);
         const current = findUserRow(id);
         const nextActive = hasActive ? (input.active as boolean) : current.active;
@@ -462,15 +474,17 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
       if (actor.role !== "ADMIN" && actor.role !== "SYSTEM_ADMIN") {
         throw new ForbiddenError("Hanya ADMIN atau SYSTEM_ADMIN yang boleh memeriksa kesehatan lokal.");
       }
-      const integrity = checkIntegrity(db);
+      // Pemeriksaan ringan (tanpa full table/FK scan pada request POS aktif).
+      const ping = db.prepare("SELECT 1 AS ok").get() as { ok: number } | undefined;
+      const quick = db.prepare("PRAGMA quick_check(1)").get() as { quick_check?: string } | undefined;
+      const integrity = quick?.quick_check ?? "unknown";
       const schemaVersion = readUserVersion(db);
       return {
-        status: integrity.integrity === "ok" && integrity.foreignKeyViolations === 0 ? "ok" : "degraded",
+        status: ping?.ok === 1 && integrity === "ok" && schemaVersion >= 5 ? "ok" : "degraded",
         offlineReady: true,
         timestampMs: now(),
         db: {
-          integrity: integrity.integrity,
-          foreignKeyViolations: integrity.foreignKeyViolations,
+          integrity,
           schemaVersion,
         },
       };

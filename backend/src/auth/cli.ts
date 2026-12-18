@@ -45,9 +45,12 @@ function parseArgs(argv: string[]): Options {
       options.username = value;
       index += 1;
     } else if (arg === "--ttl-ms") {
+      if (options.command !== "issue-recovery-token") {
+        throw new Error("--ttl-ms hanya berlaku untuk perintah issue-recovery-token.");
+      }
       const value = rest[index + 1];
-      if (!value) {
-        throw new Error("--ttl-ms memerlukan angka.");
+      if (!value || !/^\d+$/.test(value)) {
+        throw new Error("--ttl-ms memerlukan angka bulat positif.");
       }
       options.ttlMs = Number(value);
       index += 1;
