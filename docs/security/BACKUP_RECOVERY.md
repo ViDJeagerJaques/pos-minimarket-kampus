@@ -130,3 +130,42 @@ Bukti latihan nyata ada di `docs/laporan/evidence/TASK-030/`: `qa-source-snapsho
 ## 10. Belum final
 
 Lokasi USB/drive, jadwal/retensi, RPO/RTO, penjaga media, dan prosedur penggantian DB produksi belum disetujui. Jangan menaikkan status dokumen ini hanya karena latihan DEMO lulus.
+
+## 11. SOP BCP/DRP, Target RPO/RTO Kandidat, Jadwal/Retensi Kandidat, & Tugas Teknisi Cadangan (V2-WP-059)
+
+Bagian ini menyusun baseline **CANDIDATE** untuk memenuhi prasyarat sebelum produksi (`GAP-V2-012`, `FR-107`, `FR-110`, `NFR-13`, `ADD-024`, `ADD-025`, `ADD-029`, `ADD-030`, §11.5). Keputusan bisnis tertulis dari Pengelola (`BIZ`/`VAL`) masih **PENDING** sehingga seluruh parameter di bawah berstatus kandidat dan tidak boleh diklaim sebagai SOP final produksi sebelum pengesahan tertulis dan uji perangkat target (`VAL-04`, `VAL-06`).
+
+### 11.1 Target RPO dan RTO (CANDIDATE)
+
+| Parameter | Nilai Kandidat | Cakupan | Status |
+| --- | --- | --- | --- |
+| RPO (Recovery Point Objective) | Maksimal 1 shift / akhir hari operasional (saat backup tutup shift/harian selesai) | Data penjualan, stok, kas shift, audit log SQLite lokal | CANDIDATE (menunggu pengesahan Pengelola) |
+| RTO (Recovery Time Objective) | Maksimal 60 menit sejak insiden kerusakan/kehilangan DB terdeteksi hingga kasir beroperasi kembali pada salinan terverifikasi | Restore salinan lokal/USB + verifikasi checksum/integritas + start ulang layanan lokal | CANDIDATE (menunggu uji PC tujuan `VAL-04` & media eksternal `VAL-06`) |
+
+### 11.2 Jadwal Backup dan Kebijakan Retensi (CANDIDATE)
+
+| Jenis Cadangan | Jadwal Kandidat | Lokasi Penyimpanan | Retensi Kandidat | Status |
+| --- | --- | --- | --- | --- |
+| Backup lokal otomatis/terjadwal (`db/src/cli.ts backup`) | Setiap tutup shift (`Shift 1` & `Shift 2`) dan sebelum migrasi/upgrade | Direktori lokal terisolasi di PC kasir (`POS_BACKUP_DIR` / `backups/`) | 14 hari atau minimal 28 snapshot terakhir | CANDIDATE |
+| Salinan eksternal offline (`ADD-024/025`) | Setiap akhir hari operasional setelah tutup toko | Media eksternal USB dedicated milik minimarket (disimpan terpisah dari PC kasir) | 30 hari rotasi | CANDIDATE (belum diuji di media USB fisik `VAL-06`) |
+| Arsip audit/pra-upgrade | Sebelum setiap pembaruan installer `.exe` atau migrasi skema | Lokal + media eksternal | 90 hari | CANDIDATE |
+
+### 11.3 Prosedur Operasional BCP/DRP (Business Continuity & Disaster Recovery)
+
+1. **Deteksi dan Penghentian Penulis:** Saat terjadi indikasi korup DB, kegagalan disk, atau kegagalan upgrade, hentikan seluruh proses penulis (`backend` HTTP server dan aplikasi desktop Electron) agar tidak ada transaksi baru atau penimpaan file.
+2. **Isolasi dan Pengamanan Bukti:** Salin file DB aktif yang bermasalah dan direktori konfigurasi/log ke folder karantina terpisah (`quarantine/`) tanpa menimpa atau menghapus file asli.
+3. **Pemilihan Snapshot dan Verifikasi Integritas:** Pilih snapshot terakhir yang valid dari lokal atau media eksternal, lalu jalankan `inspect-backup` dan verifikasi checksum SHA-256 serta `PRAGMA integrity_check` = `ok`. Jika snapshot gagal verifikasi, tolak dan mundur ke snapshot sebelumnya yang valid.
+4. **Restore Terisolasi pada Salinan Uji:** Jalankan `restore-test` ke path salinan terpisah terlebih dahulu (`verify` `integrity_check=ok`, `foreign_key_check=0`, dan cocokkan jumlah baris tabel utama terhadap manifest). Dilarang menjalankan pemulihan langsung menimpa DB aktif tanpa verifikasi salinan terlebih dahulu.
+5. **Penggantian Terkendali & Pencatatan Berita Acara:** Setelah salinan uji terverifikasi dan disetujui Pengelola/Koordinator, barulah dilakukan penggantian file DB aktif sesuai runbook operasional, dilanjutkan verifikasi login `ADMIN` / Health lokal dan pengisian Berita Acara Pemulihan.
+6. **Mode Kelangsungan Sementara (BCP Manual):** Bila PC kasir belum pulih dalam batas RTO, kasir mencatat transaksi darurat pada buku log manual (nomor nota sementara, item, qty, total tunai) dan melakukan rekonsiliasi input setelah sistem pulih bersama Pengelola.
+
+### 11.4 Tugas Teknisi Cadangan (Backup Technician) — `ADD-029/030`, §11.5
+
+Untuk mencegah ketergantungan pada satu personel (`NEG-02`), minimal terdapat **1 Teknisi Utama** dan **1 Teknisi Cadangan** yang terlatih pada prosedur lokal:
+
+1. Memeriksa status `backup` harian dan memastikan salinan lokal + USB eksternal (bila tersedia) tercatat tanpa error.
+2. Melaksanakan latihan `restore-test` berkala pada salinan sandbox terpisah (minimal 1 kali per bulan atau sebelum rilis upgrade).
+3. Memverifikasi checksum SHA-256, `integrity_check`, `foreign_key_check`, serta kelengkapan akun pemulihan darurat (`emergency_recovery_tokens` / `SYSTEM_ADMIN` sesuai `AUTHORIZATION.md`).
+4. Mendampingi kasir/Pengelola saat prosedur BCP manual aktif atau saat eskalasi insiden DB terjadi ketika Teknisi Utama berhalangan.
+5. Mengisi Berita Acara Drill Restore / Pemulihan secara jujur dan menyerahkan dokumen ke Pengelola untuk pengesahan.
+
