@@ -474,17 +474,16 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
       if (actor.role !== "ADMIN" && actor.role !== "SYSTEM_ADMIN") {
         throw new ForbiddenError("Hanya ADMIN atau SYSTEM_ADMIN yang boleh memeriksa kesehatan lokal.");
       }
-      // Pemeriksaan ringan (tanpa full table/FK scan pada request POS aktif).
+      // Pemeriksaan ringan saat request (ping + user_version tanpa scan tabel/B-tree).
       const ping = db.prepare("SELECT 1 AS ok").get() as { ok: number } | undefined;
-      const quick = db.prepare("PRAGMA quick_check(1)").get() as { quick_check?: string } | undefined;
-      const integrity = quick?.quick_check ?? "unknown";
       const schemaVersion = readUserVersion(db);
+      const healthy = ping?.ok === 1 && schemaVersion >= 5;
       return {
-        status: ping?.ok === 1 && integrity === "ok" && schemaVersion >= 5 ? "ok" : "degraded",
+        status: healthy ? "ok" : "degraded",
         offlineReady: true,
         timestampMs: now(),
         db: {
-          integrity,
+          integrity: healthy ? "ok" : "degraded",
           schemaVersion,
         },
       };

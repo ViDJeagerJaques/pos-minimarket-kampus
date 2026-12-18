@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -22,7 +23,7 @@ import {
 import { hashPassword } from "./password.ts";
 import { assertRole } from "./validation.ts";
 import { LOGIN_ROLES } from "./session.ts";
-import { bootstrapFirstAdmin, bootstrapSystemAdmin, issueOfflineRecoveryToken } from "./bootstrap.ts";
+import { bootstrapFirstAdmin, bootstrapSystemAdmin, issueOfflineRecoveryToken, needsFirstAdminSetup } from "./bootstrap.ts";
 import { main as authCliMain } from "./cli.ts";
 import { createAuthService } from "./service.ts";
 import { createSessionStore, type Role, type SessionStore, type SessionUser } from "./session.ts";
@@ -999,12 +1000,53 @@ test("V2-WP-058-S2 / NEG-02: emergency_recovery_tokens offline membuka ADMIN ter
 });
 
 test("V2-WP-058 CLI: tolak --ttl-ms pada perintah bootstrap sebelum membuka DB", () => {
-  assert.equal(
-    authCliMain(["bootstrap-admin", "--username", "admin.uji", "--ttl-ms", "60000", "--db", "tidak-dibuka.sqlite"]),
-    1,
-  );
-  assert.equal(
-    authCliMain(["bootstrap-system-admin", "--username", "sys.uji", "--ttl-ms", "60000", "--db", "tidak-dibuka.sqlite"]),
-    1,
-  );
+  const database = createTempDatabase("pos-cli-ttl-");
+  const missingDb = path.join(database.dir, "tidak-dibuka.sqlite");
+  const errors: string[] = [];
+  const origWrite = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    errors.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    assert.equal(
+      authCliMain(["bootstrap-admin", "--username", "admin.uji", "--ttl-ms", "60000", "--db", missingDb]),
+      1,
+    );
+    assert.equal(
+      authCliMain(["bootstrap-system-admin", "--username", "sys.uji", "--ttl-ms", "60000", "--db", missingDb]),
+      1,
+    );
+    assert.equal(errors.length, 2);
+    assert.match(errors[0]!, /--ttl-ms hanya berlaku untuk perintah issue-recovery-token/);
+    assert.match(errors[1]!, /--ttl-ms hanya berlaku untuk perintah issue-recovery-token/);
+    assert.equal(existsSync(missingDb), false, "openDatabase tidak boleh dipanggil saat argumen ditolak");
+  } finally {
+    process.stderr.write = origWrite;
+    database.cleanup();
+  }
+});
+
+test("V2-WP-058: keberadaan SYSTEM_ADMIN tidak menghalangi setup ADMIN bisnis pertama", () => {
+  const database = createTempDatabase("pos-sys-first-");
+  const db = database.open();
+  try {
+    migrateFresh(database);
+    bootstrapSystemAdmin(db, {
+      username: "sys.awal",
+      password: makeRuntimePassword("sysawal"),
+      nowMs: FIXED_NOW,
+    });
+    assert.equal(needsFirstAdminSetup(db), true);
+    const admin = bootstrapFirstAdmin(db, {
+      username: "admin.bisnis",
+      password: makeRuntimePassword("adminbisnis"),
+      nowMs: FIXED_NOW,
+    });
+    assert.equal(admin.role, "ADMIN");
+    assert.equal(needsFirstAdminSetup(db), false);
+  } finally {
+    db.close();
+    database.cleanup();
+  }
 });

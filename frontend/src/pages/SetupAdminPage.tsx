@@ -79,6 +79,8 @@ export function EmergencyRecoveryForm({
     setIsSubmitting(true);
     setError(null);
     setRecoveryMessage(null);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10_000);
     try {
       let recoveredUsername: string;
       if (onRecoverAdmin) {
@@ -92,10 +94,23 @@ export function EmergencyRecoveryForm({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ token: recoveryToken.trim(), newPassword: recoveryPassword }),
+          signal: controller.signal,
         });
-        const payload = (await response.json()) as { data?: { username?: string }; error?: { message?: string } };
-        if (!response.ok || !payload.data?.username) {
-          throw new Error(payload.error?.message ?? "Pemulihan akun admin gagal.");
+        const payload = (await response.json()) as {
+          data?: { recovered?: boolean; username?: string };
+          error?: { message?: string };
+        };
+        if (
+          !response.ok ||
+          payload.data?.recovered !== true ||
+          typeof payload.data?.username !== "string" ||
+          payload.data.username.length === 0
+        ) {
+          throw new ApiError(
+            response.status,
+            response.ok ? "INVALID_RESPONSE" : "INVALID_CREDENTIALS",
+            payload.error?.message ?? "Pemulihan akun admin ditolak.",
+          );
         }
         recoveredUsername = payload.data.username;
       }
@@ -105,8 +120,19 @@ export function EmergencyRecoveryForm({
       setRecoveryMessage(`Akun ADMIN ${recoveredUsername} berhasil dipulihkan secara lokal.`);
       onRecovered(recoveredUsername);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Pemulihan akun admin gagal.");
+      const isTimeoutOrMissing =
+        (caught instanceof Error && (caught.name === "AbortError" || caught.name === "TimeoutError")) ||
+        (caught instanceof ApiError &&
+          (caught.status === 0 || caught.code === "NETWORK_ERROR" || caught.code === "INVALID_RESPONSE"));
+      if (isTimeoutOrMissing) {
+        setError(
+          "Status pemulihan tidak dapat dikonfirmasi (timeout/respons hilang). Kembali ke login dan coba masuk dengan sandi baru sebelum meminta token baru.",
+        );
+      } else {
+        setError(caught instanceof Error ? caught.message : "Pemulihan akun admin gagal.");
+      }
     } finally {
+      clearTimeout(timeoutId);
       submittingRef.current = false;
       setIsSubmitting(false);
     }
@@ -137,6 +163,7 @@ export function EmergencyRecoveryForm({
           className="input"
           type="password"
           autoComplete="off"
+          readOnly={isSubmitting}
           value={recoveryToken}
           onChange={(event) => {
             setRecoveryToken(event.target.value);
@@ -153,6 +180,7 @@ export function EmergencyRecoveryForm({
           type="password"
           autoComplete="new-password"
           maxLength={PASSWORD_MAX_LENGTH}
+          readOnly={isSubmitting}
           value={recoveryPassword}
           onChange={(event) => {
             setRecoveryPassword(event.target.value);
@@ -169,6 +197,7 @@ export function EmergencyRecoveryForm({
           type="password"
           autoComplete="new-password"
           maxLength={PASSWORD_MAX_LENGTH}
+          readOnly={isSubmitting}
           value={recoveryConfirm}
           onChange={(event) => {
             setRecoveryConfirm(event.target.value);

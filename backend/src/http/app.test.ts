@@ -1309,7 +1309,8 @@ test("NEG-01 (AUTH-V2-18/19): SYSTEM_ADMIN hanya health/backup/recovery dan waji
       payload: JSON.stringify({ token: rawToken, newPassword: newAdminPassword }),
     });
     assert.equal(consumed.status, 200);
-    assert.equal((consumed.json as { data: { recovered: boolean } }).data.recovered, true);
+    assert.equal((consumed.json as { data: { recovered: boolean; username: string } }).data.recovered, true);
+    assert.equal((consumed.json as { data: { recovered: boolean; username: string } }).data.username, "admin.http");
 
     const adminLogin = await login(base, "admin.http", newAdminPassword);
     assert.equal(adminLogin.status, 200);

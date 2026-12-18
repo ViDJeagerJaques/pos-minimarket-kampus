@@ -38,12 +38,13 @@ function countRealUsers(db: DatabaseSync): number {
     .prepare(
       seededDemo
         ? `SELECT COUNT(*) AS total FROM users
-           WHERE NOT (
-             (id = 1 AND username = 'demo.admin' AND role = 'ADMIN')
-             OR (id = 2 AND username = 'demo.kasir.pagi' AND role = 'CASHIER')
-             OR (id = 3 AND username = 'demo.kasir.sore' AND role = 'CASHIER')
-           )`
-        : "SELECT COUNT(*) AS total FROM users",
+           WHERE role != 'SYSTEM_ADMIN'
+             AND NOT (
+               (id = 1 AND username = 'demo.admin' AND role = 'ADMIN')
+               OR (id = 2 AND username = 'demo.kasir.pagi' AND role = 'CASHIER')
+               OR (id = 3 AND username = 'demo.kasir.sore' AND role = 'CASHIER')
+             )`
+        : "SELECT COUNT(*) AS total FROM users WHERE role != 'SYSTEM_ADMIN'",
     )
     .get() as { total: number };
   return Number(existing.total);
@@ -61,7 +62,7 @@ export function needsFirstAdminSetup(db: DatabaseSync): boolean {
   }
   const usable = db
     .prepare(
-      "SELECT EXISTS(SELECT 1 FROM users WHERE active = 1 AND password_hash != 'DEMO_LOCKED_NO_LOGIN') AS has_usable",
+      "SELECT EXISTS(SELECT 1 FROM users WHERE role != 'SYSTEM_ADMIN' AND active = 1 AND password_hash != 'DEMO_LOCKED_NO_LOGIN') AS has_usable",
     )
     .get() as { has_usable: number } | undefined;
   return Number(usable?.has_usable ?? 0) === 0;

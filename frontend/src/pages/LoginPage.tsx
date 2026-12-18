@@ -73,6 +73,7 @@ export function LoginPage({ dataSource, onLoggedIn, notice = null }: LoginPagePr
           setRecoveryMode(false);
           setUsername(recoveredUsername);
           setPassword("");
+          setShowPassword(false);
           setError(null);
           setRecoveredNotice(`Akun ADMIN ${recoveredUsername} dipulihkan. Silakan masuk dengan sandi baru.`);
           setTimeout(() => passwordRef.current?.focus(), 0);
