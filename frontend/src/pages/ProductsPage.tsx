@@ -179,15 +179,20 @@ export function ProductsPage({
   const [saleIdentityError, setSaleIdentityError] = useState<string | null>(null);
   const [saleIdentityReloadKey, setSaleIdentityReloadKey] = useState(0);
   const [identityPrices, setIdentityPrices] = useState<Record<number, IdentityPriceDto | null>>({});
+  const [identityPriceErrors, setIdentityPriceErrors] = useState<Record<number, string>>({});
   const [identityDrafts, setIdentityDrafts] = useState<Record<number, IdentityDraft>>({});
   const [newIdentity, setNewIdentity] = useState<NewIdentityDraft>(EMPTY_NEW_IDENTITY);
   const [compositionIdentityId, setCompositionIdentityId] = useState<number | null>(null);
-  const [compositionRows, setCompositionRows] = useState<CompositionRowDraft[]>([
-    { componentProductId: "", qtyBase: "" },
-  ]);
+  const [compositionDrafts, setCompositionDrafts] = useState<Record<number, CompositionRowDraft[]>>(
+    {},
+  );
+  const [compositionLoadingIds, setCompositionLoadingIds] = useState<Record<number, boolean>>({});
   const [compositions, setCompositions] = useState<Record<number, PackageCompositionDto | null>>({});
   const [compositionApprovals, setCompositionApprovals] = useState<
     Record<number, PackageCompositionApprovalDto | null>
+  >({});
+  const [compositionApprovalErrors, setCompositionApprovalErrors] = useState<
+    Record<number, string>
   >({});
 
   // Form produk baru.
@@ -206,6 +211,10 @@ export function ProductsPage({
 
   const submitLockRef = useRef(false);
   const listSeqRef = useRef(0);
+  const saleIdentityGenRef = useRef(0);
+  const identityPriceGenRef = useRef<Record<number, number>>({});
+  const compositionGenRef = useRef<Record<number, number>>({});
+  const approvalGenRef = useRef<Record<number, number>>({});
 
   const skuId = useId();
   const nameId = useId();
@@ -233,29 +242,128 @@ export function ProductsPage({
     !isReadOnly && edit !== null ? edit.product : isReadOnly ? candidateProduct : null;
   const candidateTargetId = candidateTargetProduct?.id ?? null;
 
+  const fetchIdentityPrice = useCallback(
+    async (identityId: number): Promise<void> => {
+      const getIdentityPrice = dataSource.getIdentityPrice;
+      if (typeof getIdentityPrice !== "function") {
+        return;
+      }
+      const gen = (identityPriceGenRef.current[identityId] ?? 0) + 1;
+      identityPriceGenRef.current[identityId] = gen;
+      setIdentityPriceErrors((previous) => {
+        if (!Object.prototype.hasOwnProperty.call(previous, identityId)) return previous;
+        const next = { ...previous };
+        delete next[identityId];
+        return next;
+      });
+      const options = isReadOnly ? undefined : { includeInactive: true };
+      try {
+        const price = await getIdentityPrice(identityId, options);
+        if (gen !== identityPriceGenRef.current[identityId]) return;
+        setIdentityPrices((previous) => ({ ...previous, [identityId]: price }));
+      } catch (error: unknown) {
+        if (error instanceof ApiError && error.isSessionExpired) {
+          onSessionExpired();
+          return;
+        }
+        if (gen !== identityPriceGenRef.current[identityId]) return;
+        setIdentityPrices((previous) => {
+          if (!Object.prototype.hasOwnProperty.call(previous, identityId)) return previous;
+          const next = { ...previous };
+          delete next[identityId];
+          return next;
+        });
+        setIdentityPriceErrors((previous) => ({
+          ...previous,
+          [identityId]:
+            error instanceof ApiError ? error.message : "Harga snapshot gagal dimuat.",
+        }));
+      }
+    },
+    [dataSource, isReadOnly, onSessionExpired],
+  );
+
+  const fetchCompositionApproval = useCallback(
+    async (identityId: number): Promise<void> => {
+      const getApproval = dataSource.getPackageCompositionApproval;
+      if (typeof getApproval !== "function") {
+        return;
+      }
+      const gen = (approvalGenRef.current[identityId] ?? 0) + 1;
+      approvalGenRef.current[identityId] = gen;
+      setCompositionApprovalErrors((previous) => {
+        if (!Object.prototype.hasOwnProperty.call(previous, identityId)) return previous;
+        const next = { ...previous };
+        delete next[identityId];
+        return next;
+      });
+      const options = isReadOnly ? undefined : { includeInactive: true };
+      try {
+        const approval = await getApproval(identityId, options);
+        if (gen !== approvalGenRef.current[identityId]) return;
+        setCompositionApprovals((previous) => ({ ...previous, [identityId]: approval }));
+      } catch (error: unknown) {
+        if (error instanceof ApiError && error.isSessionExpired) {
+          onSessionExpired();
+          return;
+        }
+        if (gen !== approvalGenRef.current[identityId]) return;
+        setCompositionApprovals((previous) => {
+          if (!Object.prototype.hasOwnProperty.call(previous, identityId)) return previous;
+          const next = { ...previous };
+          delete next[identityId];
+          return next;
+        });
+        setCompositionApprovalErrors((previous) => ({
+          ...previous,
+          [identityId]:
+            error instanceof ApiError
+              ? error.message
+              : "Persetujuan komposisi paket gagal dimuat.",
+        }));
+      }
+    },
+    [dataSource, isReadOnly, onSessionExpired],
+  );
+
   useEffect(() => {
     const listSaleIdentities = dataSource.listSaleIdentities;
+    const gen = ++saleIdentityGenRef.current;
     if (candidateTargetId === null || typeof listSaleIdentities !== "function") {
       setSaleIdentities(null);
       setSaleIdentityLoading(false);
       setSaleIdentityError(null);
       setIdentityPrices({});
+      setIdentityPriceErrors({});
+      setCompositions({});
+      setCompositionApprovals({});
+      setCompositionApprovalErrors({});
+      setCompositionDrafts({});
+      setCompositionLoadingIds({});
+      setCompositionIdentityId(null);
       return;
     }
     let isActive = true;
     setSaleIdentities(null);
     setIdentityPrices({});
+    setIdentityPriceErrors({});
+    setCompositions({});
+    setCompositionApprovals({});
+    setCompositionApprovalErrors({});
+    setCompositionDrafts({});
+    setCompositionLoadingIds({});
+    setCompositionIdentityId(null);
     setSaleIdentityLoading(true);
     setSaleIdentityError(null);
     const options = isReadOnly ? undefined : { includeInactive: true };
     Promise.resolve()
       .then(() => listSaleIdentities(candidateTargetId, options))
       .then((rows) => {
-        if (!isActive) return;
+        if (!isActive || gen !== saleIdentityGenRef.current) return;
         setSaleIdentities(Array.isArray(rows) ? rows : []);
       })
       .catch((error: unknown) => {
-        if (!isActive) return;
+        if (!isActive || gen !== saleIdentityGenRef.current) return;
         if (error instanceof ApiError && error.isSessionExpired) {
           onSessionExpired();
           return;
@@ -268,83 +376,57 @@ export function ProductsPage({
         );
       })
       .finally(() => {
-        if (isActive) setSaleIdentityLoading(false);
+        if (isActive && gen === saleIdentityGenRef.current) {
+          setSaleIdentityLoading(false);
+        }
       });
     return () => {
       isActive = false;
+      saleIdentityGenRef.current += 1;
     };
   }, [dataSource, candidateTargetId, isReadOnly, saleIdentityReloadKey, onSessionExpired]);
 
   useEffect(() => {
-    const getIdentityPrice = dataSource.getIdentityPrice;
-    if (saleIdentities === null || typeof getIdentityPrice !== "function") {
+    if (saleIdentities === null || typeof dataSource.getIdentityPrice !== "function") {
       setIdentityPrices({});
+      setIdentityPriceErrors({});
       return;
     }
-    let isActive = true;
-    const options = isReadOnly ? undefined : { includeInactive: true };
-    Promise.all(
-      saleIdentities.map(async (identity) => {
-        try {
-          const price = await getIdentityPrice(identity.id, options);
-          return [identity.id, price] as const;
-        } catch (error: unknown) {
-          if (error instanceof ApiError && error.isSessionExpired) {
-            onSessionExpired();
-          }
-          return [identity.id, null] as const;
-        }
-      }),
-    ).then((entries) => {
-      if (!isActive) return;
-      const next: Record<number, IdentityPriceDto | null> = {};
-      for (const [identityId, price] of entries) {
-        next[identityId] = price;
-      }
-      setIdentityPrices(next);
-    });
+    for (const identity of saleIdentities) {
+      void fetchIdentityPrice(identity.id);
+    }
     return () => {
-      isActive = false;
+      for (const identity of saleIdentities) {
+        identityPriceGenRef.current[identity.id] =
+          (identityPriceGenRef.current[identity.id] ?? 0) + 1;
+      }
     };
-  }, [saleIdentities, dataSource, isReadOnly, onSessionExpired]);
+  }, [saleIdentities, dataSource, fetchIdentityPrice]);
 
   useEffect(() => {
-    const getApproval = dataSource.getPackageCompositionApproval;
-    if (saleIdentities === null || typeof getApproval !== "function") {
+    if (
+      saleIdentities === null ||
+      typeof dataSource.getPackageCompositionApproval !== "function"
+    ) {
       setCompositionApprovals({});
+      setCompositionApprovalErrors({});
       return;
     }
     const packages = saleIdentities.filter((identity) => identity.kind === "PACKAGE");
     if (packages.length === 0) {
       setCompositionApprovals({});
+      setCompositionApprovalErrors({});
       return;
     }
-    let isActive = true;
-    const options = isReadOnly ? undefined : { includeInactive: true };
-    Promise.all(
-      packages.map(async (identity) => {
-        try {
-          const approval = await getApproval(identity.id, options);
-          return [identity.id, approval] as const;
-        } catch (error: unknown) {
-          if (error instanceof ApiError && error.isSessionExpired) {
-            onSessionExpired();
-          }
-          return [identity.id, null] as const;
-        }
-      }),
-    ).then((entries) => {
-      if (!isActive) return;
-      const next: Record<number, PackageCompositionApprovalDto | null> = {};
-      for (const [identityId, approval] of entries) {
-        next[identityId] = approval;
-      }
-      setCompositionApprovals(next);
-    });
+    for (const identity of packages) {
+      void fetchCompositionApproval(identity.id);
+    }
     return () => {
-      isActive = false;
+      for (const identity of packages) {
+        approvalGenRef.current[identity.id] = (approvalGenRef.current[identity.id] ?? 0) + 1;
+      }
     };
-  }, [saleIdentities, dataSource, isReadOnly, onSessionExpired]);
+  }, [saleIdentities, dataSource, fetchCompositionApproval]);
 
   useEffect(() => {
     let isActive = true;
@@ -772,6 +854,7 @@ export function ProductsPage({
           : {}),
       };
       const created = await createSaleIdentity(payload);
+      saleIdentityGenRef.current += 1;
       setSaleIdentities((previous) =>
         previous === null ? [created] : [...previous, created],
       );
@@ -801,6 +884,7 @@ export function ProductsPage({
     setBusyProductId(identity.productId);
     try {
       const updated = await addIdentityBarcode(identity.id, barcode);
+      saleIdentityGenRef.current += 1;
       setSaleIdentities((previous) =>
         previous === null
           ? previous
@@ -840,6 +924,14 @@ export function ProductsPage({
     setBusyProductId(identity.productId);
     try {
       const price = await addIdentityPrice(identity.id, { priceRp, reason });
+      identityPriceGenRef.current[identity.id] =
+        (identityPriceGenRef.current[identity.id] ?? 0) + 1;
+      setIdentityPriceErrors((previous) => {
+        if (!Object.prototype.hasOwnProperty.call(previous, identity.id)) return previous;
+        const next = { ...previous };
+        delete next[identity.id];
+        return next;
+      });
       setIdentityPrices((previous) => ({ ...previous, [identity.id]: price }));
       updateIdentityDraft(identity.id, { price: "", priceReason: "" });
       setStatus({
@@ -867,70 +959,106 @@ export function ProductsPage({
       return;
     }
     setCompositionIdentityId(identity.id);
-    setCompositionRows([{ componentProductId: "", qtyBase: "" }]);
+    setCompositionDrafts((previous) =>
+      Object.prototype.hasOwnProperty.call(previous, identity.id)
+        ? previous
+        : { ...previous, [identity.id]: [{ componentProductId: "", qtyBase: "" }] },
+    );
     const options = isReadOnly ? undefined : { includeInactive: true };
     const getComposition = dataSource.getPackageComposition;
     if (typeof getComposition === "function") {
+      const compGen = (compositionGenRef.current[identity.id] ?? 0) + 1;
+      compositionGenRef.current[identity.id] = compGen;
+      setCompositionLoadingIds((previous) => ({ ...previous, [identity.id]: true }));
       try {
         const composition = await getComposition(identity.id, undefined, options);
+        if (compGen !== compositionGenRef.current[identity.id]) return;
         setCompositions((previous) => ({ ...previous, [identity.id]: composition }));
-        setCompositionRows(
-          composition.components.length > 0
-            ? composition.components.map((component) => ({
-                componentProductId: String(component.componentProductId),
-                qtyBase: String(component.qtyBase),
-              }))
-            : [{ componentProductId: "", qtyBase: "" }],
-        );
+        setCompositionDrafts((previous) => ({
+          ...previous,
+          [identity.id]:
+            composition.components.length > 0
+              ? composition.components.map((component) => ({
+                  componentProductId: String(component.componentProductId),
+                  qtyBase: String(component.qtyBase),
+                }))
+              : [{ componentProductId: "", qtyBase: "" }],
+        }));
       } catch (error) {
         if (error instanceof ApiError && error.isSessionExpired) {
           onSessionExpired();
           return;
         }
+        if (compGen !== compositionGenRef.current[identity.id]) return;
         if (error instanceof ApiError && error.status === 404) {
           setCompositions((previous) => ({ ...previous, [identity.id]: null }));
+          setCompositionDrafts((previous) => ({
+            ...previous,
+            [identity.id]: [{ componentProductId: "", qtyBase: "" }],
+          }));
         } else {
           handleActionError(error, "Komposisi paket gagal dimuat.");
         }
-      }
-    }
-    const getApproval = dataSource.getPackageCompositionApproval;
-    if (typeof getApproval === "function") {
-      try {
-        const approval = await getApproval(identity.id, options);
-        setCompositionApprovals((previous) => ({ ...previous, [identity.id]: approval }));
-      } catch (error) {
-        if (error instanceof ApiError && error.isSessionExpired) {
-          onSessionExpired();
-          return;
+      } finally {
+        if (compGen === compositionGenRef.current[identity.id]) {
+          setCompositionLoadingIds((previous) => ({ ...previous, [identity.id]: false }));
         }
-        handleActionError(error, "Persetujuan komposisi paket gagal dimuat.");
       }
+    }
+    if (typeof dataSource.getPackageCompositionApproval === "function") {
+      await fetchCompositionApproval(identity.id);
     }
   }
 
-  function updateCompositionRow(index: number, patch: Partial<CompositionRowDraft>): void {
-    setCompositionRows((previous) =>
-      previous.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)),
-    );
+  function updateCompositionRow(
+    identityId: number,
+    index: number,
+    patch: Partial<CompositionRowDraft>,
+  ): void {
+    setCompositionDrafts((previous) => {
+      const rows = previous[identityId] ?? [{ componentProductId: "", qtyBase: "" }];
+      return {
+        ...previous,
+        [identityId]: rows.map((row, rowIndex) =>
+          rowIndex === index ? { ...row, ...patch } : row,
+        ),
+      };
+    });
   }
 
-  function addCompositionRow(): void {
-    setCompositionRows((previous) => [...previous, { componentProductId: "", qtyBase: "" }]);
+  function addCompositionRow(identityId: number): void {
+    setCompositionDrafts((previous) => {
+      const rows = previous[identityId] ?? [{ componentProductId: "", qtyBase: "" }];
+      return {
+        ...previous,
+        [identityId]: [...rows, { componentProductId: "", qtyBase: "" }],
+      };
+    });
   }
 
-  function removeCompositionRow(index: number): void {
-    setCompositionRows((previous) =>
-      previous.length <= 1 ? previous : previous.filter((_, rowIndex) => rowIndex !== index),
-    );
+  function removeCompositionRow(identityId: number, index: number): void {
+    setCompositionDrafts((previous) => {
+      const rows = previous[identityId] ?? [{ componentProductId: "", qtyBase: "" }];
+      if (rows.length <= 1) return previous;
+      return {
+        ...previous,
+        [identityId]: rows.filter((_, rowIndex) => rowIndex !== index),
+      };
+    });
   }
 
   async function handleCreateComposition(identity: SaleIdentityDto): Promise<void> {
     const createPackageComposition = dataSource.createPackageComposition;
-    if (isReadOnly || submitLockRef.current || typeof createPackageComposition !== "function") {
+    if (
+      isReadOnly ||
+      submitLockRef.current ||
+      compositionLoadingIds[identity.id] ||
+      typeof createPackageComposition !== "function"
+    ) {
       return;
     }
-    const usedRows = compositionRows.filter(
+    const targetRows = compositionDrafts[identity.id] ?? [];
+    const usedRows = targetRows.filter(
       (row) => row.componentProductId !== "" || row.qtyBase.trim() !== "",
     );
     if (
@@ -951,14 +1079,24 @@ export function ProductsPage({
     setBusyProductId(identity.productId);
     try {
       const composition = await createPackageComposition(identity.id, components);
+      compositionGenRef.current[identity.id] =
+        (compositionGenRef.current[identity.id] ?? 0) + 1;
+      approvalGenRef.current[identity.id] = (approvalGenRef.current[identity.id] ?? 0) + 1;
       setCompositions((previous) => ({ ...previous, [identity.id]: composition }));
+      setCompositionApprovalErrors((previous) => {
+        if (!Object.prototype.hasOwnProperty.call(previous, identity.id)) return previous;
+        const next = { ...previous };
+        delete next[identity.id];
+        return next;
+      });
       setCompositionApprovals((previous) => ({ ...previous, [identity.id]: null }));
-      setCompositionRows(
-        composition.components.map((component) => ({
+      setCompositionDrafts((previous) => ({
+        ...previous,
+        [identity.id]: composition.components.map((component) => ({
           componentProductId: String(component.componentProductId),
           qtyBase: String(component.qtyBase),
         })),
-      );
+      }));
       setStatus({
         tone: "success",
         text: `Komposisi paket versi ${composition.version} disimpan sebagai kandidat; belum aktif untuk toko.`,
@@ -976,13 +1114,25 @@ export function ProductsPage({
     version: number,
   ): Promise<void> {
     const approvePackageComposition = dataSource.approvePackageComposition;
-    if (isReadOnly || submitLockRef.current || typeof approvePackageComposition !== "function") {
+    if (
+      isReadOnly ||
+      submitLockRef.current ||
+      compositionLoadingIds[identity.id] ||
+      typeof approvePackageComposition !== "function"
+    ) {
       return;
     }
     submitLockRef.current = true;
     setBusyProductId(identity.productId);
     try {
       const approval = await approvePackageComposition(identity.id, version);
+      approvalGenRef.current[identity.id] = (approvalGenRef.current[identity.id] ?? 0) + 1;
+      setCompositionApprovalErrors((previous) => {
+        if (!Object.prototype.hasOwnProperty.call(previous, identity.id)) return previous;
+        const next = { ...previous };
+        delete next[identity.id];
+        return next;
+      });
       setCompositionApprovals((previous) => ({ ...previous, [identity.id]: approval }));
       setStatus({
         tone: "success",
@@ -1187,6 +1337,7 @@ export function ProductsPage({
           >
             {saleIdentities.map((identity) => {
               const draft = identityDrafts[identity.id] ?? EMPTY_IDENTITY_DRAFT;
+              const priceError = identityPriceErrors[identity.id] ?? null;
               const hasPriceEntry = Object.prototype.hasOwnProperty.call(
                 identityPrices,
                 identity.id,
@@ -1194,8 +1345,43 @@ export function ProductsPage({
               const price = hasPriceEntry ? (identityPrices[identity.id] ?? null) : null;
               const composition = compositions[identity.id] ?? null;
               const approval = compositionApprovals[identity.id] ?? null;
+              const approvalError = compositionApprovalErrors[identity.id] ?? null;
               const isPackage = identity.kind === "PACKAGE";
               const compositionOpen = compositionIdentityId === identity.id;
+              const compositionLoading = Boolean(compositionLoadingIds[identity.id]);
+              const compositionRows = compositionDrafts[identity.id] ?? [
+                { componentProductId: "", qtyBase: "" },
+              ];
+              const baseComponentCatalog = allActiveProducts ?? products ?? [];
+              const knownById = new Map<number, CatalogProduct>();
+              for (const item of [...(fullProducts ?? []), ...(products ?? []), ...baseComponentCatalog]) {
+                if (!knownById.has(item.id)) {
+                  knownById.set(item.id, item);
+                }
+              }
+              const componentOptions: Array<{ id: number; label: string }> = [];
+              const seenOptionIds = new Set<number>();
+              for (const item of baseComponentCatalog) {
+                if (item.id === targetProduct.id || seenOptionIds.has(item.id)) continue;
+                seenOptionIds.add(item.id);
+                componentOptions.push({ id: item.id, label: `${item.sku} — ${item.name}` });
+              }
+              for (const component of composition?.components ?? []) {
+                if (
+                  component.componentProductId === targetProduct.id ||
+                  seenOptionIds.has(component.componentProductId)
+                ) {
+                  continue;
+                }
+                seenOptionIds.add(component.componentProductId);
+                const known = knownById.get(component.componentProductId);
+                componentOptions.push({
+                  id: component.componentProductId,
+                  label: known
+                    ? `${known.sku} — ${known.name}`
+                    : `#${component.componentProductId} (komponen lama)`,
+                });
+              }
               return (
                 <li
                   key={identity.id}
@@ -1238,7 +1424,20 @@ export function ProductsPage({
                   </div>
 
                   <div>
-                    {hasPriceEntry ? (
+                    {priceError ? (
+                      <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                        <span className="field-error" role="alert">
+                          {priceError}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() => void fetchIdentityPrice(identity.id)}
+                        >
+                          Coba lagi harga {identity.code}
+                        </Button>
+                      </div>
+                    ) : hasPriceEntry ? (
                       price ? (
                         <span>
                           Harga snapshot: <MoneyText amountRp={price.priceRp} />{" "}
@@ -1375,15 +1574,33 @@ export function ProductsPage({
                             .join(", ")}
                         </p>
                       )}
-                      {approval && (
-                        <p className="field-hint">
-                          Komposisi versi {approval.compositionVersion} disahkan (pembulatan{" "}
-                          {approval.roundingPolicy}, rasio {approval.baseNum}/{approval.baseDen});
-                          identitas paket tetap {identity.active ? "aktif" : "nonaktif"}.
-                        </p>
+                      {approvalError ? (
+                        <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", marginTop: "6px" }}>
+                          <span className="field-error" role="alert">
+                            {approvalError}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            onClick={() => void fetchCompositionApproval(identity.id)}
+                          >
+                            Coba lagi persetujuan {identity.code}
+                          </Button>
+                        </div>
+                      ) : (
+                        approval && (
+                          <p className="field-hint">
+                            Komposisi versi {approval.compositionVersion} disahkan (pembulatan{" "}
+                            {approval.roundingPolicy}, rasio {approval.baseNum}/{approval.baseDen});
+                            identitas paket tetap {identity.active ? "aktif" : "nonaktif"}.
+                          </p>
+                        )
                       )}
                       {compositionOpen && !readOnly && compositionAvailable && (
                         <div style={{ marginTop: "8px", display: "grid", gap: "8px" }}>
+                          {compositionLoading && (
+                            <p className="muted">Memuat komposisi paket {identity.code}…</p>
+                          )}
                           {compositionRows.map((row, rowIndex) => (
                             <div
                               key={rowIndex}
@@ -1402,20 +1619,18 @@ export function ProductsPage({
                                   className="input"
                                   value={row.componentProductId}
                                   onChange={(event) =>
-                                    updateCompositionRow(rowIndex, {
+                                    updateCompositionRow(identity.id, rowIndex, {
                                       componentProductId: event.target.value,
                                     })
                                   }
-                                  disabled={busyProductId !== null}
+                                  disabled={busyProductId !== null || compositionLoading}
                                 >
                                   <option value="">Pilih produk komponen…</option>
-                                  {(products ?? [])
-                                    .filter((item) => item.id !== targetProduct.id)
-                                    .map((item) => (
-                                      <option key={item.id} value={item.id}>
-                                        {item.sku} — {item.name}
-                                      </option>
-                                    ))}
+                                  {componentOptions.map((option) => (
+                                    <option key={option.id} value={option.id}>
+                                      {option.label}
+                                    </option>
+                                  ))}
                                 </select>
                               </div>
                               <div style={{ width: "120px" }}>
@@ -1433,17 +1648,23 @@ export function ProductsPage({
                                   placeholder="1"
                                   value={row.qtyBase}
                                   onChange={(event) =>
-                                    updateCompositionRow(rowIndex, { qtyBase: event.target.value })
+                                    updateCompositionRow(identity.id, rowIndex, {
+                                      qtyBase: event.target.value,
+                                    })
                                   }
-                                  disabled={busyProductId !== null}
+                                  disabled={busyProductId !== null || compositionLoading}
                                 />
                               </div>
                               <Button
                                 type="button"
                                 variant="secondary"
                                 style={{ marginTop: 0 }}
-                                disabled={busyProductId !== null || compositionRows.length <= 1}
-                                onClick={() => removeCompositionRow(rowIndex)}
+                                disabled={
+                                  busyProductId !== null ||
+                                  compositionLoading ||
+                                  compositionRows.length <= 1
+                                }
+                                onClick={() => removeCompositionRow(identity.id, rowIndex)}
                               >
                                 Hapus baris
                               </Button>
@@ -1453,8 +1674,8 @@ export function ProductsPage({
                             <Button
                               type="button"
                               variant="secondary"
-                              disabled={busyProductId !== null}
-                              onClick={addCompositionRow}
+                              disabled={busyProductId !== null || compositionLoading}
+                              onClick={() => addCompositionRow(identity.id)}
                             >
                               <IconPlus size={16} />
                               <span>Tambah komponen</span>
@@ -1462,7 +1683,7 @@ export function ProductsPage({
                             <Button
                               type="button"
                               variant="primary"
-                              disabled={busyProductId !== null}
+                              disabled={busyProductId !== null || compositionLoading}
                               onClick={() => void handleCreateComposition(identity)}
                             >
                               Simpan komposisi {identity.code}
@@ -1471,7 +1692,11 @@ export function ProductsPage({
                               <Button
                                 type="button"
                                 variant="secondary"
-                                disabled={busyProductId !== null || composition === null}
+                                disabled={
+                                  busyProductId !== null ||
+                                  compositionLoading ||
+                                  composition === null
+                                }
                                 onClick={() =>
                                   void handleApproveComposition(
                                     identity,

@@ -1200,4 +1200,131 @@ describe("V2-WP-018 kandidat: satuan, barcode, harga, paket dan varian", () => {
     expect(screen.queryByRole("button", { name: /Tambah Barang/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /Ubah SKU-001/i })).toBeNull();
   });
+
+  it("CodeRabbit PR #78: error baca harga tampil dengan tombol coba lagi, draft paket terisolasi, dan opsi komponen mencakup komponen lama", async () => {
+    const pkgA: SaleIdentityDto = {
+      id: 31,
+      productId: 7,
+      kind: "PACKAGE",
+      code: "PAKET-A",
+      label: "Paket A",
+      baseNum: 1,
+      baseDen: 1,
+      active: false,
+      ratioStatus: "UNVERIFIED",
+      version: 1,
+      barcodes: [],
+    };
+    const pkgB: SaleIdentityDto = {
+      id: 32,
+      productId: 7,
+      kind: "PACKAGE",
+      code: "PAKET-B",
+      label: "Paket B",
+      baseNum: 1,
+      baseDen: 1,
+      active: false,
+      ratioStatus: "UNVERIFIED",
+      version: 1,
+      barcodes: [],
+    };
+    const oldComponentProduct: CatalogProduct = {
+      ...PRODUCT,
+      id: 99,
+      sku: "SKU-OLD-99",
+      name: "Komponen Lama",
+      active: false,
+    };
+
+    const getIdentityPrice = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Harga timeout"))
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        id: 501,
+        identityId: 31,
+        priceRp: 12000,
+        reason: "retry ok",
+        effectiveAtMs: 1_700_000_000_000,
+      });
+
+    let resolvePkgA!: (val: PackageCompositionDto) => void;
+    const getPackageComposition = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<PackageCompositionDto>((resolve) => {
+            resolvePkgA = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        packageIdentityId: 32,
+        version: 1,
+        components: [{ componentProductId: 99, qtyBase: 3 }],
+      });
+
+    const createPackageComposition = vi.fn(async (identityId: number, components) => ({
+      packageIdentityId: identityId,
+      version: 2,
+      components,
+    }));
+
+    const source = buildSource({
+      listCatalogProducts: vi.fn(async () => [
+        { ...PRODUCT, stockOnHand: 24 },
+        { ...PRODUCT, id: 8, sku: "SKU-002", name: "Produk Komponen" },
+      ]),
+      listSaleIdentities: vi.fn(async () => [pkgA, pkgB]),
+      getIdentityPrice,
+      getPackageComposition,
+      createPackageComposition,
+    });
+
+    const user = userEvent.setup();
+    render(
+      <ProductsPage
+        dataSource={source}
+        currentUser={ADMIN}
+        view="list"
+        onSessionExpired={vi.fn()}
+      />,
+    );
+
+    await screen.findByText("Produk Uji");
+    await user.click(screen.getByRole("button", { name: "Ubah SKU-001" }));
+    const form = await screen.findByRole("form", { name: "Ubah produk" });
+
+    // Temuan 3: gagal baca harga tidak dianggap null, ada tombol Coba lagi
+    await within(form).findByText("Harga snapshot gagal dimuat.");
+    await user.click(within(form).getByRole("button", { name: "Coba lagi harga PAKET-A" }));
+    await within(form).findByText(/12\.000/);
+
+    // Temuan 6 & 7: buka PAKET-A (masih loading), lalu pindah ke PAKET-B;
+    // resolusi lambat PAKET-A tidak menimpa draft PAKET-B, dan komponen lama #99 tetap ada di opsi select
+    await user.click(within(form).getByRole("button", { name: "Komposisi paket PAKET-A" }));
+    await user.click(within(form).getByRole("button", { name: "Komposisi paket PAKET-B" }));
+    await waitFor(() =>
+      expect(
+        (within(form).getByLabelText("Komponen paket PAKET-B #1") as HTMLSelectElement).value,
+      ).toBe("99"),
+    );
+
+    resolvePkgA({
+      packageIdentityId: 31,
+      version: 1,
+      components: [{ componentProductId: oldComponentProduct.id === 99 ? 8 : 8, qtyBase: 5 }],
+    });
+    // Draft PAKET-B tetap mempertahankan komponen 99 & qty 3
+    expect(
+      (within(form).getByLabelText("Komponen paket PAKET-B #1") as HTMLSelectElement).value,
+    ).toBe("99");
+    expect((within(form).getByLabelText("Qty dasar #1") as HTMLInputElement).value).toBe("3");
+
+    await user.click(within(form).getByRole("button", { name: "Simpan komposisi PAKET-B" }));
+    await waitFor(() =>
+      expect(createPackageComposition).toHaveBeenCalledWith(32, [
+        { componentProductId: 99, qtyBase: 3 },
+      ]),
+    );
+  });
 });

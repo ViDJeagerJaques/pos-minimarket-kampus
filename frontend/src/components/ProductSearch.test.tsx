@@ -179,4 +179,50 @@ describe("V2-WP-018 kandidat: lookup identitas jual dari barcode (read-only)", (
       "Air Mineral 600ml",
     );
   });
+
+  it("mempertahankan snapshot lookup identitas saat pencarian produk gagal dan menolak respons query lama", async () => {
+    let resolveFirstLookup!: (val: SaleIdentityLookupDto | null) => void;
+    const search = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValueOnce([PRODUCTS[0]!]);
+    const lookupSaleIdentity = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<SaleIdentityLookupDto | null>((resolve) => {
+            resolveFirstLookup = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(null);
+
+    const user = userEvent.setup();
+    render(
+      <ProductSearch
+        search={search}
+        onAdd={vi.fn()}
+        lookupSaleIdentity={lookupSaleIdentity}
+      />,
+    );
+
+    const input = screen.getByRole("combobox", { name: "Cari barang" });
+    await user.type(input, "aqua{Enter}");
+    // Search gagal lebih dulu, identity lookup pertama belum selesai -> tidak menghapus identityLookup
+    await screen.findByText("Pencarian gagal. Coba lagi.");
+
+    resolveFirstLookup({
+      ...IDENTITY,
+      code: "PAK-AQUA",
+      label: "Pak Aqua",
+      priceRp: 4000,
+    });
+    const note = await screen.findByRole("note", { name: "Identitas jual kandidat dari scan" });
+    expect(note.textContent).toContain("Pak Aqua");
+
+    // Query baru "teh" menggantikan "aqua" dan tidak tertimpa
+    await user.clear(input);
+    await user.type(input, "teh{Enter}");
+    await screen.findByRole("listbox", { name: "Hasil pencarian" });
+    expect(screen.queryByRole("note", { name: "Identitas jual kandidat dari scan" })).toBeNull();
+  });
 });

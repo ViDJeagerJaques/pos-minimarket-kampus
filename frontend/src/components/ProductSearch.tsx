@@ -41,6 +41,7 @@ export function ProductSearch({
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const searchSeqRef = useRef(0);
+  const identitySeqRef = useRef(0);
   const containerRef = useRef<HTMLElement>(null);
   const inputId = useId();
   const listboxId = useId();
@@ -81,6 +82,7 @@ export function ProductSearch({
 
   function handleQueryChange(nextValue: string) {
     searchSeqRef.current += 1;
+    identitySeqRef.current += 1;
     setQuery(nextValue);
     setState({ kind: "idle" });
     setIdentityLookup({ kind: "idle" });
@@ -93,59 +95,64 @@ export function ProductSearch({
     const trimmed = query.trim();
     if (trimmed.length === 0) {
       searchSeqRef.current += 1;
+      identitySeqRef.current += 1;
       setState({ kind: "idle" });
       setIdentityLookup({ kind: "idle" });
       setIsOpen(false);
       setActiveIndex(-1);
       return;
     }
-    const requestSeq = ++searchSeqRef.current;
+    const searchSeq = ++searchSeqRef.current;
+    const identitySeq = ++identitySeqRef.current;
     setState({ kind: "loading" });
     const isBarcodeLike = /^[\x21-\x7e]+$/.test(trimmed);
     const shouldLookupIdentity =
       typeof lookupSaleIdentity === "function" && isBarcodeLike && !disabled;
     setIdentityLookup(shouldLookupIdentity ? { kind: "loading" } : { kind: "idle" });
-    type IdentityLookupOutcome =
-      | { kind: "done"; identity: SaleIdentityLookupDto | null }
-      | { kind: "error"; message: string };
-    const identityPromise: Promise<IdentityLookupOutcome | null> = shouldLookupIdentity
-      ? lookupSaleIdentity(trimmed).then(
-          (identity): IdentityLookupOutcome => ({ kind: "done", identity }),
-          (error: unknown): IdentityLookupOutcome => ({
-            kind: "error",
-            message:
-              error instanceof ApiError
-                ? error.message
-                : "Lookup identitas jual kandidat gagal.",
-          }),
-        )
-      : Promise.resolve(null);
-    try {
-      const [results, identityOutcome] = await Promise.all([search(trimmed), identityPromise]);
-      if (requestSeq !== searchSeqRef.current) {
-        return;
-      }
-      setState({ kind: "done", results });
-      setIsOpen(results.length > 0);
-      setActiveIndex(results.length > 0 ? 0 : -1);
-      if (shouldLookupIdentity && identityOutcome) {
-        if (identityOutcome.kind === "error") {
-          setIdentityLookup({ kind: "error", message: identityOutcome.message });
-        } else {
-          setIdentityLookup({ kind: "done", identity: identityOutcome.identity });
+
+    const searchTask = Promise.resolve()
+      .then(() => search(trimmed))
+      .then((results) => {
+        if (searchSeq !== searchSeqRef.current) {
+          return;
         }
-      }
-    } catch {
-      if (requestSeq !== searchSeqRef.current) {
-        return;
-      }
-      setState({ kind: "error" });
-      setIsOpen(false);
-      setActiveIndex(-1);
-      if (shouldLookupIdentity) {
-        setIdentityLookup({ kind: "idle" });
-      }
-    }
+        setState({ kind: "done", results });
+        setIsOpen(results.length > 0);
+        setActiveIndex(results.length > 0 ? 0 : -1);
+      })
+      .catch(() => {
+        if (searchSeq !== searchSeqRef.current) {
+          return;
+        }
+        setState({ kind: "error" });
+        setIsOpen(false);
+        setActiveIndex(-1);
+      });
+
+    const identityTask = shouldLookupIdentity
+      ? Promise.resolve()
+          .then(() => lookupSaleIdentity(trimmed))
+          .then((identity) => {
+            if (identitySeq !== identitySeqRef.current) {
+              return;
+            }
+            setIdentityLookup({ kind: "done", identity });
+          })
+          .catch((error: unknown) => {
+            if (identitySeq !== identitySeqRef.current) {
+              return;
+            }
+            setIdentityLookup({
+              kind: "error",
+              message:
+                error instanceof ApiError
+                  ? error.message
+                  : "Lookup identitas jual kandidat gagal.",
+            });
+          })
+      : Promise.resolve();
+
+    await Promise.all([searchTask, identityTask]);
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
