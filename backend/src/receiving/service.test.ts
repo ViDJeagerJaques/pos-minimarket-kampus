@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
@@ -634,6 +635,60 @@ test("CodeRabbit PR #82: batas kumulatif scan, preserve expectedQuantity, PNG 8-
     });
     assert.equal(page2.length, 1);
     assert.notEqual(page2[0]?.receiptId, page1[0]?.receiptId);
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("CodeRabbit PR #82 ronde 2: retry draft yang sudah committed dengan hash v1 lama tetap berhasil, key milik draft lain/legacy tetap ditolak", () => {
+  const { database, db, admin } = setup();
+  try {
+    const service = createReceivingService(db, { now: () => FIXED_NOW });
+    const draft = service.createReceivingDraft(admin, {
+      supplierId: 1,
+      supplierRef: "SJ-OLD-HASH",
+      items: [{ productId: 1, actualQuantity: 2, expectedQuantity: 2, purchasePriceRp: 1500 }],
+    });
+    service.submitReceivingDraft(admin, draft.id);
+    service.approveReceivingDraft(admin, draft.id);
+    const committed = service.commitReceivingDraft(admin, draft.id, {
+      receiptKey: "rcv-old-hash-1",
+    });
+
+    // Simulasikan database lokal lama yang menyimpan request_hash format goods-receipt-v1
+    const v1Canonical = JSON.stringify({
+      version: "goods-receipt-v1",
+      receiptKey: "rcv-old-hash-1",
+      supplierId: 1,
+      receivedBy: admin.userId,
+      supplierRef: "SJ-OLD-HASH",
+      items: [{ productId: 1, quantity: 2 }],
+    });
+    const v1Hash = createHash("sha256").update(v1Canonical, "utf8").digest();
+    db.prepare("UPDATE goods_receipts SET request_hash = ? WHERE id = ?").run(
+      v1Hash,
+      committed.receiptId,
+    );
+
+    const retry = service.commitReceivingDraft(admin, draft.id, {
+      receiptKey: "rcv-old-hash-1",
+    });
+    assert.equal(retry.duplicate, true);
+    assert.equal(retry.receiptId, committed.receiptId);
+
+    // Draft lain dengan receiptKey yang sama tetap ditolak
+    const otherDraft = service.createReceivingDraft(admin, {
+      supplierId: 1,
+      supplierRef: "SJ-OLD-HASH",
+      items: [{ productId: 1, actualQuantity: 2, expectedQuantity: 2, purchasePriceRp: 1500 }],
+    });
+    service.submitReceivingDraft(admin, otherDraft.id);
+    service.approveReceivingDraft(admin, otherDraft.id);
+    assert.throws(
+      () => service.commitReceivingDraft(admin, otherDraft.id, { receiptKey: "rcv-old-hash-1" }),
+      IdempotencyConflictError,
+    );
   } finally {
     db.close();
     database.cleanup();

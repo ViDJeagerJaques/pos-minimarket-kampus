@@ -1029,10 +1029,18 @@ export function createReceivingService(
           .get(receiptKey) as { id: number; request_hash: Uint8Array } | undefined;
         if (existing) {
           const existingId = Number(existing.id);
-          if (
-            loadedDraft.committedReceiptId !== existingId ||
-            Buffer.compare(Buffer.from(existing.request_hash), hash.bytes) !== 0
-          ) {
+          const existingHash = Buffer.from(existing.request_hash);
+          const legacyDraftHash = computeRequestHash({
+            receiptKey,
+            supplierId: loadedDraft.supplierId,
+            receivedBy: actor.userId,
+            supplierRef: loadedDraft.supplierRef,
+            items: itemsForHash,
+          });
+          const hashMatches =
+            Buffer.compare(existingHash, hash.bytes) === 0 ||
+            Buffer.compare(existingHash, legacyDraftHash.bytes) === 0;
+          if (loadedDraft.committedReceiptId !== existingId || !hashMatches) {
             throw new IdempotencyConflictError();
           }
           const result = loadResult(existingId, true);
