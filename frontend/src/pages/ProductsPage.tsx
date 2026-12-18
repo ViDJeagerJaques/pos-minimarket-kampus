@@ -212,6 +212,7 @@ export function ProductsPage({
   const submitLockRef = useRef(false);
   const listSeqRef = useRef(0);
   const saleIdentityGenRef = useRef(0);
+  const saleIdentityInFlightRef = useRef(false);
   const identityPriceGenRef = useRef<Record<number, number>>({});
   const compositionGenRef = useRef<Record<number, number>>({});
   const approvalGenRef = useRef<Record<number, number>>({});
@@ -336,6 +337,7 @@ export function ProductsPage({
     const listSaleIdentities = dataSource.listSaleIdentities;
     const gen = ++saleIdentityGenRef.current;
     if (candidateTargetId === null || typeof listSaleIdentities !== "function") {
+      saleIdentityInFlightRef.current = false;
       advanceCompositionGenerations();
       setSaleIdentities(null);
       setSaleIdentityLoading(false);
@@ -361,6 +363,7 @@ export function ProductsPage({
     setCompositionDrafts({});
     setCompositionLoadingIds({});
     setCompositionIdentityId(null);
+    saleIdentityInFlightRef.current = true;
     setSaleIdentityLoading(true);
     setSaleIdentityError(null);
     const options = isReadOnly ? undefined : { includeInactive: true };
@@ -385,11 +388,13 @@ export function ProductsPage({
       })
       .finally(() => {
         if (isActive && gen === saleIdentityGenRef.current) {
+          saleIdentityInFlightRef.current = false;
           setSaleIdentityLoading(false);
         }
       });
     return () => {
       isActive = false;
+      saleIdentityInFlightRef.current = false;
       saleIdentityGenRef.current += 1;
     };
   }, [dataSource, candidateTargetId, isReadOnly, saleIdentityReloadKey, onSessionExpired]);
@@ -862,8 +867,10 @@ export function ProductsPage({
           : {}),
       };
       const created = await createSaleIdentity(payload);
+      const hadActiveList = saleIdentityInFlightRef.current;
       saleIdentityGenRef.current += 1;
-      if (saleIdentityLoading) {
+      saleIdentityInFlightRef.current = false;
+      if (hadActiveList) {
         setSaleIdentityReloadKey((previous) => previous + 1);
       } else {
         setSaleIdentities((previous) =>
@@ -896,8 +903,10 @@ export function ProductsPage({
     setBusyProductId(identity.productId);
     try {
       const updated = await addIdentityBarcode(identity.id, barcode);
+      const hadActiveList = saleIdentityInFlightRef.current;
       saleIdentityGenRef.current += 1;
-      if (saleIdentityLoading) {
+      saleIdentityInFlightRef.current = false;
+      if (hadActiveList) {
         setSaleIdentityReloadKey((previous) => previous + 1);
       } else {
         setSaleIdentities((previous) =>
