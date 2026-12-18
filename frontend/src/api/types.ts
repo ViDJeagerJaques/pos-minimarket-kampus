@@ -400,6 +400,83 @@ export interface BackupEntry { name: string; valid: boolean; createdAtMs: number
 export interface SheetsSyncStatus { enabled: boolean; pendingCount: number }
 export type SheetsSyncFailure = "NETWORK" | "UNSAFE_REDIRECT" | "HTTP_ERROR" | "INVALID_RESPONSE" | "SALE_CONFLICT" | "NAMESPACE_MISMATCH" | "REJECTED";
 export interface SheetsSyncResult { enabled: boolean; sentCount: number; pendingCount: number; failure?: SheetsSyncFailure }
+
+/**
+ * Identitas jual kandidat V2-WP-017/018 (frontend read model).
+ * Semua record baru dari backend default `active=false` dan `ratioStatus=UNVERIFIED`;
+ * belum boleh diaktifkan untuk toko sebelum `BIZ-01..03` disahkan.
+ */
+export type SaleIdentityKind = "BASE" | "UNIT" | "VARIANT" | "PACKAGE";
+export type SaleIdentityRatioStatus = "UNVERIFIED" | "APPROVED";
+
+export interface SaleIdentityDto {
+  id: number;
+  productId: number;
+  kind: SaleIdentityKind;
+  code: string;
+  label: string;
+  baseNum: number;
+  baseDen: number;
+  active: boolean;
+  ratioStatus: SaleIdentityRatioStatus;
+  version: number;
+  barcodes: string[];
+}
+
+export interface CreateSaleIdentityInput {
+  productId: number;
+  kind: SaleIdentityKind;
+  code: string;
+  label: string;
+  baseNum?: number;
+  baseDen?: number;
+}
+
+export interface IdentityPriceDto {
+  id: number;
+  identityId: number;
+  priceRp: number;
+  effectiveAtMs: number;
+  changedBy: number;
+  reason: string;
+}
+
+export interface AddIdentityPriceInput {
+  priceRp: number;
+  effectiveAtMs?: number;
+  reason: string;
+}
+
+export interface PackageComponentInput {
+  componentProductId: number;
+  qtyBase: number;
+}
+
+export interface PackageComponentDto {
+  componentProductId: number;
+  qtyBase: number;
+}
+
+export interface PackageCompositionDto {
+  packageIdentityId: number;
+  version: number;
+  components: PackageComponentDto[];
+}
+
+export interface PackageCompositionApprovalDto {
+  packageIdentityId: number;
+  compositionVersion: number;
+  baseNum: number;
+  baseDen: number;
+  roundingPolicy: "EXACT";
+  approvedBy: number;
+  approvedAtMs: number;
+}
+
+export interface SaleIdentityLookupDto extends SaleIdentityDto {
+  priceRp: number | null;
+  priceEffectiveAtMs: number | null;
+}
 export interface PosDataSource {
   getExcelSync?: () => Promise<{ file: string | null; lastSync: number | null }>;
   configureExcelSync?: (file: string) => Promise<{ file: string | null; lastSync: number | null }>;
@@ -463,4 +540,43 @@ export interface PosDataSource {
   /** Laporan harian per tanggal/shift dan stok dari ledger (TASK-026). */
   getDailyReport(filter: DailyReportFilter): Promise<DailyReport>;
   getStockReport(filter?: { lowStockThreshold?: number }): Promise<StockReport>;
+  /**
+   * Kontrak kandidat V2-WP-017/018. Opsional karena route HTTP belum
+   * terhubung di backend lokal; UI wajib menampilkan status jujur bila absen.
+   */
+  listSaleIdentities?: (
+    productId?: number,
+    options?: { includeInactive?: boolean },
+  ) => Promise<SaleIdentityDto[]>;
+  createSaleIdentity?: (input: CreateSaleIdentityInput) => Promise<SaleIdentityDto>;
+  addIdentityBarcode?: (identityId: number, barcode: string) => Promise<SaleIdentityDto>;
+  getIdentityPrice?: (
+    identityId: number,
+    options?: { atMs?: number; includeInactive?: boolean },
+  ) => Promise<IdentityPriceDto | null>;
+  addIdentityPrice?: (
+    identityId: number,
+    input: AddIdentityPriceInput,
+  ) => Promise<IdentityPriceDto>;
+  lookupSaleIdentityByBarcode?: (
+    barcode: string,
+    options?: { atMs?: number; includeInactive?: boolean },
+  ) => Promise<SaleIdentityLookupDto | null>;
+  createPackageComposition?: (
+    packageIdentityId: number,
+    components: PackageComponentInput[],
+  ) => Promise<PackageCompositionDto>;
+  getPackageComposition?: (
+    packageIdentityId: number,
+    version?: number,
+    options?: { includeInactive?: boolean },
+  ) => Promise<PackageCompositionDto>;
+  approvePackageComposition?: (
+    packageIdentityId: number,
+    version: number,
+  ) => Promise<PackageCompositionApprovalDto>;
+  getPackageCompositionApproval?: (
+    packageIdentityId: number,
+    options?: { includeInactive?: boolean },
+  ) => Promise<PackageCompositionApprovalDto | null>;
 }
