@@ -407,6 +407,7 @@ export interface PosDataSource {
   openExcelSync?: () => Promise<boolean>;
   getBootstrapStatus?: () => Promise<BootstrapStatus>;
   bootstrapAdmin?: (input: BootstrapAdminInput) => Promise<AccountSummary>;
+  recoverAdmin?: (input: { token: string; newPassword: string }) => Promise<{ username: string }>;
   getSheetsSyncStatus?: () => Promise<SheetsSyncStatus>;
   getSheetsConfig?: () => Promise<{ configured: boolean; restartRequired: boolean; legacy?: boolean }>;
   saveSheetsConfig?: (input: { webhookUrl: string; secret: string; futureSalesOnly: boolean }) => Promise<{ saved: boolean; restartRequired: boolean }>;

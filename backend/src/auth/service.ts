@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { readUserVersion } from "../../db/src/db.ts";
 import { writeAuthAudit } from "./audit.ts";
-import { bootstrapFirstAdmin, needsFirstAdminSetup } from "./bootstrap.ts";
+import { bootstrapFirstAdmin, issueOfflineRecoveryToken, needsFirstAdminSetup } from "./bootstrap.ts";
 import {
   AuthRequiredError,
   ConflictError,
@@ -15,13 +17,13 @@ import {
   verifyPassword,
 } from "./password.ts";
 import { assertId, assertPassword, assertRole, assertUsername } from "./validation.ts";
-import { LOGIN_ROLES, type LoginRole, type SessionStore, type SessionUser } from "./session.ts";
+import { ACTIVE_ROLES, LOGIN_ROLES, type ActiveRole, type LoginRole, type SessionStore, type SessionUser } from "./session.ts";
 import type { SecurityLogger } from "../security/securityLog.ts";
 
 export type UserDto = {
   id: number;
   username: string;
-  role: LoginRole;
+  role: ActiveRole;
   active: boolean;
 };
 
@@ -90,6 +92,21 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
       .get(actor.userId) as { role: string; active: number } | undefined;
     if (!row || Number(row.active) !== 1 || String(row.role) !== "ADMIN") {
       throw new AuthRequiredError("Sesi ADMIN tidak lagi valid.");
+    }
+  }
+
+  function requireSystemAdmin(actor: SessionUser): void {
+    if (actor.role !== "SYSTEM_ADMIN") {
+      throw new ForbiddenError("Hanya SYSTEM_ADMIN yang boleh mengakses pemulihan teknis.");
+    }
+  }
+
+  function assertActiveSystemAdmin(actor: SessionUser): void {
+    const row = db
+      .prepare("SELECT role, active FROM users WHERE id = ?")
+      .get(actor.userId) as { role: string; active: number } | undefined;
+    if (!row || Number(row.active) !== 1 || String(row.role) !== "SYSTEM_ADMIN") {
+      throw new AuthRequiredError("Sesi SYSTEM_ADMIN tidak lagi valid.");
     }
   }
 
@@ -196,10 +213,9 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
         throw new InvalidCredentialsError();
       }
 
-      // V2-WP-015: peran yang belum diaktifkan (mis. STOCK_CREW) tidak boleh
-      // membentuk sesi, walau baris akun ada. Jangan memetakan peran asing ke
-      // CASHIER — itu eskalasi hak. Pesan tetap generik (AC-01.02).
-      if (!LOGIN_ROLES.includes(row.role as LoginRole)) {
+      // V2-WP-015 / V2-WP-058 (fail-closed): SYSTEM_ADMIN diblokir apa pun NODE_ENV-nya
+      // kecuali BIZ-21 disetujui eksplisit (POS_BIZ_21_APPROVED=1).
+      if (!ACTIVE_ROLES.includes(row.role as ActiveRole)) {
         deps.securityLog.log({
           action: "LOGIN_FAILED",
           username,
@@ -208,7 +224,16 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
         });
         throw new InvalidCredentialsError();
       }
-      const role: LoginRole = row.role as LoginRole;
+      if (row.role === "SYSTEM_ADMIN" && process.env.POS_BIZ_21_APPROVED !== "1") {
+        deps.securityLog.log({
+          action: "LOGIN_FAILED",
+          username,
+          userId: Number(row.id),
+          result: "FAILED",
+        });
+        throw new InvalidCredentialsError();
+      }
+      const role: ActiveRole = row.role as ActiveRole;
       const session = deps.sessions.create(Number(row.id));
       return {
         token: session.token,
@@ -251,11 +276,21 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
       }
       const old = input.oldPassword;
       return withTransaction(() => {
+        if (readUserVersion(db) < 5) {
+          throw new ConflictError("Skema database belum mutakhir; jalankan migrasi 0005 terlebih dahulu.");
+        }
         const row = db.prepare("SELECT password_hash, active FROM users WHERE id = ?").get(actor.userId) as { password_hash: string; active: number } | undefined;
         if (!row || row.active !== 1) throw new AuthRequiredError();
         if (!verifyPassword(old, row.password_hash)) throw new ValidationError("Sandi lama tidak cocok.", "oldPassword");
+        const changedAt = now();
         db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(next), actor.userId);
-        writeAuthAudit(db, { actorId: actor.userId, action: "PASSWORD_CHANGED", entityType: "users", entityId: actor.userId, details: {}, nowMs: now() });
+        // Pensiunkan token recovery yang belum dipakai saat sandi normal diubah.
+        db.prepare(
+          `UPDATE emergency_recovery_tokens
+           SET revoked_at_ms = ?
+           WHERE target_user_id = ? AND consumed_at_ms IS NULL AND revoked_at_ms IS NULL`,
+        ).run(changedAt, actor.userId);
+        writeAuthAudit(db, { actorId: actor.userId, action: "PASSWORD_CHANGED", entityType: "users", entityId: actor.userId, details: {}, nowMs: changedAt });
         deps.sessions.revokeAllForUser(actor.userId);
         return { changed: true };
       });
@@ -269,16 +304,25 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
         throw new ValidationError("Gunakan formulir ubah sandi sendiri untuk mengubah sandi Anda.", "userId");
       }
       return withTransaction(() => {
+        if (readUserVersion(db) < 5) {
+          throw new ConflictError("Skema database belum mutakhir; jalankan migrasi 0005 terlebih dahulu.");
+        }
         assertActiveAdmin(actor);
         const target = findUserRow(id);
+        const resetAt = now();
         db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(next), target.id);
+        db.prepare(
+          `UPDATE emergency_recovery_tokens
+           SET revoked_at_ms = ?
+           WHERE target_user_id = ? AND consumed_at_ms IS NULL AND revoked_at_ms IS NULL`,
+        ).run(resetAt, target.id);
         writeAuthAudit(db, {
           actorId: actor.userId,
           action: "PASSWORD_CHANGED",
           entityType: "users",
           entityId: target.id,
           details: { resetByAdmin: true },
-          nowMs: now(),
+          nowMs: resetAt,
         });
         deps.sessions.revokeAllForUser(target.id);
         return { changed: true };
@@ -311,6 +355,9 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
       const role = assertRole(input?.role);
 
       return withTransaction(() => {
+        if (readUserVersion(db) < 5) {
+          throw new ConflictError("Skema database belum mutakhir; jalankan migrasi 0005 terlebih dahulu.");
+        }
         assertActiveAdmin(actor);
         const existing = db
           .prepare("SELECT 1 AS found FROM users WHERE username = ? COLLATE NOCASE")
@@ -359,6 +406,9 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
       const nextRole = hasRole ? assertRole(input.role, "role") : null;
 
       return withTransaction(() => {
+        if (readUserVersion(db) < 5) {
+          throw new ConflictError("Skema database belum mutakhir; jalankan migrasi 0005 terlebih dahulu.");
+        }
         assertActiveAdmin(actor);
         const current = findUserRow(id);
         const nextActive = hasActive ? (input.active as boolean) : current.active;
@@ -417,6 +467,187 @@ export function createAuthService(db: DatabaseSync, deps: AuthServiceDeps) {
         }
 
         return findUserRow(id);
+      });
+    },
+
+    getSystemHealth(actor: SessionUser) {
+      if (actor.role !== "ADMIN" && actor.role !== "SYSTEM_ADMIN") {
+        throw new ForbiddenError("Hanya ADMIN atau SYSTEM_ADMIN yang boleh memeriksa kesehatan lokal.");
+      }
+      // Pemeriksaan ringan saat request (ping + user_version tanpa scan tabel/B-tree).
+      const ping = db.prepare("SELECT 1 AS ok").get() as { ok: number } | undefined;
+      const schemaVersion = readUserVersion(db);
+      const healthy = ping?.ok === 1 && schemaVersion >= 5;
+      return {
+        status: healthy ? "ok" : "degraded",
+        offlineReady: true,
+        timestampMs: now(),
+        db: {
+          integrity: healthy ? "ok" : "degraded",
+          schemaVersion,
+        },
+      };
+    },
+
+    issueRecoveryToken(
+      actor: SessionUser,
+      input: { targetUserId?: unknown; ttlMs?: unknown },
+    ) {
+      requireSystemAdmin(actor);
+      const targetUserId = assertId(input?.targetUserId, "targetUserId");
+      let ttlMs: number | undefined;
+      if (input?.ttlMs !== undefined) {
+        if (typeof input.ttlMs !== "number" || !Number.isSafeInteger(input.ttlMs)) {
+          throw new ValidationError("ttlMs harus berupa bilangan bulat.", "ttlMs");
+        }
+        ttlMs = input.ttlMs;
+      }
+      return withTransaction(() => {
+        assertActiveSystemAdmin(actor);
+        return issueOfflineRecoveryToken(db, {
+          targetUserId,
+          issuedBy: actor.userId,
+          ttlMs,
+          nowMs: now(),
+        });
+      });
+    },
+
+    revokeRecoveryToken(actor: SessionUser, tokenIdInput: unknown): { revoked: boolean } {
+      requireSystemAdmin(actor);
+      const tokenId = assertId(tokenIdInput, "tokenId");
+      return withTransaction(() => {
+        assertActiveSystemAdmin(actor);
+        const existing = db
+          .prepare(
+            "SELECT id, target_user_id, consumed_at_ms, revoked_at_ms FROM emergency_recovery_tokens WHERE id = ?",
+          )
+          .get(tokenId) as
+          | {
+              id: number;
+              target_user_id: number;
+              consumed_at_ms: number | null;
+              revoked_at_ms: number | null;
+            }
+          | undefined;
+        if (!existing) {
+          throw new NotFoundError("Token pemulihan tidak ditemukan.");
+        }
+        if (existing.consumed_at_ms !== null || existing.revoked_at_ms !== null) {
+          throw new ConflictError("Token pemulihan sudah dipakai atau dicabut.", "tokenId");
+        }
+        const revokedAt = now();
+        db.prepare("UPDATE emergency_recovery_tokens SET revoked_at_ms = ? WHERE id = ?").run(
+          revokedAt,
+          tokenId,
+        );
+        writeAuthAudit(db, {
+          actorId: actor.userId,
+          action: "EMERGENCY_RECOVERY_REVOKED",
+          entityType: "emergency_recovery_tokens",
+          entityId: tokenId,
+          details: { targetUserId: Number(existing.target_user_id) },
+          nowMs: revokedAt,
+        });
+        return { revoked: true };
+      });
+    },
+
+    consumeRecoveryToken(input: { token?: unknown; newPassword?: unknown }): {
+      recovered: boolean;
+      userId: number;
+      username: string;
+    } {
+      if (typeof input?.token !== "string" || input.token.trim().length === 0) {
+        throw new ValidationError("Token pemulihan wajib diisi.", "token");
+      }
+      const rawToken = input.token.trim();
+      const newPassword = assertPassword(input?.newPassword, "newPassword");
+      const tokenHash = createHash("sha256").update(rawToken).digest();
+      const currentMs = now();
+
+      return withTransaction(() => {
+        const record = db
+          .prepare(
+            `SELECT id, target_user_id, expires_at_ms, consumed_at_ms, revoked_at_ms
+             FROM emergency_recovery_tokens
+             WHERE token_hash = ?`,
+          )
+          .get(tokenHash) as
+          | {
+              id: number;
+              target_user_id: number;
+              expires_at_ms: number;
+              consumed_at_ms: number | null;
+              revoked_at_ms: number | null;
+            }
+          | undefined;
+
+        if (
+          !record ||
+          record.consumed_at_ms !== null ||
+          record.revoked_at_ms !== null ||
+          currentMs >= Number(record.expires_at_ms)
+        ) {
+          deps.securityLog.log({
+            action: "ACCESS_DENIED",
+            result: "DENIED",
+          });
+          throw new InvalidCredentialsError(
+            "Token pemulihan tidak valid, sudah dipakai, dicabut, atau kedaluwarsa.",
+          );
+        }
+
+        const targetId = Number(record.target_user_id);
+        const target = db
+          .prepare("SELECT id, username, role, active FROM users WHERE id = ?")
+          .get(targetId) as { id: number; username: string; role: string; active: number } | undefined;
+        if (!target || target.role !== "ADMIN") {
+          throw new NotFoundError("Akun ADMIN target tidak ditemukan.");
+        }
+        // Bedakan ADMIN terkunci (active=1) vs ADMIN sengaja dinonaktifkan (active=0).
+        if (Number(target.active) !== 1) {
+          deps.securityLog.log({
+            action: "ACCESS_DENIED",
+            username: String(target.username),
+            userId: targetId,
+            result: "DENIED",
+          });
+          throw new ForbiddenError(
+            "Akun ADMIN ini dinonaktifkan secara administratif dan tidak dapat diaktifkan ulang lewat token pemulihan.",
+          );
+        }
+
+        db.prepare("UPDATE emergency_recovery_tokens SET consumed_at_ms = ? WHERE id = ?").run(
+          currentMs,
+          Number(record.id),
+        );
+        db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(
+          hashPassword(newPassword),
+          targetId,
+        );
+        writeAuthAudit(db, {
+          actorId: targetId,
+          action: "EMERGENCY_RECOVERY_CONSUMED",
+          entityType: "emergency_recovery_tokens",
+          entityId: Number(record.id),
+          details: { targetUserId: targetId, unlocked: true },
+          nowMs: currentMs,
+        });
+        writeAuthAudit(db, {
+          actorId: targetId,
+          action: "PASSWORD_CHANGED",
+          entityType: "users",
+          entityId: targetId,
+          details: { emergencyRecovery: true },
+          nowMs: currentMs,
+        });
+        deps.sessions.revokeAllForUser(targetId);
+        return {
+          recovered: true,
+          userId: targetId,
+          username: String(target.username),
+        };
       });
     },
   };

@@ -11,6 +11,9 @@ export const AUTH_AUDIT_ACTIONS = [
   // Usulan penambahan AUD-01 untuk pemulihan akses; perlu review David/Naazmi.
   "ACCOUNT_ENABLED",
   "ROLE_CHANGED",
+  "EMERGENCY_RECOVERY_ISSUED",
+  "EMERGENCY_RECOVERY_CONSUMED",
+  "EMERGENCY_RECOVERY_REVOKED",
 ] as const;
 
 export type AuthAuditAction = (typeof AUTH_AUDIT_ACTIONS)[number];
@@ -44,7 +47,7 @@ function sanitizeDetails(details: AuthAuditDetails): string {
 export type AuthAuditEntry = {
   actorId: number;
   action: AuthAuditAction;
-  entityType: "users";
+  entityType: "users" | "emergency_recovery_tokens";
   entityId: number;
   details: AuthAuditDetails;
   nowMs: number;

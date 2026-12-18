@@ -135,8 +135,8 @@ async function main(argv: string[]): Promise<number> {
 
   const db = openDatabase(options.dbPath);
   try {
-    if (readUserVersion(db) < 1) {
-      throw new Error("Skema belum diterapkan. Jalankan `npm run db:migrate` terlebih dahulu.");
+    if (readUserVersion(db) < 5) {
+      throw new Error("Skema belum mutakhir (versi < 5). Jalankan `npm run db:migrate` terlebih dahulu.");
     }
     const sessions = createSessionStore(db, {
       secret: randomBytes(32),

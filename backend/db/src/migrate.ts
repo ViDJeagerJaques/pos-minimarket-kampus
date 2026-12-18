@@ -203,32 +203,51 @@ function assertMigrationsAreImmutable(
 
 function applyOneMigration(db: DatabaseSync, migration: Migration, now: () => number): void {
   assertMigrationIsAtomic(migration.fileName, migration.sql);
-  db.exec("BEGIN IMMEDIATE");
+  // Table rebuild SQLite (mis. mengubah CHECK pada users.role) memerlukan
+  // foreign_keys OFF di luar transaksi; runner menyalakannya kembali dan
+  // memverifikasi foreign_key_check tepat setelah commit.
+  const needsTableRebuild = /\bDROP\s+TABLE\b/i.test(migration.sql);
+  if (needsTableRebuild) {
+    db.exec("PRAGMA foreign_keys = OFF");
+  }
   try {
-    db.exec(migration.sql);
-    db.prepare(
-      `INSERT INTO schema_migrations (version, name, checksum, applied_at_ms)
-       VALUES (?, ?, ?, ?)`,
-    ).run(migration.version, migration.name, migration.checksum, now());
-    // user_version ikut transaksi sehingga tidak ada versi skema "setengah jalan".
-    db.exec(`PRAGMA user_version = ${migration.version}`);
-    db.exec("COMMIT");
-  } catch (error) {
+    db.exec("BEGIN IMMEDIATE");
     try {
-      db.exec("ROLLBACK");
-    } catch {
-      // Koneksi mungkin sudah tidak dalam transaksi; error asli tetap dilaporkan.
+      db.exec(migration.sql);
+      // Verifikasi integritas FK di dalam transaksi sebelum COMMIT agar
+      // pelanggaran pada table rebuild langsung membatalkan migrasi.
+      const fkViolations = db.prepare("PRAGMA foreign_key_check").all();
+      if (fkViolations.length > 0) {
+        throw new Error(`Pelanggaran foreign key (${fkViolations.length} baris) pada migrasi ${migration.fileName}.`);
+      }
+      db.prepare(
+        `INSERT INTO schema_migrations (version, name, checksum, applied_at_ms)
+         VALUES (?, ?, ?, ?)`,
+      ).run(migration.version, migration.name, migration.checksum, now());
+      // user_version ikut transaksi sehingga tidak ada versi skema "setengah jalan".
+      db.exec(`PRAGMA user_version = ${migration.version}`);
+      db.exec("COMMIT");
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        // Koneksi mungkin sudah tidak dalam transaksi; error asli tetap dilaporkan.
+      }
+      throw new MigrationError(
+        `Migrasi ${migration.fileName} gagal dan di-rollback. ` +
+          "Skema versi sebelumnya dipertahankan; perbaiki file pada salinan lalu ulangi. " +
+          `Penyebab: ${error instanceof Error ? error.message : String(error)}`,
+        {
+          version: migration.version,
+          migrationName: migration.name,
+          cause: error,
+        },
+      );
     }
-    throw new MigrationError(
-      `Migrasi ${migration.fileName} gagal dan di-rollback. ` +
-        "Skema versi sebelumnya dipertahankan; perbaiki file pada salinan lalu ulangi. " +
-        `Penyebab: ${error instanceof Error ? error.message : String(error)}`,
-      {
-        version: migration.version,
-        migrationName: migration.name,
-        cause: error,
-      },
-    );
+  } finally {
+    if (needsTableRebuild) {
+      db.exec("PRAGMA foreign_keys = ON");
+    }
   }
 }
 

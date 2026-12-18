@@ -5,7 +5,7 @@ import path from "node:path";
 import { backupRootFor, createBackup, verifyBackup, restoreBackupToTestCopy, InvalidBackupError } from "../backup/service.ts";
 import type { AuthService } from "../auth/service.ts";
 import { AuthError, InvalidCredentialsError, ValidationError } from "../auth/errors.ts";
-import { LOGIN_ROLES, type LoginRole, type Role, type SessionStore, type SessionUser } from "../auth/session.ts";
+import { ACTIVE_ROLES, type ActiveRole, type Role, type SessionStore, type SessionUser } from "../auth/session.ts";
 import { CatalogError } from "../catalog/errors.ts";
 import type { CatalogService } from "../catalog/service.ts";
 import type {
@@ -85,7 +85,7 @@ export type HttpAppOptions = {
  * guard global tetap menolak.
  */
 export function isRoleGloballyAllowed(role: Role): boolean {
-  return LOGIN_ROLES.includes(role as LoginRole);
+  return ACTIVE_ROLES.includes(role as ActiveRole);
 }
 
 export type RouteAccessDecision = "ALLOW" | "AUTH_REQUIRED" | "FORBIDDEN";
@@ -766,7 +766,7 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
     {
       method: "POST",
       pattern: /^\/auth\/password$/,
-      roles: ["ADMIN", "CASHIER"],
+      roles: ["ADMIN", "CASHIER", "SYSTEM_ADMIN"],
       handler: (ctx) => {
         const actor = ctx.actor as SessionUser;
         const key = `password:${actor.userId}`;
@@ -784,14 +784,64 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
     {
       method: "POST",
       pattern: /^\/auth\/logout$/,
-      roles: ["ADMIN", "CASHIER"],
+      roles: ["ADMIN", "CASHIER", "SYSTEM_ADMIN"],
       handler: (ctx) => ({ data: auth.logout(ctx.actor as SessionUser, ctx.token as string) }),
     },
     {
       method: "GET",
       pattern: /^\/auth\/me$/,
-      roles: ["ADMIN", "CASHIER"],
+      roles: ["ADMIN", "CASHIER", "SYSTEM_ADMIN"],
       handler: (ctx) => ({ data: auth.me(ctx.actor as SessionUser) }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/auth\/recovery\/consume$/,
+      roles: null,
+      handler: (ctx) => {
+        const ipKey = `recovery:${ctx.remoteAddress}`;
+        loginIpRateLimiter.assertAllowed(ipKey);
+        try {
+          const data = auth.consumeRecoveryToken(asObject(ctx.body));
+          loginIpRateLimiter.reset(ipKey);
+          return { data };
+        } catch (error) {
+          if (error instanceof InvalidCredentialsError || error instanceof ValidationError) {
+            loginIpRateLimiter.recordFailure(ipKey);
+          }
+          throw error;
+        }
+      },
+    },
+    {
+      method: "GET",
+      pattern: /^\/system\/health$/,
+      roles: ["ADMIN", "SYSTEM_ADMIN"],
+      handler: (ctx) => ({
+        data: {
+          ...auth.getSystemHealth(ctx.actor as SessionUser),
+          backupConfigured: Boolean(options.backupDbPath),
+        },
+      }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/system\/recovery-tokens$/,
+      roles: ["SYSTEM_ADMIN"],
+      handler: (ctx) => ({
+        status: 201,
+        data: auth.issueRecoveryToken(
+          ctx.actor as SessionUser,
+          asObject(ctx.body) as { targetUserId?: unknown; ttlMs?: unknown },
+        ),
+      }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/system\/recovery-tokens\/(?<id>\d+)\/revoke$/,
+      roles: ["SYSTEM_ADMIN"],
+      handler: (ctx) => ({
+        data: auth.revokeRecoveryToken(ctx.actor as SessionUser, Number(ctx.params.id)),
+      }),
     },
     {
       method: "GET",
@@ -928,7 +978,7 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
       if (!existsSync(candidate) || path.dirname(realpathSync(candidate)) !== realpathSync(root)) throw new ValidationError("Cadangan tidak ditemukan.", "name");
       return candidate;
     }
-    routes.push({ method: "GET", pattern: /^\/backups$/, roles: ["ADMIN"], handler: () => {
+    routes.push({ method: "GET", pattern: /^\/backups$/, roles: ["ADMIN", "SYSTEM_ADMIN"], handler: () => {
       const root = backupRootFor(dbPath, env);
       if (!existsSync(root)) return { data: [] };
       return { data: readdirSync(root).filter(name => /^pos_[a-zA-Z0-9_-]+\.sqlite$/.test(name)).sort().reverse().map(name => {
@@ -952,11 +1002,11 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
         } catch { verificationCache.delete(name); return { name, valid: false, createdAtMs: null }; }
       }) };
     } });
-    routes.push({ method: "POST", pattern: /^\/backups$/, roles: ["ADMIN"], handler: ctx => {
+    routes.push({ method: "POST", pattern: /^\/backups$/, roles: ["ADMIN", "SYSTEM_ADMIN"], handler: ctx => {
       try { const report = createBackup({ dbPath, env, actorId: (ctx.actor as SessionUser).userId }); return { data: { name: report.fileName, valid: true, createdAtMs: report.createdAtMs } }; }
       catch { throw new ValidationError("Cadangan gagal dibuat. Periksa tujuan dan izin penulisan.", "backup"); }
     } });
-    routes.push({ method: "POST", pattern: /^\/backups\/restore-test$/, roles: ["ADMIN"], handler: ctx => {
+    routes.push({ method: "POST", pattern: /^\/backups\/restore-test$/, roles: ["ADMIN", "SYSTEM_ADMIN"], handler: ctx => {
       const input = asObject(ctx.body);
       try { const result = restoreBackupToTestCopy({ backupPath: backupPath(input.name), env }); return { data: { destinationPath: result.destinationPath } }; }
       catch { throw new ValidationError("Pemulihan salinan uji gagal. Periksa cadangan dan tujuan.", "backup"); }
@@ -1062,6 +1112,36 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
           ? await readJsonBody(req, maxBodyBytes)
           : undefined;
 
+      // Validasi ulang sesi & otorisasi sesudah parsing body pada rute terproteksi.
+      const currentActor =
+        route.roles !== null || route.authenticated === true
+          ? token === null
+            ? null
+            : sessions.verify(token)
+          : actor;
+      if (route.roles !== null || route.authenticated === true) {
+        const postBodyDecision = authorizeRoute(currentActor, route);
+        if (postBodyDecision === "AUTH_REQUIRED") {
+          sendJson(res, 401, {
+            error: { code: "AUTH_REQUIRED", message: "Sesi tidak valid atau sudah berakhir.", requestId, retryable: false },
+          });
+          return;
+        }
+        if (postBodyDecision === "FORBIDDEN") {
+          securityLog.log({
+            action: "ACCESS_DENIED",
+            requestId,
+            username: currentActor!.username,
+            userId: currentActor!.userId,
+            result: "DENIED",
+          });
+          sendJson(res, 403, {
+            error: { code: "FORBIDDEN", message: "Akses hanya untuk petugas berwenang.", requestId, retryable: false },
+          });
+          return;
+        }
+      }
+
       const result = (await route.handler({
         requestId,
         method: req.method ?? "GET",
@@ -1070,7 +1150,7 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
         headers: req.headers,
         remoteAddress: req.socket?.remoteAddress ?? "127.0.0.1",
         token,
-        actor,
+        actor: currentActor,
         params,
         body,
       })) as HandlerResult | undefined;
