@@ -327,9 +327,16 @@ export function ProductsPage({
   );
 
   useEffect(() => {
+    const advanceCompositionGenerations = () => {
+      for (const key of Object.keys(compositionGenRef.current)) {
+        const id = Number(key);
+        compositionGenRef.current[id] = (compositionGenRef.current[id] ?? 0) + 1;
+      }
+    };
     const listSaleIdentities = dataSource.listSaleIdentities;
     const gen = ++saleIdentityGenRef.current;
     if (candidateTargetId === null || typeof listSaleIdentities !== "function") {
+      advanceCompositionGenerations();
       setSaleIdentities(null);
       setSaleIdentityLoading(false);
       setSaleIdentityError(null);
@@ -344,6 +351,7 @@ export function ProductsPage({
       return;
     }
     let isActive = true;
+    advanceCompositionGenerations();
     setSaleIdentities(null);
     setIdentityPrices({});
     setIdentityPriceErrors({});
@@ -855,9 +863,13 @@ export function ProductsPage({
       };
       const created = await createSaleIdentity(payload);
       saleIdentityGenRef.current += 1;
-      setSaleIdentities((previous) =>
-        previous === null ? [created] : [...previous, created],
-      );
+      if (saleIdentityLoading) {
+        setSaleIdentityReloadKey((previous) => previous + 1);
+      } else {
+        setSaleIdentities((previous) =>
+          previous === null ? [created] : [...previous, created],
+        );
+      }
       setNewIdentity(EMPTY_NEW_IDENTITY);
       setStatus({
         tone: "success",
@@ -885,11 +897,15 @@ export function ProductsPage({
     try {
       const updated = await addIdentityBarcode(identity.id, barcode);
       saleIdentityGenRef.current += 1;
-      setSaleIdentities((previous) =>
-        previous === null
-          ? previous
-          : previous.map((item) => (item.id === updated.id ? updated : item)),
-      );
+      if (saleIdentityLoading) {
+        setSaleIdentityReloadKey((previous) => previous + 1);
+      } else {
+        setSaleIdentities((previous) =>
+          previous === null
+            ? previous
+            : previous.map((item) => (item.id === updated.id ? updated : item)),
+        );
+      }
       updateIdentityDraft(identity.id, { barcode: "" });
       setStatus({
         tone: "success",
@@ -1082,6 +1098,12 @@ export function ProductsPage({
       compositionGenRef.current[identity.id] =
         (compositionGenRef.current[identity.id] ?? 0) + 1;
       approvalGenRef.current[identity.id] = (approvalGenRef.current[identity.id] ?? 0) + 1;
+      setCompositionLoadingIds((previous) => {
+        if (!Object.prototype.hasOwnProperty.call(previous, identity.id)) return previous;
+        const next = { ...previous };
+        delete next[identity.id];
+        return next;
+      });
       setCompositions((previous) => ({ ...previous, [identity.id]: composition }));
       setCompositionApprovalErrors((previous) => {
         if (!Object.prototype.hasOwnProperty.call(previous, identity.id)) return previous;
