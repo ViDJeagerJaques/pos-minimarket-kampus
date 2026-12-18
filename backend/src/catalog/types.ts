@@ -65,3 +65,79 @@ export type LookupOptions = {
   limit?: number;
   offset?: number;
 };
+
+export type SaleIdentityKind = "BASE" | "UNIT" | "VARIANT" | "PACKAGE";
+export type SaleIdentityRatioStatus = "UNVERIFIED" | "APPROVED";
+
+/**
+ * Identitas jual kandidat (V2-WP-017). Default selalu nonaktif dan rasio
+ * `UNVERIFIED`; belum boleh dipakai jalur toko sebelum BIZ-01..03 disahkan.
+ */
+export type SaleIdentityDto = {
+  id: number;
+  productId: number;
+  kind: SaleIdentityKind;
+  code: string;
+  label: string;
+  baseNum: number;
+  baseDen: number;
+  active: boolean;
+  ratioStatus: SaleIdentityRatioStatus;
+  version: number;
+  barcodes: string[];
+};
+
+export type CreateSaleIdentityInput = {
+  productId: number;
+  kind: SaleIdentityKind;
+  code: string;
+  label: string;
+  baseNum?: number;
+  baseDen?: number;
+};
+
+export type IdentityPriceDto = {
+  id: number;
+  identityId: number;
+  priceRp: number;
+  effectiveAtMs: number;
+  changedBy: number;
+  reason: string;
+};
+
+export type AddIdentityPriceInput = {
+  priceRp: number;
+  effectiveAtMs?: number;
+  reason: string;
+};
+
+export type PackageComponentInput = {
+  componentProductId: number;
+  qtyBase: number;
+};
+
+export type PackageComponentDto = {
+  componentProductId: number;
+  qtyBase: number;
+};
+
+export type PackageCompositionDto = {
+  packageIdentityId: number;
+  version: number;
+  components: PackageComponentDto[];
+};
+
+export type PackageCompositionApprovalDto = {
+  packageIdentityId: number;
+  compositionVersion: number;
+  baseNum: number;
+  baseDen: number;
+  roundingPolicy: "EXACT";
+  approvedBy: number;
+  approvedAtMs: number;
+};
+
+export type SaleIdentityLookupDto = SaleIdentityDto & {
+  priceRp: number | null;
+  priceEffectiveAtMs: number | null;
+};

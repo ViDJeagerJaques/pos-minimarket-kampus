@@ -281,3 +281,190 @@ export function assertSufficientStock(
     );
   }
 }
+
+// ---------------------------------------------------------------------------
+// Kandidat domain konversi identitas jual (V2-WP-017 / V2-TASK-074)
+// ---------------------------------------------------------------------------
+
+export type ExactQuantityRatio = {
+  baseNum: number;
+  baseDen: number;
+};
+
+export type IdentityStockImpact = {
+  productId: number;
+  quantityBase: number;
+};
+
+function assertPositiveSafeInteger(value: unknown, field: string, label: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    throw new ValidationError(`${label} harus bilangan bulat positif.`, field);
+  }
+  return value;
+}
+
+/**
+ * Konversi rasional exact tanpa floating point. Kuantitas dasar wajib bulat:
+ * hasil pecahan ditolak agar stok tidak pernah menyimpan kuantitas korup.
+ */
+export function computeExactBaseQuantity(
+  quantity: unknown,
+  ratio: ExactQuantityRatio,
+): number {
+  const qty = assertPositiveSafeInteger(quantity, "quantity", "quantity");
+  if (typeof ratio !== "object" || ratio === null) {
+    throw new ValidationError("Rasio konversi harus berupa objek rasional.", "ratio");
+  }
+  const baseNum = assertPositiveSafeInteger(ratio.baseNum, "baseNum", "baseNum");
+  const baseDen = assertPositiveSafeInteger(ratio.baseDen, "baseDen", "baseDen");
+  const numerator = BigInt(qty) * BigInt(baseNum);
+  const denominator = BigInt(baseDen);
+  if (numerator % denominator !== 0n) {
+    throw new ValidationError(
+      `Kuantitas ${qty} dengan rasio ${baseNum}/${baseDen} tidak habis dibagi menjadi satuan dasar bulat.`,
+      "quantity",
+    );
+  }
+  const result = numerator / denominator;
+  if (result <= 0n || result > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new ValidationError("Kuantitas dasar di luar rentang aman.", "quantity");
+  }
+  return Number(result);
+}
+
+function assertIdentityId(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    throw new ValidationError("identityId harus ID positif.", "identityId");
+  }
+  return value;
+}
+
+/**
+ * Menghitung dampak stok dasar dari identitas jual kandidat. Identitas yang
+ * belum aktif/disahkan selalu ditolak (tidak ada aktivasi implisit dari UI,
+ * checkout, atau pemanggilan fungsi ini).
+ */
+export function resolveIdentityStockImpact(
+  db: DatabaseSync,
+  identityId: unknown,
+  quantity: unknown,
+): IdentityStockImpact[] {
+  const id = assertIdentityId(identityId);
+  const qty = assertPositiveSafeInteger(quantity, "quantity", "quantity");
+  const identity = db
+    .prepare(
+      `SELECT si.id, si.product_id, si.kind, si.base_num, si.base_den,
+              si.active, si.ratio_status, p.active AS product_active
+       FROM sale_identities si
+       JOIN products p ON p.id = si.product_id
+       WHERE si.id = ?`,
+    )
+    .get(id) as
+    | {
+        id: number;
+        product_id: number;
+        kind: string;
+        base_num: number;
+        base_den: number;
+        active: number;
+        ratio_status: string;
+        product_active: number;
+      }
+    | undefined;
+  if (!identity) {
+    throw new NotFoundError("Identitas penjualan tidak ditemukan.");
+  }
+  if (Number(identity.active) !== 1 || String(identity.ratio_status) !== "APPROVED") {
+    throw new ValidationError(
+      "Identitas/rasio penjualan belum disahkan atau belum aktif.",
+      "identityId",
+    );
+  }
+  if (Number(identity.product_active) !== 1) {
+    throw new ValidationError(
+      "Produk identitas penjualan nonaktif; penjualan harus dihentikan.",
+      "identityId",
+    );
+  }
+
+  if (String(identity.kind) === "PACKAGE") {
+    const approval = db
+      .prepare(
+        `SELECT composition_version, base_num, base_den, rounding_policy
+         FROM package_composition_approvals WHERE package_identity_id = ?`,
+      )
+      .get(id) as
+      | {
+          composition_version: number;
+          base_num: number;
+          base_den: number;
+          rounding_policy: string;
+        }
+      | undefined;
+    if (!approval) {
+      throw new ValidationError("Paket belum memiliki komposisi yang disetujui.", "identityId");
+    }
+    if (
+      Number(approval.base_num) !== Number(identity.base_num) ||
+      Number(approval.base_den) !== Number(identity.base_den) ||
+      String(approval.rounding_policy) !== "EXACT"
+    ) {
+      throw new ValidationError(
+        "Persetujuan paket tidak cocok dengan satuan dasar, rasio, atau pembulatan identitas.",
+        "identityId",
+      );
+    }
+    const version = Number(approval.composition_version);
+    const components = db
+      .prepare(
+        `SELECT pc.component_product_id, pc.qty_base, p.active AS product_active
+         FROM package_components pc
+         JOIN products p ON p.id = pc.component_product_id
+         WHERE pc.package_identity_id = ? AND pc.composition_version = ?
+         ORDER BY pc.component_product_id`,
+      )
+      .all(id, version) as Array<{
+      component_product_id: number;
+      qty_base: number;
+      product_active: number;
+    }>;
+    if (components.length === 0) {
+      throw new ValidationError("Paket belum memiliki komposisi sah.", "identityId");
+    }
+    if (components.some((component) => Number(component.product_active) !== 1)) {
+      throw new ValidationError(
+        "Komponen paket nonaktif; penjualan paket harus dihentikan.",
+        "identityId",
+      );
+    }
+    return components.map((component) => ({
+      productId: Number(component.component_product_id),
+      quantityBase: computeExactBaseQuantity(qty, {
+        baseNum: Number(component.qty_base),
+        baseDen: 1,
+      }),
+    }));
+  }
+
+  const quantityBase = computeExactBaseQuantity(qty, {
+    baseNum: Number(identity.base_num),
+    baseDen: Number(identity.base_den),
+  });
+  return [{ productId: Number(identity.product_id), quantityBase }];
+}
+
+/**
+ * Memeriksa kecukupan stok untuk semua komponen sebelum writer apa pun.
+ * Bersifat read-only: kegagalan tidak mengubah ledger, saldo, atau audit.
+ */
+export function assertSufficientIdentityStock(
+  db: DatabaseSync,
+  identityId: unknown,
+  quantity: unknown,
+): IdentityStockImpact[] {
+  const impacts = resolveIdentityStockImpact(db, identityId, quantity);
+  for (const impact of impacts) {
+    assertSufficientStock(db, impact.productId, impact.quantityBase);
+  }
+  return impacts;
+}
