@@ -1271,3 +1271,227 @@ test("V2-WP-017/039/041: paket berversi, kode unik, cegah siklus, dan varian dib
     database.cleanup();
   }
 });
+
+test("V2-WP-017 review: produk yang sudah menjadi komponen paket ditolak dibuat PACKAGE, UNIT tetap boleh", () => {
+  const { database, db, service, admin } = setup();
+  try {
+    const componentProduct = service.createProduct(admin, {
+      categoryId: 1,
+      sku: "RV-COMP-P",
+      name: "Produk Komponen Review",
+      priceRp: 1000,
+      barcodes: [],
+    });
+    const packageProduct = service.createProduct(admin, {
+      categoryId: 1,
+      sku: "RV-PKG-P",
+      name: "Produk Paket Review",
+      priceRp: 0,
+      barcodes: [],
+    });
+    const pkg = service.createSaleIdentity(admin, {
+      productId: packageProduct.id,
+      kind: "PACKAGE",
+      code: "RV-PKG",
+      label: "Paket Review",
+    });
+    service.createPackageComposition(admin, pkg.id, [
+      { componentProductId: componentProduct.id, qtyBase: 2 },
+    ]);
+    const countBefore = Number(
+      (db.prepare("SELECT COUNT(*) AS total FROM sale_identities").get() as { total: number })
+        .total,
+    );
+    assert.throws(
+      () =>
+        service.createSaleIdentity(admin, {
+          productId: componentProduct.id,
+          kind: "PACKAGE",
+          code: "RV-PKG-COMP",
+          label: "Paket Produk Komponen",
+        }),
+      (error: unknown) => isCatalogError(error, ValidationError, "VALIDATION_ERROR", "productId"),
+    );
+    assert.equal(
+      Number(
+        (db.prepare("SELECT COUNT(*) AS total FROM sale_identities").get() as { total: number })
+          .total,
+      ),
+      countBefore,
+    );
+
+    const unit = service.createSaleIdentity(admin, {
+      productId: componentProduct.id,
+      kind: "UNIT",
+      code: "RV-UNIT-COMP",
+      label: "Unit Produk Komponen",
+      baseNum: 2,
+      baseDen: 1,
+    });
+    assert.equal(unit.kind, "UNIT");
+    assert.equal(unit.active, false);
+    assert.equal(unit.ratioStatus, "UNVERIFIED");
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-WP-017 review: produk nonaktif menghentikan lookup identitas kandidat dan akses barcode/harga kasir", () => {
+  const { database, db, service, admin, cashier } = setup();
+  try {
+    const unit = service.createSaleIdentity(admin, {
+      productId: 1,
+      kind: "UNIT",
+      code: "RV-OFF-UNIT",
+      label: "Unit Nonaktif Review",
+      baseNum: 2,
+      baseDen: 1,
+    });
+    service.addIdentityBarcode(admin, unit.id, "000555");
+    service.addIdentityPrice(admin, unit.id, {
+      priceRp: 3000,
+      effectiveAtMs: FIXED_NOW,
+      reason: "harga uji produk nonaktif",
+    });
+    db.prepare(
+      "UPDATE sale_identities SET ratio_status = 'APPROVED', active = 1 WHERE id = ?",
+    ).run(unit.id);
+    assert.equal(service.lookupSaleIdentityByBarcode(cashier, "000555")?.id, unit.id);
+    assert.equal(
+      service.getIdentityPrice(cashier, unit.id, { atMs: FIXED_NOW })?.priceRp,
+      3000,
+    );
+
+    service.updateProduct(admin, 1, { active: false });
+    assert.equal(service.lookupSaleIdentityByBarcode(cashier, "000555"), null);
+    assert.equal(service.lookupSaleIdentityByBarcode(admin, "000555"), null);
+    assert.equal(
+      service.lookupSaleIdentityByBarcode(admin, "000555", { includeInactive: true })?.id,
+      unit.id,
+    );
+    assert.deepEqual(service.listSaleIdentities(cashier, 1), []);
+    assert.deepEqual(
+      service
+        .listSaleIdentities(admin, 1, { includeInactive: true })
+        .map((identity) => identity.id),
+      [unit.id],
+    );
+    assert.throws(
+      () => service.listIdentityBarcodes(cashier, unit.id),
+      (error: unknown) => isCatalogError(error, NotFoundError, "NOT_FOUND"),
+    );
+    assert.throws(
+      () => service.getIdentityPrice(cashier, unit.id, { atMs: FIXED_NOW }),
+      (error: unknown) => isCatalogError(error, NotFoundError, "NOT_FOUND"),
+    );
+    assert.deepEqual(service.listIdentityBarcodes(admin, unit.id, { includeInactive: true }), [
+      "000555",
+    ]);
+
+    service.updateProduct(admin, 1, { active: true });
+    assert.equal(service.lookupSaleIdentityByBarcode(cashier, "000555")?.id, unit.id);
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-WP-017 review: persetujuan komposisi mengikat versi dan edit mencabut persetujuan", () => {
+  const { database, db, service, admin, cashier } = setup();
+  try {
+    const packageProduct = service.createProduct(admin, {
+      categoryId: 1,
+      sku: "RV-APPR-P",
+      name: "Produk Paket Approval",
+      priceRp: 0,
+      barcodes: [],
+    });
+    const pkg = service.createSaleIdentity(admin, {
+      productId: packageProduct.id,
+      kind: "PACKAGE",
+      code: "RV-APPR-PKG",
+      label: "Paket Approval Review",
+    });
+    assert.throws(
+      () => service.approvePackageComposition(cashier, pkg.id, 1),
+      (error: unknown) => isCatalogError(error, ForbiddenError, "FORBIDDEN"),
+    );
+    assert.throws(
+      () => service.approvePackageComposition(admin, pkg.id, 1),
+      (error: unknown) => isCatalogError(error, NotFoundError, "NOT_FOUND"),
+    );
+
+    service.createPackageComposition(admin, pkg.id, [
+      { componentProductId: 1, qtyBase: 2 },
+    ]);
+    const unit = service.createSaleIdentity(admin, {
+      productId: 1,
+      kind: "UNIT",
+      code: "RV-APPR-UNIT",
+      label: "Unit Bukan Paket",
+      baseNum: 1,
+      baseDen: 1,
+    });
+    assert.throws(
+      () => service.approvePackageComposition(admin, unit.id, 1),
+      (error: unknown) =>
+        isCatalogError(error, ValidationError, "VALIDATION_ERROR", "packageIdentityId"),
+    );
+    assert.throws(
+      () => service.approvePackageComposition(admin, pkg.id, 0),
+      (error: unknown) => isCatalogError(error, ValidationError, "VALIDATION_ERROR", "version"),
+    );
+
+    const approved1 = service.approvePackageComposition(admin, pkg.id, 1);
+    assert.deepEqual(
+      {
+        packageIdentityId: approved1.packageIdentityId,
+        compositionVersion: approved1.compositionVersion,
+        baseNum: approved1.baseNum,
+        baseDen: approved1.baseDen,
+        roundingPolicy: approved1.roundingPolicy,
+        approvedBy: approved1.approvedBy,
+        approvedAtMs: approved1.approvedAtMs,
+      },
+      {
+        packageIdentityId: pkg.id,
+        compositionVersion: 1,
+        baseNum: 1,
+        baseDen: 1,
+        roundingPolicy: "EXACT",
+        approvedBy: 1,
+        approvedAtMs: FIXED_NOW,
+      },
+    );
+    assert.deepEqual(
+      service.getPackageCompositionApproval(admin, pkg.id, { includeInactive: true }),
+      approved1,
+    );
+
+    service.createPackageComposition(admin, pkg.id, [
+      { componentProductId: 1, qtyBase: 5 },
+    ]);
+    assert.equal(
+      service.getPackageCompositionApproval(admin, pkg.id, { includeInactive: true }),
+      null,
+    );
+    const approved2 = service.approvePackageComposition(admin, pkg.id, 2);
+    assert.equal(approved2.compositionVersion, 2);
+    assert.deepEqual(
+      service.getPackageCompositionApproval(admin, pkg.id, { includeInactive: true }),
+      approved2,
+    );
+    const reapproved1 = service.approvePackageComposition(admin, pkg.id, 1);
+    assert.equal(reapproved1.compositionVersion, 1);
+    assert.equal(
+      auditRows(db, "PRODUCT_UPDATED").filter((row) =>
+        String(row.details).includes("PACKAGE_COMPOSITION_APPROVED"),
+      ).length,
+      3,
+    );
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});

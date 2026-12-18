@@ -353,8 +353,11 @@ export function resolveIdentityStockImpact(
   const qty = assertPositiveSafeInteger(quantity, "quantity", "quantity");
   const identity = db
     .prepare(
-      `SELECT id, product_id, kind, base_num, base_den, active, ratio_status
-       FROM sale_identities WHERE id = ?`,
+      `SELECT si.id, si.product_id, si.kind, si.base_num, si.base_den,
+              si.active, si.ratio_status, p.active AS product_active
+       FROM sale_identities si
+       JOIN products p ON p.id = si.product_id
+       WHERE si.id = ?`,
     )
     .get(id) as
     | {
@@ -365,6 +368,7 @@ export function resolveIdentityStockImpact(
         base_den: number;
         active: number;
         ratio_status: string;
+        product_active: number;
       }
     | undefined;
   if (!identity) {
@@ -376,30 +380,62 @@ export function resolveIdentityStockImpact(
       "identityId",
     );
   }
+  if (Number(identity.product_active) !== 1) {
+    throw new ValidationError(
+      "Produk identitas penjualan nonaktif; penjualan harus dihentikan.",
+      "identityId",
+    );
+  }
 
   if (String(identity.kind) === "PACKAGE") {
-    const version = db
+    const approval = db
       .prepare(
-        `SELECT MAX(composition_version) AS version
-         FROM package_components WHERE package_identity_id = ?`,
+        `SELECT composition_version, base_num, base_den, rounding_policy
+         FROM package_composition_approvals WHERE package_identity_id = ?`,
       )
-      .get(id) as { version: number | null } | undefined;
-    if (!version || version.version === null) {
-      throw new ValidationError("Paket belum memiliki komposisi sah.", "identityId");
+      .get(id) as
+      | {
+          composition_version: number;
+          base_num: number;
+          base_den: number;
+          rounding_policy: string;
+        }
+      | undefined;
+    if (!approval) {
+      throw new ValidationError("Paket belum memiliki komposisi yang disetujui.", "identityId");
     }
+    if (
+      Number(approval.base_num) !== Number(identity.base_num) ||
+      Number(approval.base_den) !== Number(identity.base_den) ||
+      String(approval.rounding_policy) !== "EXACT"
+    ) {
+      throw new ValidationError(
+        "Persetujuan paket tidak cocok dengan satuan dasar, rasio, atau pembulatan identitas.",
+        "identityId",
+      );
+    }
+    const version = Number(approval.composition_version);
     const components = db
       .prepare(
-        `SELECT component_product_id, qty_base
-         FROM package_components
-         WHERE package_identity_id = ? AND composition_version = ?
-         ORDER BY component_product_id`,
+        `SELECT pc.component_product_id, pc.qty_base, p.active AS product_active
+         FROM package_components pc
+         JOIN products p ON p.id = pc.component_product_id
+         WHERE pc.package_identity_id = ? AND pc.composition_version = ?
+         ORDER BY pc.component_product_id`,
       )
-      .all(id, Number(version.version)) as Array<{
+      .all(id, version) as Array<{
       component_product_id: number;
       qty_base: number;
+      product_active: number;
     }>;
     if (components.length === 0) {
-      throw new ValidationError("Paket belum memiliki komponen sah.", "identityId");
+      throw new ValidationError("Paket belum memiliki komposisi sah.", "identityId");
+    }
+    if (components.some((component) => Number(component.product_active) !== 1)) {
+      throw new ValidationError(
+        "Komponen paket nonaktif; penjualan paket harus dihentikan.",
+        "identityId",
+      );
     }
     return components.map((component) => ({
       productId: Number(component.component_product_id),

@@ -127,6 +127,16 @@ export type PackageCompositionDto = {
   components: PackageComponentDto[];
 };
 
+export type PackageCompositionApprovalDto = {
+  packageIdentityId: number;
+  compositionVersion: number;
+  baseNum: number;
+  baseDen: number;
+  roundingPolicy: "EXACT";
+  approvedBy: number;
+  approvedAtMs: number;
+};
+
 export type SaleIdentityLookupDto = SaleIdentityDto & {
   priceRp: number | null;
   priceEffectiveAtMs: number | null;

@@ -17,6 +17,7 @@ import type {
   CreateSupplierInput,
   IdentityPriceDto,
   LookupOptions,
+  PackageCompositionApprovalDto,
   PackageCompositionDto,
   PackageComponentInput,
   ProductDto,
@@ -72,6 +73,16 @@ type IdentityPriceRow = {
 type PackageComponentRow = {
   component_product_id: number;
   qty_base: number;
+};
+
+type PackageCompositionApprovalRow = {
+  package_identity_id: number;
+  composition_version: number;
+  base_num: number;
+  base_den: number;
+  rounding_policy: string;
+  approved_by: number;
+  approved_at_ms: number;
 };
 
 function normalizeText(value: unknown, field: string, maxLength: number): string {
@@ -365,8 +376,23 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
   }
 
   function requireVisibleSaleIdentity(identityId: number, includeInactive: boolean): SaleIdentityRow {
-    const row = requireSaleIdentityRow(identityId);
-    if (!includeInactive && Number(row.active) !== 1) {
+    const row = db
+      .prepare(
+        `SELECT si.id, si.product_id, si.kind, si.code, si.label,
+                si.base_num, si.base_den, si.active, si.ratio_status, si.version,
+                p.active AS product_active
+         FROM sale_identities si
+         JOIN products p ON p.id = si.product_id
+         WHERE si.id = ?`,
+      )
+      .get(identityId) as (SaleIdentityRow & { product_active: number }) | undefined;
+    if (!row) {
+      throw new NotFoundError("Identitas penjualan tidak ditemukan.");
+    }
+    if (
+      !includeInactive &&
+      (Number(row.active) !== 1 || Number(row.product_active) !== 1)
+    ) {
       throw new NotFoundError("Identitas penjualan tidak ditemukan.");
     }
     return row;
@@ -408,6 +434,20 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
       effectiveAtMs: Number(row.effective_at_ms),
       changedBy: Number(row.changed_by),
       reason: String(row.reason),
+    };
+  }
+
+  function toPackageCompositionApprovalDto(
+    row: PackageCompositionApprovalRow,
+  ): PackageCompositionApprovalDto {
+    return {
+      packageIdentityId: Number(row.package_identity_id),
+      compositionVersion: Number(row.composition_version),
+      baseNum: Number(row.base_num),
+      baseDen: Number(row.base_den),
+      roundingPolicy: "EXACT",
+      approvedBy: Number(row.approved_by),
+      approvedAtMs: Number(row.approved_at_ms),
     };
   }
 
@@ -966,12 +1006,13 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
       productIdInput === undefined ? null : assertId(productIdInput, "productId");
     const rows = db
       .prepare(
-        `SELECT id, product_id, kind, code, label, base_num, base_den,
-                active, ratio_status, version
-         FROM sale_identities
-         WHERE (? IS NULL OR product_id = ?)
-           AND (? = 1 OR active = 1)
-         ORDER BY kind, code COLLATE NOCASE, id`,
+        `SELECT si.id, si.product_id, si.kind, si.code, si.label, si.base_num,
+                si.base_den, si.active, si.ratio_status, si.version
+         FROM sale_identities si
+         JOIN products p ON p.id = si.product_id
+         WHERE (? IS NULL OR si.product_id = ?)
+           AND (? = 1 OR (si.active = 1 AND p.active = 1))
+         ORDER BY si.kind, si.code COLLATE NOCASE, si.id`,
       )
       .all(productId, productId, includeInactive ? 1 : 0) as SaleIdentityRow[];
     return rows.map(toSaleIdentityDto);
@@ -992,6 +1033,19 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
     return withTransaction(() => {
       assertActiveActor(actor);
       requireProductRow(productId);
+      if (kind === "PACKAGE") {
+        const componentRef = db
+          .prepare(
+            "SELECT 1 AS found FROM package_components WHERE component_product_id = ? LIMIT 1",
+          )
+          .get(productId);
+        if (componentRef) {
+          throw new ValidationError(
+            "Produk sudah dipakai sebagai komponen paket; identitas PACKAGE tidak boleh dibuat untuk produk ini.",
+            "productId",
+          );
+        }
+      }
       let identityId: number;
       try {
         const result = db
@@ -1207,7 +1261,8 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
                 si.base_num, si.base_den, si.active, si.ratio_status, si.version
          FROM identity_barcodes ib
          JOIN sale_identities si ON si.id = ib.identity_id
-         WHERE ib.barcode = ? AND (? = 1 OR si.active = 1)`,
+         JOIN products p ON p.id = si.product_id
+         WHERE ib.barcode = ? AND (? = 1 OR (si.active = 1 AND p.active = 1))`,
       )
       .get(barcode, includeInactive ? 1 : 0) as SaleIdentityRow | undefined;
     if (!row) {
@@ -1306,6 +1361,11 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
       for (const component of normalized) {
         insert.run(packageIdentityId, version, component.componentProductId, component.qtyBase);
       }
+      // Versi baru membatalkan persetujuan versi lama secara eksplisit agar tidak
+      // ada komposisi yang tetap dianggap disetujui secara implisit.
+      db.prepare(
+        "DELETE FROM package_composition_approvals WHERE package_identity_id = ?",
+      ).run(packageIdentityId);
       writeAudit(db, {
         actorId: actor.userId,
         action: "PRODUCT_UPDATED",
@@ -1317,6 +1377,7 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
           packageProductId: Number(packageRow.product_id),
           compositionVersion: version,
           componentCount: normalized.length,
+          approvalRevoked: true,
         },
         nowMs: now(),
       });
@@ -1326,6 +1387,106 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
         components: normalized.map((component) => ({ ...component })),
       };
     });
+  }
+
+  /**
+   * Menyetujui satu versi komposisi paket secara eksplisit. Persetujuan ini
+   * mengikat versi, satuan dasar 1/1, rasio, dan kebijakan pembulatan EXACT;
+   * tidak mengaktifkan identitas maupun membuka penjualan toko.
+   */
+  function approvePackageComposition(
+    actorInput: Actor,
+    packageIdentityIdInput: number,
+    versionInput: number,
+  ): PackageCompositionApprovalDto {
+    const actor = requireVerifiedActor(actorInput);
+    requireAdmin(actor);
+    const packageIdentityId = assertId(packageIdentityIdInput, "packageIdentityId");
+    const version = assertPositiveSafeInteger(versionInput, "version");
+
+    return withTransaction(() => {
+      assertActiveActor(actor);
+      const identity = requireSaleIdentityRow(packageIdentityId);
+      if (String(identity.kind) !== "PACKAGE") {
+        throw new ValidationError(
+          "Persetujuan komposisi hanya untuk identitas paket.",
+          "packageIdentityId",
+        );
+      }
+      if (Number(identity.base_num) !== 1 || Number(identity.base_den) !== 1) {
+        throw new ValidationError(
+          "Satuan dasar paket harus 1/1 sebelum komposisi disetujui.",
+          "packageIdentityId",
+        );
+      }
+      const composition = db
+        .prepare(
+          `SELECT 1 AS found FROM package_components
+           WHERE package_identity_id = ? AND composition_version = ? LIMIT 1`,
+        )
+        .get(packageIdentityId, version);
+      if (!composition) {
+        throw new NotFoundError(`Komposisi paket versi ${version} tidak ditemukan.`);
+      }
+      db.prepare(
+        `INSERT INTO package_composition_approvals (
+           package_identity_id, composition_version, base_num, base_den,
+           rounding_policy, approved_by, approved_at_ms
+         ) VALUES (?, ?, 1, 1, 'EXACT', ?, ?)
+         ON CONFLICT(package_identity_id) DO UPDATE SET
+           composition_version = excluded.composition_version,
+           base_num = excluded.base_num,
+           base_den = excluded.base_den,
+           rounding_policy = excluded.rounding_policy,
+           approved_by = excluded.approved_by,
+           approved_at_ms = excluded.approved_at_ms`,
+      ).run(packageIdentityId, version, actor.userId, now());
+      writeAudit(db, {
+        actorId: actor.userId,
+        action: "PRODUCT_UPDATED",
+        entityType: "sale_identities",
+        entityId: packageIdentityId,
+        details: {
+          change: "PACKAGE_COMPOSITION_APPROVED",
+          packageIdentityId,
+          compositionVersion: version,
+          baseNum: 1,
+          baseDen: 1,
+          roundingPolicy: "EXACT",
+        },
+        nowMs: now(),
+      });
+      const row = db
+        .prepare(
+          `SELECT package_identity_id, composition_version, base_num, base_den,
+                  rounding_policy, approved_by, approved_at_ms
+           FROM package_composition_approvals WHERE package_identity_id = ?`,
+        )
+        .get(packageIdentityId) as PackageCompositionApprovalRow;
+      return toPackageCompositionApprovalDto(row);
+    });
+  }
+
+  function getPackageCompositionApproval(
+    actorInput: Actor,
+    packageIdentityIdInput: number,
+    options: { includeInactive?: boolean } = {},
+  ): PackageCompositionApprovalDto | null {
+    const actor = requireVerifiedActor(actorInput);
+    const includeInactive = canSeeInactive(actor, options.includeInactive);
+    const packageIdentityId = assertId(packageIdentityIdInput, "packageIdentityId");
+    const identity = requireVisibleSaleIdentity(packageIdentityId, includeInactive);
+    if (String(identity.kind) !== "PACKAGE") {
+      throw new ValidationError("Identitas yang diminta bukan paket.", "packageIdentityId");
+    }
+    const row = db
+      .prepare(
+        `SELECT package_identity_id, composition_version, base_num, base_den,
+                rounding_policy, approved_by, approved_at_ms
+         FROM package_composition_approvals WHERE package_identity_id = ?`,
+      )
+      .get(packageIdentityId) as PackageCompositionApprovalRow | undefined;
+    return row ? toPackageCompositionApprovalDto(row) : null;
   }
 
   function getPackageComposition(
@@ -1401,5 +1562,7 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
     lookupSaleIdentityByBarcode,
     createPackageComposition,
     getPackageComposition,
+    approvePackageComposition,
+    getPackageCompositionApproval,
   };
 }

@@ -34,8 +34,8 @@ test("migrasi dari database kosong membuat skema terbaru dan lulus integrity che
   const database = createTempDatabase();
   try {
     const result = migrateFresh(database);
-    assert.equal(result.schemaVersion, 6);
-    assert.deepEqual(result.appliedVersions, [1, 2, 3, 4, 5, 6]);
+    assert.equal(result.schemaVersion, 7);
+    assert.deepEqual(result.appliedVersions, [1, 2, 3, 4, 5, 6, 7]);
     assert.equal(result.integrity.integrity, "ok");
     assert.equal(result.integrity.foreignKeyViolations, 0);
     assert.ok(result.tables.includes("users"));
@@ -47,17 +47,18 @@ test("migrasi dari database kosong membuat skema terbaru dan lulus integrity che
     assert.ok(result.tables.includes("identity_barcodes"));
     assert.ok(result.tables.includes("identity_prices"));
     assert.ok(result.tables.includes("package_components"));
+    assert.ok(result.tables.includes("package_composition_approvals"));
     assert.ok(result.tables.includes("schema_migrations"));
     assert.deepEqual(result.views, ["stock_balances"]);
 
     const report = inspectDatabase(database.dbPath);
-    assert.equal(report.userVersion, 6);
+    assert.equal(report.userVersion, 7);
     assert.equal(report.foreignKeysOn, true);
     assert.equal(report.journalMode, "wal");
     assert.equal(report.synchronous, 2);
     assert.deepEqual(
       report.appliedMigrations.map((row) => row.version),
-      [1, 2, 3, 4, 5, 6],
+      [1, 2, 3, 4, 5, 6, 7],
     );
   } finally {
     database.cleanup();
@@ -73,8 +74,8 @@ test("migrasi kedua tidak menggandakan tabel, indeks, maupun baris metadata", ()
     const after = schemaSignature(database.dbPath);
 
     assert.deepEqual(second.appliedVersions, []);
-    assert.deepEqual(second.skippedVersions, [1, 2, 3, 4, 5, 6]);
-    assert.equal(second.schemaVersion, 6);
+    assert.deepEqual(second.skippedVersions, [1, 2, 3, 4, 5, 6, 7]);
+    assert.equal(second.schemaVersion, 7);
     assert.equal(before, after);
     assert.equal(second.integrity.integrity, "ok");
   } finally {
@@ -154,7 +155,7 @@ test("migrasi baru pada database berisi data membuat cadangan pramigrasi yang va
     db.close();
 
     writeFileSync(
-      path.join(migrationsDir, "0007_tabel_uji.sql"),
+      path.join(migrationsDir, "0008_tabel_uji.sql"),
       "CREATE TABLE tabel_uji_cadangan (id INTEGER PRIMARY KEY) STRICT;\n",
       "utf8",
     );
@@ -165,14 +166,14 @@ test("migrasi baru pada database berisi data membuat cadangan pramigrasi yang va
       now: () => 1_762_992_000_000,
     });
 
-    assert.deepEqual(result.appliedVersions, [7]);
+    assert.deepEqual(result.appliedVersions, [8]);
     assert.ok(result.backupPath);
-    assert.equal(result.schemaVersion, 7);
+    assert.equal(result.schemaVersion, 8);
     assert.ok(existsSync(result.backupPath));
     const backup = inspectBackup(result.backupPath);
     assert.equal(backup.integrity, "ok");
     assert.equal(backup.foreignKeyViolations, 0);
-    assert.equal(backup.userVersion, 6);
+    assert.equal(backup.userVersion, 7);
   } finally {
     database.cleanup();
   }
@@ -183,10 +184,10 @@ test("MIG-05-01 migrasi 0005: rebuild tabel users mempertahankan data lama dan f
   const migrationsDir = path.join(database.dir, "migrations-0004");
   try {
     copyMigrations(migrationsDir);
-    // Hapus 0005 dan 0006 sementara untuk mensimulasikan database existing pada versi 4.
+    // Hapus 0005, 0006, dan 0007 sementara untuk mensimulasikan database existing pada versi 4.
     const allFiles = readdirSync(migrationsDir);
     for (const f of allFiles) {
-      if (f.startsWith("0005_") || f.startsWith("0006_")) {
+      if (f.startsWith("0005_") || f.startsWith("0006_") || f.startsWith("0007_")) {
         rmSync(path.join(migrationsDir, f));
       }
     }
@@ -206,9 +207,9 @@ test("MIG-05-01 migrasi 0005: rebuild tabel users mempertahankan data lama dan f
     ).run();
     db.close();
 
-    // Terapkan migrasi 0005 dan 0006 dari repository.
+    // Terapkan migrasi 0005, 0006, dan 0007 dari repository.
     const result = runMigrations({ dbPath: database.dbPath, backup: "auto" });
-    assert.deepEqual(result.appliedVersions, [5, 6]);
+    assert.deepEqual(result.appliedVersions, [5, 6, 7]);
     assert.equal(result.integrity.integrity, "ok");
     assert.equal(result.integrity.foreignKeyViolations, 0);
 
@@ -248,14 +249,14 @@ test("MIG-05-01 migrasi 0005: rebuild tabel users mempertahankan data lama dan f
   }
 });
 
-test("MIG-06-01 migrasi 0006 aditif: backfill BASE nonaktif tanpa mengubah produk, barcode, atau histori penjualan", () => {
+test("MIG-06-01 migrasi 0006 & 0007 aditif: backfill BASE nonaktif tanpa mengubah produk, barcode, atau histori penjualan", () => {
   const database = createTempDatabase();
   const migrationsDir = path.join(database.dir, "migrations-0005");
   try {
     mkdirSync(migrationsDir, { recursive: true });
     const allMigrations = loadMigrations();
     for (const migration of allMigrations) {
-      if (!migration.fileName.startsWith("0006_")) {
+      if (migration.version <= 5) {
         copyFileSync(migration.filePath, path.join(migrationsDir, migration.fileName));
       }
     }
@@ -273,6 +274,17 @@ test("MIG-06-01 migrasi 0006 aditif: backfill BASE nonaktif tanpa mengubah produ
       seedDb
         .prepare("INSERT INTO product_barcodes (barcode, product_id) VALUES ('00012345', 1)")
         .run();
+      // Namespace nama produk hanya spasi sudah ditolak CHECK produk sejak 0001.
+      assert.throws(
+        () =>
+          seedDb
+            .prepare(
+              `INSERT INTO products (id, category_id, sku, name, price_rp, active)
+               VALUES (99, 1, 'FX-BLANK', '   ', 1000, 1)`,
+            )
+            .run(),
+        /CHECK constraint failed/,
+      );
       productsBefore = seedDb.prepare("SELECT * FROM products ORDER BY id").all();
       barcodesBefore = seedDb
         .prepare("SELECT * FROM product_barcodes ORDER BY barcode")
@@ -351,6 +363,43 @@ test("MIG-06-01 migrasi 0006 aditif: backfill BASE nonaktif tanpa mengubah produ
       );
     } finally {
       checkDb.close();
+    }
+
+    // Migrasi 0007 hanya menambah tabel persetujuan; data dan identitas tetap.
+    const migration0007 = allMigrations.find((migration) =>
+      migration.fileName.startsWith("0007_"),
+    );
+    assert.ok(migration0007, "Migrasi 0007 persetujuan komposisi harus tersedia");
+    copyFileSync(migration0007.filePath, path.join(migrationsDir, migration0007.fileName));
+    const applied0007 = runMigrations({
+      dbPath: database.dbPath,
+      migrationsDir,
+      backup: "off",
+    });
+    assert.deepEqual(applied0007.appliedVersions, [7]);
+    assert.equal(applied0007.schemaVersion, 7);
+    const checkDb2 = openDatabase(database.dbPath);
+    try {
+      assert.deepEqual(
+        checkDb2.prepare("SELECT * FROM products ORDER BY id").all(),
+        productsBefore,
+      );
+      assert.deepEqual(
+        checkDb2.prepare("SELECT * FROM sale_items ORDER BY id").all(),
+        itemsBefore,
+      );
+      assert.equal(
+        Number(
+          (
+            checkDb2
+              .prepare("SELECT COUNT(*) AS total FROM package_composition_approvals")
+              .get() as { total: number }
+          ).total,
+        ),
+        0,
+      );
+    } finally {
+      checkDb2.close();
     }
   } finally {
     database.cleanup();
