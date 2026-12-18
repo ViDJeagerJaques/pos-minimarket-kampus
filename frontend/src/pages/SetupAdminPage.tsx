@@ -80,37 +80,72 @@ export function EmergencyRecoveryForm({
     setError(null);
     setRecoveryMessage(null);
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10_000);
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    const deadlinePromise = new Promise<never>((_resolve, reject) => {
+      timeoutId = setTimeout(() => {
+        controller.abort();
+        reject(new ApiError(0, "NETWORK_ERROR", "Batas waktu permintaan pemulihan terlampaui."));
+      }, 10_000);
+    });
     try {
       let recoveredUsername: string;
       if (onRecoverAdmin) {
-        const res = await onRecoverAdmin({ token: recoveryToken.trim(), newPassword: recoveryPassword });
+        const res = await Promise.race([
+          onRecoverAdmin({ token: recoveryToken.trim(), newPassword: recoveryPassword }),
+          deadlinePromise,
+        ]);
         recoveredUsername = res.username;
       } else if (typeof dataSource?.recoverAdmin === "function") {
-        const res = await dataSource.recoverAdmin({ token: recoveryToken.trim(), newPassword: recoveryPassword });
+        const res = await Promise.race([
+          dataSource.recoverAdmin({ token: recoveryToken.trim(), newPassword: recoveryPassword }),
+          deadlinePromise,
+        ]);
         recoveredUsername = res.username;
       } else {
-        const response = await fetch("/api/v1/auth/recovery/consume", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ token: recoveryToken.trim(), newPassword: recoveryPassword }),
-          signal: controller.signal,
-        });
-        const payload = (await response.json()) as {
-          data?: { recovered?: boolean; username?: string };
-          error?: { message?: string };
+        let response: Response;
+        try {
+          response = await fetch("/api/v1/auth/recovery/consume", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token: recoveryToken.trim(), newPassword: recoveryPassword }),
+            signal: controller.signal,
+          });
+        } catch (networkError) {
+          if (networkError instanceof TypeError) {
+            throw new ApiError(0, "NETWORK_ERROR", "Gagal terhubung ke server lokal.");
+          }
+          throw networkError;
+        }
+        let rawPayload: unknown;
+        try {
+          rawPayload = await response.json();
+        } catch (parseError) {
+          if (parseError instanceof SyntaxError) {
+            throw new ApiError(response.status, "INVALID_RESPONSE", "Respons server bukan JSON yang valid.");
+          }
+          throw new ApiError(response.status, "INVALID_RESPONSE", "Gagal membaca respons server.");
+        }
+        if (rawPayload === null || typeof rawPayload !== "object" || Array.isArray(rawPayload)) {
+          throw new ApiError(response.status, "INVALID_RESPONSE", "Format respons pemulihan tidak valid.");
+        }
+        const payload = rawPayload as {
+          data?: { recovered?: unknown; username?: unknown };
+          error?: { message?: unknown };
         };
+        if (!response.ok) {
+          const message =
+            payload.error && typeof payload.error.message === "string" && payload.error.message.length > 0
+              ? payload.error.message
+              : "Pemulihan akun admin ditolak.";
+          throw new ApiError(response.status, "INVALID_CREDENTIALS", message);
+        }
         if (
-          !response.ok ||
-          payload.data?.recovered !== true ||
-          typeof payload.data?.username !== "string" ||
+          !payload.data ||
+          payload.data.recovered !== true ||
+          typeof payload.data.username !== "string" ||
           payload.data.username.length === 0
         ) {
-          throw new ApiError(
-            response.status,
-            response.ok ? "INVALID_RESPONSE" : "INVALID_CREDENTIALS",
-            payload.error?.message ?? "Pemulihan akun admin ditolak.",
-          );
+          throw new ApiError(response.status, "INVALID_RESPONSE", "Respons pemulihan akun admin tidak lengkap.");
         }
         recoveredUsername = payload.data.username;
       }
@@ -132,7 +167,7 @@ export function EmergencyRecoveryForm({
         setError(caught instanceof Error ? caught.message : "Pemulihan akun admin gagal.");
       }
     } finally {
-      clearTimeout(timeoutId);
+      if (timeoutId !== undefined) clearTimeout(timeoutId);
       submittingRef.current = false;
       setIsSubmitting(false);
     }
