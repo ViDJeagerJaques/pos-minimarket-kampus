@@ -9,12 +9,21 @@ import {
 } from "./errors.ts";
 import type {
   Actor,
+  AddIdentityPriceInput,
   CategoryDto,
   CreateCategoryInput,
   CreateProductInput,
+  CreateSaleIdentityInput,
   CreateSupplierInput,
+  IdentityPriceDto,
   LookupOptions,
+  PackageCompositionDto,
+  PackageComponentInput,
   ProductDto,
+  SaleIdentityDto,
+  SaleIdentityKind,
+  SaleIdentityLookupDto,
+  SaleIdentityRatioStatus,
   SupplierDto,
   UpdateProductInput,
 } from "./types.ts";
@@ -23,6 +32,7 @@ const MAX_NAME_LENGTH = 120;
 const MAX_SKU_LENGTH = 64;
 const MAX_BARCODE_LENGTH = 64;
 const MAX_QUERY_LENGTH = 80;
+const MAX_REASON_LENGTH = 200;
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
 
@@ -35,6 +45,33 @@ type ProductRow = {
   price_rp: number;
   active: number;
   stock_on_hand: number;
+};
+
+type SaleIdentityRow = {
+  id: number;
+  product_id: number;
+  kind: string;
+  code: string;
+  label: string;
+  base_num: number;
+  base_den: number;
+  active: number;
+  ratio_status: string;
+  version: number;
+};
+
+type IdentityPriceRow = {
+  id: number;
+  identity_id: number;
+  price_rp: number;
+  effective_at_ms: number;
+  changed_by: number;
+  reason: string;
+};
+
+type PackageComponentRow = {
+  component_product_id: number;
+  qty_base: number;
 };
 
 function normalizeText(value: unknown, field: string, maxLength: number): string {
@@ -127,6 +164,74 @@ function escapeLike(value: string): string {
 
 function isUniqueConstraint(message: string, column: string): boolean {
   return message.includes("UNIQUE constraint failed") && message.includes(column);
+}
+
+const SALE_IDENTITY_KINDS: readonly SaleIdentityKind[] = ["BASE", "UNIT", "VARIANT", "PACKAGE"];
+const SALE_IDENTITY_RATIO_STATUSES: readonly SaleIdentityRatioStatus[] = [
+  "UNVERIFIED",
+  "APPROVED",
+];
+
+function normalizeSaleIdentityKind(value: unknown): SaleIdentityKind {
+  if (typeof value !== "string" || !SALE_IDENTITY_KINDS.includes(value as SaleIdentityKind)) {
+    throw new ValidationError("kind harus BASE, UNIT, VARIANT, atau PACKAGE.", "kind");
+  }
+  return value as SaleIdentityKind;
+}
+
+function normalizeIdentityCode(value: unknown): string {
+  const code = normalizeText(value, "code", MAX_SKU_LENGTH);
+  if (/\s/.test(code)) {
+    throw new ValidationError("Kode identitas tidak boleh memuat spasi.", "code");
+  }
+  return code;
+}
+
+function assertPositiveSafeInteger(value: unknown, field: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    throw new ValidationError(`${field} harus bilangan bulat positif.`, field);
+  }
+  return value;
+}
+
+function assertTimestamp(value: unknown, field: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new ValidationError(`${field} harus timestamp bilangan bulat tidak negatif.`, field);
+  }
+  return value;
+}
+
+function gcd(left: number, right: number): number {
+  let a = left;
+  let b = right;
+  while (b !== 0) {
+    const next = a % b;
+    a = b;
+    b = next;
+  }
+  return a;
+}
+
+function normalizeIdentityRatio(
+  kind: SaleIdentityKind,
+  baseNumInput: unknown,
+  baseDenInput: unknown,
+): { baseNum: number; baseDen: number } {
+  if (kind === "BASE" || kind === "PACKAGE") {
+    const baseNum = baseNumInput === undefined ? 1 : assertPositiveSafeInteger(baseNumInput, "baseNum");
+    const baseDen = baseDenInput === undefined ? 1 : assertPositiveSafeInteger(baseDenInput, "baseDen");
+    if (baseNum !== 1 || baseDen !== 1) {
+      throw new ValidationError(`Rasio identitas ${kind} harus 1/1.`, "baseNum");
+    }
+    return { baseNum: 1, baseDen: 1 };
+  }
+  if (baseNumInput === undefined || baseDenInput === undefined) {
+    throw new ValidationError("baseNum dan baseDen wajib diisi untuk UNIT/VARIANT.", "baseNum");
+  }
+  const baseNum = assertPositiveSafeInteger(baseNumInput, "baseNum");
+  const baseDen = assertPositiveSafeInteger(baseDenInput, "baseDen");
+  const divisor = gcd(baseNum, baseDen);
+  return { baseNum: baseNum / divisor, baseDen: baseDen / divisor };
 }
 
 function isForeignKeyConstraint(message: string): boolean {
@@ -242,6 +347,67 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
       barcodes,
       supplierIds,
       stockOnHand: Number(row.stock_on_hand),
+    };
+  }
+
+  function requireSaleIdentityRow(identityId: number): SaleIdentityRow {
+    const row = db
+      .prepare(
+        `SELECT id, product_id, kind, code, label, base_num, base_den,
+                active, ratio_status, version
+         FROM sale_identities WHERE id = ?`,
+      )
+      .get(identityId) as SaleIdentityRow | undefined;
+    if (!row) {
+      throw new NotFoundError("Identitas penjualan tidak ditemukan.");
+    }
+    return row;
+  }
+
+  function requireVisibleSaleIdentity(identityId: number, includeInactive: boolean): SaleIdentityRow {
+    const row = requireSaleIdentityRow(identityId);
+    if (!includeInactive && Number(row.active) !== 1) {
+      throw new NotFoundError("Identitas penjualan tidak ditemukan.");
+    }
+    return row;
+  }
+
+  function readIdentityBarcodes(identityId: number): string[] {
+    return (
+      db
+        .prepare("SELECT barcode FROM identity_barcodes WHERE identity_id = ? ORDER BY barcode")
+        .all(identityId) as Array<{ barcode: string }>
+    ).map((entry) => entry.barcode);
+  }
+
+  function toSaleIdentityDto(row: SaleIdentityRow): SaleIdentityDto {
+    const status = String(row.ratio_status);
+    if (!SALE_IDENTITY_RATIO_STATUSES.includes(status as SaleIdentityRatioStatus)) {
+      throw new Error(`Status rasio identitas tidak dikenal: ${status}`);
+    }
+    return {
+      id: Number(row.id),
+      productId: Number(row.product_id),
+      kind: String(row.kind) as SaleIdentityKind,
+      code: String(row.code),
+      label: String(row.label),
+      baseNum: Number(row.base_num),
+      baseDen: Number(row.base_den),
+      active: Number(row.active) === 1,
+      ratioStatus: status as SaleIdentityRatioStatus,
+      version: Number(row.version),
+      barcodes: readIdentityBarcodes(Number(row.id)),
+    };
+  }
+
+  function toIdentityPriceDto(row: IdentityPriceRow): IdentityPriceDto {
+    return {
+      id: Number(row.id),
+      identityId: Number(row.identity_id),
+      priceRp: Number(row.price_rp),
+      effectiveAtMs: Number(row.effective_at_ms),
+      changedBy: Number(row.changed_by),
+      reason: String(row.reason),
     };
   }
 
@@ -545,7 +711,17 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
       const insertBarcode = db.prepare(
         "INSERT INTO product_barcodes (barcode, product_id) VALUES (?, ?)",
       );
+      const linkedIdentityBarcode = db.prepare(
+        "SELECT 1 AS found FROM identity_barcodes WHERE barcode = ?",
+      );
       for (const barcode of barcodes) {
+        if (linkedIdentityBarcode.get(barcode)) {
+          throw new ConflictError(
+            "DUPLICATE_BARCODE",
+            `Barcode ${barcode} sudah dipakai identitas penjualan.`,
+            "barcodes",
+          );
+        }
         try {
           insertBarcode.run(barcode, productId);
         } catch (error) {
@@ -708,6 +884,16 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
     return withTransaction(() => {
       assertActiveActor(actor);
       const current = requireProductRow(id);
+      const linkedIdentityBarcode = db
+        .prepare("SELECT 1 AS found FROM identity_barcodes WHERE barcode = ?")
+        .get(barcode);
+      if (linkedIdentityBarcode) {
+        throw new ConflictError(
+          "DUPLICATE_BARCODE",
+          `Barcode ${barcode} sudah dipakai identitas penjualan.`,
+          "barcode",
+        );
+      }
       try {
         db.prepare("INSERT INTO product_barcodes (barcode, product_id) VALUES (?, ?)").run(
           barcode,
@@ -763,6 +949,434 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
     });
   }
 
+  // ---------------------------------------------------------------------------
+  // Domain kandidat identitas jual, barcode, harga, varian, dan paket
+  // (V2-WP-017). Tidak dihubungkan ke route HTTP/UI/checkout; semua record
+  // baru default nonaktif dan rasio UNVERIFIED.
+  // ---------------------------------------------------------------------------
+
+  function listSaleIdentities(
+    actorInput: Actor,
+    productIdInput?: number,
+    options: { includeInactive?: boolean } = {},
+  ): SaleIdentityDto[] {
+    const actor = requireVerifiedActor(actorInput);
+    const includeInactive = canSeeInactive(actor, options.includeInactive);
+    const productId =
+      productIdInput === undefined ? null : assertId(productIdInput, "productId");
+    const rows = db
+      .prepare(
+        `SELECT id, product_id, kind, code, label, base_num, base_den,
+                active, ratio_status, version
+         FROM sale_identities
+         WHERE (? IS NULL OR product_id = ?)
+           AND (? = 1 OR active = 1)
+         ORDER BY kind, code COLLATE NOCASE, id`,
+      )
+      .all(productId, productId, includeInactive ? 1 : 0) as SaleIdentityRow[];
+    return rows.map(toSaleIdentityDto);
+  }
+
+  function createSaleIdentity(
+    actorInput: Actor,
+    input: CreateSaleIdentityInput,
+  ): SaleIdentityDto {
+    const actor = requireVerifiedActor(actorInput);
+    requireAdmin(actor);
+    const productId = assertId(input?.productId, "productId");
+    const kind = normalizeSaleIdentityKind(input?.kind);
+    const code = normalizeIdentityCode(input?.code);
+    const label = normalizeText(input?.label, "label", MAX_NAME_LENGTH);
+    const ratio = normalizeIdentityRatio(kind, input?.baseNum, input?.baseDen);
+
+    return withTransaction(() => {
+      assertActiveActor(actor);
+      requireProductRow(productId);
+      let identityId: number;
+      try {
+        const result = db
+          .prepare(
+            `INSERT INTO sale_identities (
+               product_id, kind, code, label, base_num, base_den,
+               active, ratio_status, version
+             ) VALUES (?, ?, ?, ?, ?, ?, 0, 'UNVERIFIED', 1)`,
+          )
+          .run(productId, kind, code, label, ratio.baseNum, ratio.baseDen);
+        identityId = Number(result.lastInsertRowid);
+      } catch (error) {
+        const message = errorMessage(error);
+        if (isUniqueConstraint(message, "sale_identities.code")) {
+          throw new ConflictError("DUPLICATE_SKU", `Kode identitas ${code} sudah dipakai.`, "code");
+        }
+        throw error;
+      }
+      writeAudit(db, {
+        actorId: actor.userId,
+        action: "PRODUCT_UPDATED",
+        entityType: "sale_identities",
+        entityId: identityId,
+        details: {
+          change: "SALE_IDENTITY_CREATED",
+          productId,
+          kind,
+          code,
+          baseNum: ratio.baseNum,
+          baseDen: ratio.baseDen,
+          active: false,
+          ratioStatus: "UNVERIFIED",
+        },
+        nowMs: now(),
+      });
+      return toSaleIdentityDto(requireSaleIdentityRow(identityId));
+    });
+  }
+
+  function addIdentityBarcode(
+    actorInput: Actor,
+    identityIdInput: number,
+    barcodeInput: string,
+  ): SaleIdentityDto {
+    const actor = requireVerifiedActor(actorInput);
+    requireAdmin(actor);
+    const identityId = assertId(identityIdInput, "identityId");
+    const barcode = normalizeBarcode(barcodeInput);
+
+    return withTransaction(() => {
+      assertActiveActor(actor);
+      requireSaleIdentityRow(identityId);
+      const legacy = db
+        .prepare("SELECT 1 AS found FROM product_barcodes WHERE barcode = ?")
+        .get(barcode);
+      const existing = db
+        .prepare("SELECT 1 AS found FROM identity_barcodes WHERE barcode = ?")
+        .get(barcode);
+      if (legacy || existing) {
+        throw new ConflictError(
+          "DUPLICATE_BARCODE",
+          `Barcode ${barcode} sudah dipakai.`,
+          "barcode",
+        );
+      }
+      try {
+        db.prepare("INSERT INTO identity_barcodes (barcode, identity_id) VALUES (?, ?)").run(
+          barcode,
+          identityId,
+        );
+      } catch (error) {
+        if (errorMessage(error).includes("identity_barcodes")) {
+          throw new ConflictError(
+            "DUPLICATE_BARCODE",
+            `Barcode ${barcode} sudah dipakai.`,
+            "barcode",
+          );
+        }
+        throw error;
+      }
+      writeAudit(db, {
+        actorId: actor.userId,
+        action: "BARCODE_CHANGED",
+        entityType: "sale_identities",
+        entityId: identityId,
+        details: { identityId, barcode, change: "ADDED", status: "CANDIDATE" },
+        nowMs: now(),
+      });
+      return toSaleIdentityDto(requireSaleIdentityRow(identityId));
+    });
+  }
+
+  function listIdentityBarcodes(
+    actorInput: Actor,
+    identityIdInput: number,
+    options: { includeInactive?: boolean } = {},
+  ): string[] {
+    const actor = requireVerifiedActor(actorInput);
+    const includeInactive = canSeeInactive(actor, options.includeInactive);
+    const identityId = assertId(identityIdInput, "identityId");
+    requireVisibleSaleIdentity(identityId, includeInactive);
+    return readIdentityBarcodes(identityId);
+  }
+
+  function addIdentityPrice(
+    actorInput: Actor,
+    identityIdInput: number,
+    input: AddIdentityPriceInput,
+  ): IdentityPriceDto {
+    const actor = requireVerifiedActor(actorInput);
+    requireAdmin(actor);
+    const identityId = assertId(identityIdInput, "identityId");
+    const priceRp = assertPriceRp(input?.priceRp, "priceRp");
+    const effectiveAtMs =
+      input?.effectiveAtMs === undefined
+        ? now()
+        : assertTimestamp(input.effectiveAtMs, "effectiveAtMs");
+    const reason = normalizeText(input?.reason, "reason", MAX_REASON_LENGTH);
+
+    return withTransaction(() => {
+      assertActiveActor(actor);
+      const identity = requireSaleIdentityRow(identityId);
+      const previous = db
+        .prepare(
+          `SELECT price_rp FROM identity_prices
+           WHERE identity_id = ? AND effective_at_ms < ?
+           ORDER BY effective_at_ms DESC, id DESC LIMIT 1`,
+        )
+        .get(identityId, effectiveAtMs) as { price_rp: number } | undefined;
+      let priceId: number;
+      try {
+        const result = db
+          .prepare(
+            `INSERT INTO identity_prices (
+               identity_id, price_rp, effective_at_ms, changed_by, reason
+             ) VALUES (?, ?, ?, ?, ?)`,
+          )
+          .run(identityId, priceRp, effectiveAtMs, actor.userId, reason);
+        priceId = Number(result.lastInsertRowid);
+      } catch (error) {
+        const message = errorMessage(error);
+        if (message.includes("UNIQUE constraint failed") && message.includes("identity_prices")) {
+          throw new ConflictError(
+            "DUPLICATE_SKU",
+            "Harga untuk waktu efektif tersebut sudah tersimpan.",
+            "effectiveAtMs",
+          );
+        }
+        throw error;
+      }
+      writeAudit(db, {
+        actorId: actor.userId,
+        action: "PRICE_CHANGED",
+        entityType: "sale_identities",
+        entityId: identityId,
+        details: {
+          productId: Number(identity.product_id),
+          identityId,
+          code: String(identity.code),
+          oldPriceRp: previous ? Number(previous.price_rp) : null,
+          newPriceRp: priceRp,
+          effectiveAtMs,
+          reason,
+          ratioStatus: String(identity.ratio_status),
+        },
+        nowMs: now(),
+      });
+      const row = db
+        .prepare(
+          `SELECT id, identity_id, price_rp, effective_at_ms, changed_by, reason
+           FROM identity_prices WHERE id = ?`,
+        )
+        .get(priceId) as IdentityPriceRow;
+      return toIdentityPriceDto(row);
+    });
+  }
+
+  function getIdentityPrice(
+    actorInput: Actor,
+    identityIdInput: number,
+    options: { atMs?: number; includeInactive?: boolean } = {},
+  ): IdentityPriceDto | null {
+    const actor = requireVerifiedActor(actorInput);
+    const includeInactive = canSeeInactive(actor, options.includeInactive);
+    const identityId = assertId(identityIdInput, "identityId");
+    const atMs =
+      options.atMs === undefined ? now() : assertTimestamp(options.atMs, "atMs");
+    requireVisibleSaleIdentity(identityId, includeInactive);
+    const row = db
+      .prepare(
+        `SELECT id, identity_id, price_rp, effective_at_ms, changed_by, reason
+         FROM identity_prices
+         WHERE identity_id = ? AND effective_at_ms <= ?
+         ORDER BY effective_at_ms DESC, id DESC LIMIT 1`,
+      )
+      .get(identityId, atMs) as IdentityPriceRow | undefined;
+    return row ? toIdentityPriceDto(row) : null;
+  }
+
+  function lookupSaleIdentityByBarcode(
+    actorInput: Actor,
+    barcodeInput: string,
+    options: { atMs?: number; includeInactive?: boolean } = {},
+  ): SaleIdentityLookupDto | null {
+    const actor = requireVerifiedActor(actorInput);
+    const includeInactive = canSeeInactive(actor, options.includeInactive);
+    const barcode = normalizeBarcode(barcodeInput);
+    const atMs =
+      options.atMs === undefined ? now() : assertTimestamp(options.atMs, "atMs");
+    const row = db
+      .prepare(
+        `SELECT si.id, si.product_id, si.kind, si.code, si.label,
+                si.base_num, si.base_den, si.active, si.ratio_status, si.version
+         FROM identity_barcodes ib
+         JOIN sale_identities si ON si.id = ib.identity_id
+         WHERE ib.barcode = ? AND (? = 1 OR si.active = 1)`,
+      )
+      .get(barcode, includeInactive ? 1 : 0) as SaleIdentityRow | undefined;
+    if (!row) {
+      return null;
+    }
+    const price = db
+      .prepare(
+        `SELECT price_rp, effective_at_ms
+         FROM identity_prices
+         WHERE identity_id = ? AND effective_at_ms <= ?
+         ORDER BY effective_at_ms DESC, id DESC LIMIT 1`,
+      )
+      .get(Number(row.id), atMs) as { price_rp: number; effective_at_ms: number } | undefined;
+    return {
+      ...toSaleIdentityDto(row),
+      priceRp: price ? Number(price.price_rp) : null,
+      priceEffectiveAtMs: price ? Number(price.effective_at_ms) : null,
+    };
+  }
+
+  function createPackageComposition(
+    actorInput: Actor,
+    packageIdentityIdInput: number,
+    componentsInput: PackageComponentInput[],
+  ): PackageCompositionDto {
+    const actor = requireVerifiedActor(actorInput);
+    requireAdmin(actor);
+    const packageIdentityId = assertId(packageIdentityIdInput, "packageIdentityId");
+    if (!Array.isArray(componentsInput) || componentsInput.length === 0) {
+      throw new ValidationError("Komponen paket wajib berupa daftar tidak kosong.", "components");
+    }
+    const seen = new Set<number>();
+    const normalized: Array<{ componentProductId: number; qtyBase: number }> = [];
+    for (const component of componentsInput) {
+      if (typeof component !== "object" || component === null) {
+        throw new ValidationError("Komponen paket tidak valid.", "components");
+      }
+      const componentProductId = assertId(component.componentProductId, "componentProductId");
+      const qtyBase = assertPositiveSafeInteger(component.qtyBase, "qtyBase");
+      if (seen.has(componentProductId)) {
+        throw new ValidationError(
+          `Produk komponen ${componentProductId} ganda di dalam paket.`,
+          "components",
+        );
+      }
+      seen.add(componentProductId);
+      normalized.push({ componentProductId, qtyBase });
+    }
+    normalized.sort((left, right) => left.componentProductId - right.componentProductId);
+
+    return withTransaction(() => {
+      assertActiveActor(actor);
+      const packageRow = requireSaleIdentityRow(packageIdentityId);
+      if (String(packageRow.kind) !== "PACKAGE") {
+        throw new ValidationError(
+          "Komposisi hanya boleh dibuat untuk identitas paket.",
+          "packageIdentityId",
+        );
+      }
+      const findProduct = db.prepare("SELECT 1 AS found FROM products WHERE id = ?");
+      const findPackageProduct = db.prepare(
+        "SELECT 1 AS found FROM sale_identities WHERE product_id = ? AND kind = 'PACKAGE' LIMIT 1",
+      );
+      for (const component of normalized) {
+        if (!findProduct.get(component.componentProductId)) {
+          throw new ValidationError(
+            `Produk komponen ${component.componentProductId} tidak ditemukan.`,
+            "components",
+          );
+        }
+        if (component.componentProductId === Number(packageRow.product_id)) {
+          throw new ValidationError(
+            "Paket tidak boleh memuat produknya sendiri (siklus).",
+            "components",
+          );
+        }
+        if (findPackageProduct.get(component.componentProductId)) {
+          throw new ValidationError(
+            "Paket bersarang atau siklus belum diizinkan tanpa SOP.",
+            "components",
+          );
+        }
+      }
+      const maxRow = db
+        .prepare(
+          `SELECT MAX(composition_version) AS version
+           FROM package_components WHERE package_identity_id = ?`,
+        )
+        .get(packageIdentityId) as { version: number | null } | undefined;
+      const version = Number(maxRow?.version ?? 0) + 1;
+      const insert = db.prepare(
+        `INSERT INTO package_components (
+           package_identity_id, composition_version, component_product_id, qty_base
+         ) VALUES (?, ?, ?, ?)`,
+      );
+      for (const component of normalized) {
+        insert.run(packageIdentityId, version, component.componentProductId, component.qtyBase);
+      }
+      writeAudit(db, {
+        actorId: actor.userId,
+        action: "PRODUCT_UPDATED",
+        entityType: "sale_identities",
+        entityId: packageIdentityId,
+        details: {
+          change: "PACKAGE_COMPOSITION_CREATED",
+          packageIdentityId,
+          packageProductId: Number(packageRow.product_id),
+          compositionVersion: version,
+          componentCount: normalized.length,
+        },
+        nowMs: now(),
+      });
+      return {
+        packageIdentityId,
+        version,
+        components: normalized.map((component) => ({ ...component })),
+      };
+    });
+  }
+
+  function getPackageComposition(
+    actorInput: Actor,
+    packageIdentityIdInput: number,
+    versionInput?: number,
+    options: { includeInactive?: boolean } = {},
+  ): PackageCompositionDto {
+    const actor = requireVerifiedActor(actorInput);
+    const includeInactive = canSeeInactive(actor, options.includeInactive);
+    const packageIdentityId = assertId(packageIdentityIdInput, "packageIdentityId");
+    const requestedVersion =
+      versionInput === undefined ? null : assertPositiveSafeInteger(versionInput, "version");
+    const packageRow = requireVisibleSaleIdentity(packageIdentityId, includeInactive);
+    if (String(packageRow.kind) !== "PACKAGE") {
+      throw new ValidationError("Identitas yang diminta bukan paket.", "packageIdentityId");
+    }
+    let version = requestedVersion;
+    if (version === null) {
+      const maxRow = db
+        .prepare(
+          `SELECT MAX(composition_version) AS version
+           FROM package_components WHERE package_identity_id = ?`,
+        )
+        .get(packageIdentityId) as { version: number | null } | undefined;
+      if (!maxRow || maxRow.version === null) {
+        throw new NotFoundError("Komposisi paket belum ada.");
+      }
+      version = Number(maxRow.version);
+    }
+    const rows = db
+      .prepare(
+        `SELECT component_product_id, qty_base
+         FROM package_components
+         WHERE package_identity_id = ? AND composition_version = ?
+         ORDER BY component_product_id`,
+      )
+      .all(packageIdentityId, version) as PackageComponentRow[];
+    if (rows.length === 0) {
+      throw new NotFoundError("Komposisi paket tidak ditemukan.");
+    }
+    return {
+      packageIdentityId,
+      version,
+      components: rows.map((row) => ({
+        componentProductId: Number(row.component_product_id),
+        qtyBase: Number(row.qty_base),
+      })),
+    };
+  }
+
   return {
     listCategories,
     createCategory,
@@ -778,5 +1392,14 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
     setProductSuppliers,
     addBarcode,
     removeBarcode,
+    listSaleIdentities,
+    createSaleIdentity,
+    addIdentityBarcode,
+    listIdentityBarcodes,
+    addIdentityPrice,
+    getIdentityPrice,
+    lookupSaleIdentityByBarcode,
+    createPackageComposition,
+    getPackageComposition,
   };
 }

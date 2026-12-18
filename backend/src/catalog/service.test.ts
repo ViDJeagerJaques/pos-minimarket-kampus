@@ -721,3 +721,553 @@ test("BUG-243: pencarian query di backend juga mencocokkan sebagian barcode", ()
     database.cleanup();
   }
 });
+
+test("V2-WP-017/035: backfill BASE nonaktif, validasi rasio/identitas, dan belum ada aktivasi implisit", () => {
+  const { database, db, service, admin, cashier } = setup();
+  try {
+    // Produk yang dibuat sesudah migrasi tidak mendapat identitas implisit; backfill
+    // produk lama dibuktikan pada tes migrasi 0006.
+    assert.deepEqual(service.listSaleIdentities(admin, 1, { includeInactive: true }), []);
+    assert.deepEqual(service.listSaleIdentities(cashier, 1), []);
+    assert.throws(
+      () => service.listSaleIdentities(cashier, 1, { includeInactive: true }),
+      (error: unknown) => isCatalogError(error, ForbiddenError, "FORBIDDEN"),
+    );
+
+    const countIdentities = (): number =>
+      Number(
+        (db.prepare("SELECT COUNT(*) AS total FROM sale_identities").get() as { total: number })
+          .total,
+      );
+    const before = countIdentities();
+
+    assert.throws(
+      () =>
+        service.createSaleIdentity(cashier, {
+          productId: 1,
+          kind: "UNIT",
+          code: "UJI-CASHIER",
+          label: "Satuan Uji",
+          baseNum: 2,
+          baseDen: 1,
+        }),
+      (error: unknown) => isCatalogError(error, ForbiddenError, "FORBIDDEN"),
+    );
+
+    // Rasio nol/negatif/pecahan, satuan dasar non-1/1, dan kind asing ditolak.
+    const invalidInputs: Array<[Record<string, unknown>, string]> = [
+      [{ productId: 1, kind: "UNIT", code: "R-0", label: "Rasio Nol", baseNum: 0, baseDen: 1 }, "baseNum"],
+      [{ productId: 1, kind: "UNIT", code: "R-NEG", label: "Rasio Negatif", baseNum: -1, baseDen: 1 }, "baseNum"],
+      [{ productId: 1, kind: "UNIT", code: "R-DEN0", label: "Penyebut Nol", baseNum: 1, baseDen: 0 }, "baseDen"],
+      [{ productId: 1, kind: "UNIT", code: "R-DENNEG", label: "Penyebut Negatif", baseNum: 1, baseDen: -2 }, "baseDen"],
+      [{ productId: 1, kind: "UNIT", code: "R-FRAC", label: "Rasio Pecahan", baseNum: 1.5, baseDen: 1 }, "baseNum"],
+      [{ productId: 1, kind: "UNIT", code: "R-MISS", label: "Rasio Hilang" }, "baseNum"],
+      [{ productId: 1, kind: "BASE", code: "B-RATIO", label: "Base Bukan 1/1", baseNum: 2, baseDen: 1 }, "baseNum"],
+      [{ productId: 1, kind: "PACKAGE", code: "P-RATIO", label: "Paket Bukan 1/1", baseNum: 1, baseDen: 2 }, "baseNum"],
+      [{ productId: 1, kind: "BUNDLE", code: "K-ASING", label: "Kind Asing" }, "kind"],
+    ];
+    for (const [input, field] of invalidInputs) {
+      assert.throws(
+        () => service.createSaleIdentity(admin, input as never),
+        (error: unknown) => isCatalogError(error, ValidationError, "VALIDATION_ERROR", field),
+        `Input ${String(input.code)} seharusnya ditolak pada ${field}`,
+      );
+    }
+    assert.equal(countIdentities(), before);
+
+    // Fixture sintetis 3/2 hanya menguji normalisasi rasional (gcd=1), bukan SOP toko.
+    const unit = service.createSaleIdentity(admin, {
+      productId: 1,
+      kind: "UNIT",
+      code: "UJI-UNIT",
+      label: "Satuan Uji Sintetis",
+      baseNum: 6,
+      baseDen: 4,
+    });
+    assert.equal(unit.kind, "UNIT");
+    assert.equal(unit.baseNum, 3);
+    assert.equal(unit.baseDen, 2);
+    assert.equal(unit.active, false);
+    assert.equal(unit.ratioStatus, "UNVERIFIED");
+    assert.equal(unit.version, 1);
+
+    assert.throws(
+      () =>
+        service.createSaleIdentity(admin, {
+          productId: 1,
+          kind: "VARIANT",
+          code: "UJI-UNIT",
+          label: "Varian Kode Ganda",
+          baseNum: 1,
+          baseDen: 1,
+        }),
+      (error: unknown) => isCatalogError(error, ConflictError, "DUPLICATE_SKU", "code"),
+    );
+
+    // Rasio belum disahkan tidak boleh diaktifkan langsung di DB (CHECK constraint).
+    assert.throws(
+      () => db.prepare("UPDATE sale_identities SET active = 1 WHERE id = ?").run(unit.id),
+      /CHECK constraint failed/,
+    );
+    assert.throws(
+      () =>
+        db.prepare(
+          `INSERT INTO sale_identities (
+             product_id, kind, code, label, base_num, base_den, active, ratio_status, version
+           ) VALUES (1, 'UNIT', 'DB-RATIO-0', 'Rasio DB Nol', 0, 1, 0, 'UNVERIFIED', 1)`,
+        ).run(),
+      /CHECK constraint failed/,
+    );
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-WP-017 NEG-01: barcode unik lintas satuan/varian/paket/produk lama; nol awal dipertahankan", () => {
+  const { database, db, service, admin } = setup();
+  try {
+    const variantProduct = service.createProduct(admin, {
+      categoryId: 1,
+      sku: "BC-VAR-P",
+      name: "Produk Varian Barcode",
+      priceRp: 0,
+      barcodes: [],
+    });
+    const packageProduct = service.createProduct(admin, {
+      categoryId: 1,
+      sku: "BC-PKG-P",
+      name: "Produk Paket Barcode",
+      priceRp: 0,
+      barcodes: [],
+    });
+    const unit = service.createSaleIdentity(admin, {
+      productId: 1,
+      kind: "UNIT",
+      code: "BC-U1",
+      label: "Satuan Barcode",
+      baseNum: 2,
+      baseDen: 1,
+    });
+    const variant = service.createSaleIdentity(admin, {
+      productId: variantProduct.id,
+      kind: "VARIANT",
+      code: "BC-V1",
+      label: "Varian Barcode",
+      baseNum: 1,
+      baseDen: 1,
+    });
+    const pkg = service.createSaleIdentity(admin, {
+      productId: packageProduct.id,
+      kind: "PACKAGE",
+      code: "BC-P1",
+      label: "Paket Barcode",
+    });
+
+    const withBarcode = service.addIdentityBarcode(admin, unit.id, "000123456");
+    assert.deepEqual(withBarcode.barcodes, ["000123456"]);
+    assert.deepEqual(
+      service.listIdentityBarcodes(admin, unit.id, { includeInactive: true }),
+      ["000123456"],
+    );
+    const scanned = service.lookupSaleIdentityByBarcode(admin, "000123456", {
+      includeInactive: true,
+    });
+    assert.equal(scanned?.id, unit.id);
+    assert.equal(scanned?.productId, 1);
+    assert.equal(scanned?.kind, "UNIT");
+    // Tanpa nol awal bukan kecocokan fallback; identitas nonaktif tidak terbaca default.
+    assert.equal(
+      service.lookupSaleIdentityByBarcode(admin, "123456", { includeInactive: true }),
+      null,
+    );
+    assert.equal(service.lookupSaleIdentityByBarcode(admin, "000123456"), null);
+
+    // Duplikat lintas identitas (unit/varian/paket) ditolak tanpa perubahan data.
+    for (const target of [variant, pkg]) {
+      assert.throws(
+        () => service.addIdentityBarcode(admin, target.id, "000123456"),
+        (error: unknown) =>
+          isCatalogError(error, ConflictError, "DUPLICATE_BARCODE", "barcode"),
+      );
+    }
+
+    // Barcode legacy produk dan registry identitas saling menolak tabrakan.
+    service.addBarcode(admin, 1, "000999");
+    assert.throws(
+      () => service.addIdentityBarcode(admin, variant.id, "000999"),
+      (error: unknown) => isCatalogError(error, ConflictError, "DUPLICATE_BARCODE", "barcode"),
+    );
+    assert.throws(
+      () => service.addBarcode(admin, 1, "000123456"),
+      (error: unknown) => isCatalogError(error, ConflictError, "DUPLICATE_BARCODE", "barcode"),
+    );
+    assert.throws(
+      () =>
+        service.createProduct(admin, {
+          categoryId: 1,
+          sku: "BC-COLLIDE",
+          name: "Produk Barcode Ganda",
+          priceRp: 1000,
+          barcodes: ["000123456"],
+        }),
+      (error: unknown) => isCatalogError(error, ConflictError, "DUPLICATE_BARCODE", "barcodes"),
+    );
+    assert.equal(
+      db.prepare("SELECT 1 AS found FROM products WHERE sku = 'BC-COLLIDE'").get(),
+      undefined,
+    );
+    assert.throws(
+      () => service.addIdentityBarcode(admin, variant.id, 123 as unknown as string),
+      (error: unknown) => isCatalogError(error, ValidationError, "VALIDATION_ERROR", "barcode"),
+    );
+
+    const identityBarcodes = db
+      .prepare("SELECT barcode, identity_id FROM identity_barcodes ORDER BY barcode")
+      .all() as Array<{ barcode: string; identity_id: number }>;
+    assert.deepEqual(
+      identityBarcodes.map((row) => ({ barcode: row.barcode, identityId: row.identity_id })),
+      [{ barcode: "000123456", identityId: unit.id }],
+    );
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-WP-017/037/041: harga per identitas berversi waktu, scan snapshot, dan harga produk lama tetap", () => {
+  const { database, db, service, admin, cashier } = setup();
+  try {
+    const variantProduct = service.createProduct(admin, {
+      categoryId: 1,
+      sku: "PRC-VAR",
+      name: "Varian Harga",
+      priceRp: 0,
+      barcodes: [],
+    });
+    const unit = service.createSaleIdentity(admin, {
+      productId: 1,
+      kind: "UNIT",
+      code: "PRC-U1",
+      label: "Satuan Harga Uji",
+      baseNum: 3,
+      baseDen: 2,
+    });
+    const variant = service.createSaleIdentity(admin, {
+      productId: variantProduct.id,
+      kind: "VARIANT",
+      code: "PRC-V1",
+      label: "Varian Harga Uji",
+      baseNum: 1,
+      baseDen: 1,
+    });
+    service.addIdentityBarcode(admin, unit.id, "000777");
+    service.addIdentityBarcode(admin, variant.id, "000778");
+
+    assert.throws(
+      () =>
+        service.addIdentityPrice(cashier, unit.id, {
+          priceRp: 4000,
+          effectiveAtMs: FIXED_NOW + 100,
+          reason: "uji otorisasi",
+        }),
+      (error: unknown) => isCatalogError(error, ForbiddenError, "FORBIDDEN"),
+    );
+    assert.throws(
+      () =>
+        service.addIdentityPrice(admin, unit.id, {
+          priceRp: -1,
+          effectiveAtMs: FIXED_NOW + 100,
+          reason: "uji harga negatif",
+        }),
+      (error: unknown) => isCatalogError(error, ValidationError, "VALIDATION_ERROR", "priceRp"),
+    );
+    assert.throws(
+      () =>
+        service.addIdentityPrice(admin, unit.id, {
+          priceRp: 1000.5,
+          effectiveAtMs: FIXED_NOW + 100,
+          reason: "uji harga pecahan",
+        }),
+      (error: unknown) => isCatalogError(error, ValidationError, "VALIDATION_ERROR", "priceRp"),
+    );
+
+    // Fixture harga sintetis untuk menguji versi waktu, bukan usulan harga toko.
+    const first = service.addIdentityPrice(admin, unit.id, {
+      priceRp: 4000,
+      effectiveAtMs: FIXED_NOW + 100,
+      reason: "harga uji sintetis v1",
+    });
+    const second = service.addIdentityPrice(admin, unit.id, {
+      priceRp: 4500,
+      effectiveAtMs: FIXED_NOW + 200,
+      reason: "harga uji sintetis v2",
+    });
+    assert.equal(first.priceRp, 4000);
+    assert.equal(second.priceRp, 4500);
+    assert.equal(second.changedBy, 1);
+    assert.throws(
+      () =>
+        service.addIdentityPrice(admin, unit.id, {
+          priceRp: 4600,
+          effectiveAtMs: FIXED_NOW + 100,
+          reason: "duplikat waktu efektif",
+        }),
+      (error: unknown) => isCatalogError(error, ConflictError, "DUPLICATE_SKU", "effectiveAtMs"),
+    );
+    assert.equal(
+      Number((db.prepare("SELECT COUNT(*) AS total FROM identity_prices").get() as { total: number }).total),
+      2,
+    );
+
+    assert.equal(
+      service.getIdentityPrice(admin, unit.id, { atMs: FIXED_NOW + 50, includeInactive: true }),
+      null,
+    );
+    assert.equal(
+      service.getIdentityPrice(admin, unit.id, { atMs: FIXED_NOW + 150, includeInactive: true })
+        ?.priceRp,
+      4000,
+    );
+    assert.equal(
+      service.getIdentityPrice(admin, unit.id, { atMs: FIXED_NOW + 250, includeInactive: true })
+        ?.priceRp,
+      4500,
+    );
+
+    assert.equal(service.lookupSaleIdentityByBarcode(admin, "000777"), null);
+    const snapshot = service.lookupSaleIdentityByBarcode(admin, "000777", {
+      includeInactive: true,
+      atMs: FIXED_NOW + 150,
+    });
+    assert.equal(snapshot?.id, unit.id);
+    assert.equal(snapshot?.priceRp, 4000);
+    assert.equal(snapshot?.priceEffectiveAtMs, FIXED_NOW + 100);
+    assert.deepEqual(snapshot?.barcodes, ["000777"]);
+
+    // Varian memiliki identitas dan harga sendiri, tidak menyamakan produk/unit lain.
+    service.addIdentityPrice(admin, variant.id, {
+      priceRp: 6100,
+      effectiveAtMs: FIXED_NOW + 150,
+      reason: "harga varian uji sintetis",
+    });
+    assert.equal(
+      service.getIdentityPrice(admin, variant.id, {
+        atMs: FIXED_NOW + 150,
+        includeInactive: true,
+      })?.priceRp,
+      6100,
+    );
+    assert.equal(service.getProduct(admin, 1).priceRp, 2500);
+    assert.equal(service.getProduct(admin, variantProduct.id).priceRp, 0);
+
+    // Fixture uji mensimulasikan status disahkan; layanan tidak menyediakan aktivasi.
+    db.prepare(
+      "UPDATE sale_identities SET ratio_status = 'APPROVED', active = 1 WHERE id = ?",
+    ).run(unit.id);
+    const cashierSnapshot = service.lookupSaleIdentityByBarcode(cashier, "000777", {
+      atMs: FIXED_NOW + 250,
+    });
+    assert.equal(cashierSnapshot?.id, unit.id);
+    assert.equal(cashierSnapshot?.priceRp, 4500);
+    assert.equal(cashierSnapshot?.priceEffectiveAtMs, FIXED_NOW + 200);
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-WP-017/039/041: paket berversi, kode unik, cegah siklus, dan varian dibedakan dari unit", () => {
+  const { database, db, service, admin, cashier } = setup();
+  try {
+    const variantProduct = service.createProduct(admin, {
+      categoryId: 1,
+      sku: "PK-VAR-P",
+      name: "Produk Varian Paket",
+      priceRp: 0,
+      barcodes: [],
+    });
+    const packageProduct = service.createProduct(admin, {
+      categoryId: 1,
+      sku: "PK-PKG-P",
+      name: "Produk Paket Utama",
+      priceRp: 0,
+      barcodes: [],
+    });
+    const nestedProduct = service.createProduct(admin, {
+      categoryId: 1,
+      sku: "PK-NEST-P",
+      name: "Produk Paket Lain",
+      priceRp: 0,
+      barcodes: [],
+    });
+    const variant = service.createSaleIdentity(admin, {
+      productId: variantProduct.id,
+      kind: "VARIANT",
+      code: "PK-V1",
+      label: "Varian Paket Uji",
+      baseNum: 1,
+      baseDen: 1,
+    });
+    const pkg = service.createSaleIdentity(admin, {
+      productId: packageProduct.id,
+      kind: "PACKAGE",
+      code: "PK-P1",
+      label: "Paket Uji",
+    });
+    const nested = service.createSaleIdentity(admin, {
+      productId: nestedProduct.id,
+      kind: "PACKAGE",
+      code: "PK-P2",
+      label: "Paket Lain Uji",
+    });
+    assert.equal(variant.kind, "VARIANT");
+    assert.equal(pkg.kind, "PACKAGE");
+    assert.equal(pkg.active, false);
+    assert.equal(pkg.ratioStatus, "UNVERIFIED");
+
+    assert.throws(
+      () =>
+        service.createSaleIdentity(admin, {
+          productId: variantProduct.id,
+          kind: "UNIT",
+          code: "PK-P1",
+          label: "Kode Paket Ganda",
+          baseNum: 2,
+          baseDen: 1,
+        }),
+      (error: unknown) => isCatalogError(error, ConflictError, "DUPLICATE_SKU", "code"),
+    );
+
+    service.addIdentityBarcode(admin, pkg.id, "PKG-000001");
+    service.addIdentityBarcode(admin, variant.id, "VAR-000001");
+    assert.equal(
+      service.lookupSaleIdentityByBarcode(admin, "PKG-000001", { includeInactive: true })?.kind,
+      "PACKAGE",
+    );
+    assert.equal(
+      service.lookupSaleIdentityByBarcode(admin, "VAR-000001", { includeInactive: true })?.kind,
+      "VARIANT",
+    );
+    // Kode paket/varian tidak tertukar dengan lookup barcode produk lama.
+    assert.equal(service.findByBarcode(admin, "PKG-000001"), null);
+    assert.equal(service.findByBarcode(admin, "VAR-000001"), null);
+
+    assert.throws(
+      () =>
+        service.createPackageComposition(cashier, pkg.id, [
+          { componentProductId: 1, qtyBase: 1 },
+        ]),
+      (error: unknown) => isCatalogError(error, ForbiddenError, "FORBIDDEN"),
+    );
+    assert.throws(
+      () =>
+        service.createPackageComposition(admin, variant.id, [
+          { componentProductId: 1, qtyBase: 1 },
+        ]),
+      (error: unknown) =>
+        isCatalogError(error, ValidationError, "VALIDATION_ERROR", "packageIdentityId"),
+    );
+    assert.throws(
+      () => service.createPackageComposition(admin, pkg.id, []),
+      (error: unknown) => isCatalogError(error, ValidationError, "VALIDATION_ERROR", "components"),
+    );
+    assert.throws(
+      () =>
+        service.createPackageComposition(admin, pkg.id, [
+          { componentProductId: 1, qtyBase: 2 },
+          { componentProductId: 1, qtyBase: 3 },
+        ]),
+      (error: unknown) => isCatalogError(error, ValidationError, "VALIDATION_ERROR", "components"),
+    );
+    for (const qtyBase of [0, -1, 1.5]) {
+      assert.throws(
+        () =>
+          service.createPackageComposition(admin, pkg.id, [
+            { componentProductId: 1, qtyBase },
+          ]),
+        (error: unknown) => isCatalogError(error, ValidationError, "VALIDATION_ERROR", "qtyBase"),
+      );
+    }
+    // Siklus diri, paket bersarang, dan produk komponen hilang ditolak.
+    assert.throws(
+      () =>
+        service.createPackageComposition(admin, pkg.id, [
+          { componentProductId: packageProduct.id, qtyBase: 1 },
+        ]),
+      (error: unknown) => isCatalogError(error, ValidationError, "VALIDATION_ERROR", "components"),
+    );
+    assert.throws(
+      () =>
+        service.createPackageComposition(admin, pkg.id, [
+          { componentProductId: nestedProduct.id, qtyBase: 1 },
+        ]),
+      (error: unknown) => isCatalogError(error, ValidationError, "VALIDATION_ERROR", "components"),
+    );
+    assert.throws(
+      () =>
+        service.createPackageComposition(admin, pkg.id, [
+          { componentProductId: 9999, qtyBase: 1 },
+        ]),
+      (error: unknown) => isCatalogError(error, ValidationError, "VALIDATION_ERROR", "components"),
+    );
+
+    // Komposisi sintetis untuk menguji versi dan urutan komponen, bukan SOP paket toko.
+    const version1 = service.createPackageComposition(admin, pkg.id, [
+      { componentProductId: 2, qtyBase: 3 },
+      { componentProductId: 1, qtyBase: 2 },
+    ]);
+    assert.deepEqual(version1, {
+      packageIdentityId: pkg.id,
+      version: 1,
+      components: [
+        { componentProductId: 1, qtyBase: 2 },
+        { componentProductId: 2, qtyBase: 3 },
+      ],
+    });
+    assert.throws(
+      () => service.getPackageComposition(admin, pkg.id),
+      (error: unknown) => isCatalogError(error, NotFoundError, "NOT_FOUND"),
+    );
+    assert.deepEqual(
+      service.getPackageComposition(admin, pkg.id, undefined, { includeInactive: true }),
+      version1,
+    );
+    assert.throws(
+      () => service.getPackageComposition(admin, variant.id, undefined, { includeInactive: true }),
+      (error: unknown) =>
+        isCatalogError(error, ValidationError, "VALIDATION_ERROR", "packageIdentityId"),
+    );
+
+    const version2 = service.createPackageComposition(admin, pkg.id, [
+      { componentProductId: 1, qtyBase: 5 },
+    ]);
+    assert.equal(version2.version, 2);
+    assert.deepEqual(
+      service.getPackageComposition(admin, pkg.id, undefined, { includeInactive: true }),
+      version2,
+    );
+    assert.deepEqual(
+      service.getPackageComposition(admin, pkg.id, 1, { includeInactive: true }),
+      version1,
+    );
+
+    // Varian dan unit tetap terdaftar sebagai kind berbeda pada produk masing-masing.
+    assert.deepEqual(
+      service
+        .listSaleIdentities(admin, variantProduct.id, { includeInactive: true })
+        .map((identity) => identity.kind),
+      ["VARIANT"],
+    );
+    assert.deepEqual(
+      service
+        .listSaleIdentities(admin, packageProduct.id, { includeInactive: true })
+        .map((identity) => identity.kind),
+      ["PACKAGE"],
+    );
+    assert.equal(nested.kind, "PACKAGE");
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});

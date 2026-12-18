@@ -8,19 +8,25 @@ import {
   insertBaseFixture,
   migrateFresh,
 } from "../../db/test/helpers.ts";
+import type { SessionUser } from "../auth/session.ts";
 import { createCatalogService } from "../catalog/service.ts";
+import { createCheckoutService } from "../checkout/service.ts";
+import { createShiftService } from "../shift/service.ts";
 import {
   InsufficientStockError,
   NotFoundError,
   ValidationError,
 } from "./errors.ts";
 import {
+  assertSufficientIdentityStock,
   assertSufficientStock,
+  computeExactBaseQuantity,
   getStockBalance,
   listStockBalances,
   listStockMovements,
   reconcileAll,
   reconcileProduct,
+  resolveIdentityStockImpact,
 } from "./ledger.ts";
 
 function setup() {
@@ -269,6 +275,261 @@ test("BUG-009: reconcileProduct menandai matched=false dan melaporkan issue jika
     assert.match(report.issues[0]!, new RegExp(`#${movementId}`));
     assert.match(report.issues[0]!, /delta -2/);
     assert.match(report.issues[0]!, /-4/);
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-WP-017/035: produk lama tanpa satuan tambahan tetap dapat dijual dan histori tersimpan tidak berubah", () => {
+  const { database, db } = setup();
+  try {
+    insertOpening(db, 1, 5, "LEDGER-OPEN-1");
+    db.prepare("INSERT INTO product_barcodes (barcode, product_id) VALUES ('000-LAMA', 1)").run();
+    const ids = fixtureIds();
+    const cashier: SessionUser = {
+      userId: ids.cashierId,
+      username: "kasir.fixture",
+      role: "CASHIER",
+    };
+    const catalogActor = { userId: ids.cashierId, role: "CASHIER" as const };
+    const adminActor = { userId: ids.adminId, role: "ADMIN" as const };
+    const catalog = createCatalogService(db, { now: () => FIXED_NOW });
+
+    // Jalur lama: lookup barcode produk dan saldo ledger tetap seperti semula.
+    assert.equal(catalog.findByBarcode(catalogActor, "000-LAMA")?.id, 1);
+    assert.equal(catalog.findByBarcode(catalogActor, "000-LAMA")?.priceRp, 2500);
+    const shift = createShiftService(db, { now: () => FIXED_NOW }).openShift(cashier, {
+      openingCashRp: 50000,
+    });
+    const checkout = createCheckoutService(db, { now: () => FIXED_NOW + 10 });
+    const prepared = checkout.prepare(cashier, {
+      attemptKey: "legacy-sale-wp017",
+      shiftId: shift.id,
+      items: [{ productId: 1, quantity: 2 }],
+      payment: { method: "CASH" },
+    });
+    const committed = checkout.commit(cashier, {
+      attemptKey: prepared.attemptKey,
+      requestHash: prepared.requestHash,
+      paymentConfirmation: { method: "CASH", cashReceivedRp: 5000 },
+    });
+    assert.equal(committed.status, "COMMITTED");
+    assert.equal(getStockBalance(db, 1)?.onHand, 3);
+
+    const productsBefore = db.prepare("SELECT * FROM products ORDER BY id").all();
+    const salesBefore = db.prepare("SELECT * FROM sales ORDER BY id").all();
+    const saleItemsBefore = db.prepare("SELECT * FROM sale_items ORDER BY id").all();
+    const saleBefore = db.prepare("SELECT * FROM sales WHERE id = 1").get() as Record<string, unknown>;
+    assert.equal(saleBefore.total_rp, 5000);
+    const itemBefore = db.prepare("SELECT * FROM sale_items WHERE sale_id = 1").get() as Record<string, unknown>;
+    assert.equal(itemBefore.sku_snapshot, "FX-001");
+    assert.equal(itemBefore.name_snapshot, "Fixture Produk");
+    assert.equal(itemBefore.quantity, 2);
+    assert.equal(itemBefore.unit_price_rp, 2500);
+    assert.equal(itemBefore.line_total_rp, 5000);
+
+    // Menambah domain kandidat tidak mengubah produk lama maupun snapshot penjualan.
+    const unit = catalog.createSaleIdentity(adminActor, {
+      productId: 1,
+      kind: "UNIT",
+      code: "LEGACY-UNIT",
+      label: "Satuan Kandidat Uji",
+      baseNum: 2,
+      baseDen: 1,
+    });
+    catalog.addIdentityBarcode(adminActor, unit.id, "000-UJI");
+    catalog.addIdentityPrice(adminActor, unit.id, {
+      priceRp: 9999,
+      effectiveAtMs: FIXED_NOW + 20,
+      reason: "harga kandidat uji sintetis",
+    });
+    assert.equal(unit.active, false);
+    assert.equal(unit.ratioStatus, "UNVERIFIED");
+    assert.deepEqual(db.prepare("SELECT * FROM products ORDER BY id").all(), productsBefore);
+    assert.deepEqual(db.prepare("SELECT * FROM sales ORDER BY id").all(), salesBefore);
+    assert.deepEqual(db.prepare("SELECT * FROM sale_items ORDER BY id").all(), saleItemsBefore);
+    assert.equal(
+      Number(
+        (db.prepare("SELECT COUNT(*) AS total FROM sale_identities WHERE active = 1").get() as {
+          total: number;
+        }).total,
+      ),
+      0,
+    );
+    assert.equal(getStockBalance(db, 1)?.onHand, 3);
+    assert.equal(listStockMovements(db, 1).length, 2);
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-WP-017 NEG-02/074: konversi rasio exact menolak pecahan dan identitas belum disahkan tanpa mengubah ledger", () => {
+  const { database, db } = setup();
+  try {
+    insertOpening(db, 1, 5, "LEDGER-OPEN-1");
+    const catalog = createCatalogService(db, { now: () => FIXED_NOW });
+    const admin = { userId: fixtureIds().adminId, role: "ADMIN" as const };
+
+    // Fixture rasio sintetis 3/2; bukan konversi yang disahkan untuk toko.
+    const unit = catalog.createSaleIdentity(admin, {
+      productId: 1,
+      kind: "UNIT",
+      code: "U-EXACT",
+      label: "Satuan Uji Exact",
+      baseNum: 3,
+      baseDen: 2,
+    });
+    const movementsBefore = listStockMovements(db, 1).length;
+
+    // Default kandidat belum aktif/APPROVED => ditolak read-only.
+    assert.throws(
+      () => resolveIdentityStockImpact(db, unit.id, 2),
+      (error: unknown) => error instanceof ValidationError && error.field === "identityId",
+    );
+    assert.throws(
+      () => assertSufficientIdentityStock(db, unit.id, 2),
+      (error: unknown) => error instanceof ValidationError,
+    );
+    assert.equal(getStockBalance(db, 1)?.onHand, 5);
+    assert.equal(listStockMovements(db, 1).length, movementsBefore);
+
+    // Aritmetika exact dan penolakan rasio/kuantitas invalid/pecahan.
+    assert.equal(computeExactBaseQuantity(2, { baseNum: 3, baseDen: 2 }), 3);
+    assert.equal(computeExactBaseQuantity(4, { baseNum: 3, baseDen: 2 }), 6);
+    assert.throws(
+      () => computeExactBaseQuantity(1, { baseNum: 3, baseDen: 2 }),
+      (error: unknown) => error instanceof ValidationError && error.field === "quantity",
+    );
+    const invalidComputations: Array<[unknown, { baseNum: unknown; baseDen: unknown }]> = [
+      [0, { baseNum: 3, baseDen: 2 }],
+      [-1, { baseNum: 3, baseDen: 2 }],
+      [1.5, { baseNum: 3, baseDen: 2 }],
+      [1, { baseNum: 0, baseDen: 1 }],
+      [1, { baseNum: 1, baseDen: 0 }],
+      [1, { baseNum: -1, baseDen: 2 }],
+    ];
+    for (const [quantity, ratio] of invalidComputations) {
+      assert.throws(
+        () => computeExactBaseQuantity(quantity, ratio as never),
+        (error: unknown) => error instanceof ValidationError,
+      );
+    }
+
+    // Fixture uji mensimulasikan persetujuan/aktivasi; layanan tidak mengekspos aktivasi.
+    db.prepare(
+      "UPDATE sale_identities SET ratio_status = 'APPROVED', active = 1 WHERE id = ?",
+    ).run(unit.id);
+    assert.throws(
+      () => resolveIdentityStockImpact(db, unit.id, 1),
+      (error: unknown) => error instanceof ValidationError && error.field === "quantity",
+    );
+    assert.throws(
+      () => assertSufficientIdentityStock(db, unit.id, 1),
+      (error: unknown) => error instanceof ValidationError,
+    );
+    assert.equal(getStockBalance(db, 1)?.onHand, 5);
+    assert.equal(listStockMovements(db, 1).length, movementsBefore);
+
+    const impacts = assertSufficientIdentityStock(db, unit.id, 2);
+    assert.deepEqual(impacts, [{ productId: 1, quantityBase: 3 }]);
+    assert.equal(getStockBalance(db, 1)?.onHand, 5);
+    // 4 * 3 / 2 = 6 > saldo 5 => gagal cek stok tetap read-only.
+    assert.throws(
+      () => assertSufficientIdentityStock(db, unit.id, 4),
+      (error: unknown) => error instanceof InsufficientStockError,
+    );
+    assert.equal(getStockBalance(db, 1)?.onHand, 5);
+    assert.equal(listStockMovements(db, 1).length, movementsBefore);
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-WP-017/039/074: dampak stok paket per versi dan varian terpisah bersifat read-only", () => {
+  const { database, db } = setup();
+  try {
+    db.prepare(
+      `INSERT INTO products (id, category_id, sku, name, price_rp, active)
+       VALUES (3, 1, 'FX-VAR', 'Varian Uji', 0, 1)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO products (id, category_id, sku, name, price_rp, active)
+       VALUES (4, 1, 'FX-PKG', 'Paket Uji', 0, 1)`,
+    ).run();
+    insertOpening(db, 1, 10, "LEDGER-OPEN-1");
+    insertOpening(db, 3, 5, "LEDGER-OPEN-2");
+    const catalog = createCatalogService(db, { now: () => FIXED_NOW });
+    const admin = { userId: fixtureIds().adminId, role: "ADMIN" as const };
+
+    const pkg = catalog.createSaleIdentity(admin, {
+      productId: 4,
+      kind: "PACKAGE",
+      code: "PKG-EXACT",
+      label: "Paket Uji Exact",
+    });
+    const variant = catalog.createSaleIdentity(admin, {
+      productId: 3,
+      kind: "VARIANT",
+      code: "VAR-EXACT",
+      label: "Varian Uji Exact",
+      baseNum: 1,
+      baseDen: 1,
+    });
+    // Komposisi sintetis untuk menguji versi/dampak stok, bukan SOP paket toko.
+    catalog.createPackageComposition(admin, pkg.id, [
+      { componentProductId: 1, qtyBase: 2 },
+      { componentProductId: 3, qtyBase: 1 },
+    ]);
+    const movementsP1 = listStockMovements(db, 1).length;
+    const movementsP2 = listStockMovements(db, 3).length;
+
+    assert.throws(
+      () => resolveIdentityStockImpact(db, pkg.id, 2),
+      (error: unknown) => error instanceof ValidationError,
+    );
+    assert.throws(
+      () => resolveIdentityStockImpact(db, variant.id, 2),
+      (error: unknown) => error instanceof ValidationError,
+    );
+    assert.equal(getStockBalance(db, 1)?.onHand, 10);
+    assert.equal(getStockBalance(db, 3)?.onHand, 5);
+
+    db.prepare(
+      "UPDATE sale_identities SET ratio_status = 'APPROVED', active = 1 WHERE id IN (?, ?)",
+    ).run(pkg.id, variant.id);
+
+    const pkgImpacts = assertSufficientIdentityStock(db, pkg.id, 2);
+    assert.deepEqual(pkgImpacts, [
+      { productId: 1, quantityBase: 4 },
+      { productId: 3, quantityBase: 2 },
+    ]);
+    // Varian memakai produk dan stoknya sendiri, bukan stok produk lain.
+    assert.deepEqual(assertSufficientIdentityStock(db, variant.id, 2), [
+      { productId: 3, quantityBase: 2 },
+    ]);
+    assert.equal(getStockBalance(db, 1)?.onHand, 10);
+    assert.equal(getStockBalance(db, 3)?.onHand, 5);
+    assert.equal(listStockMovements(db, 1).length, movementsP1);
+    assert.equal(listStockMovements(db, 3).length, movementsP2);
+
+    // Versi komposisi terbaru yang dipakai; cek stok gagal tidak mengubah ledger.
+    catalog.createPackageComposition(admin, pkg.id, [
+      { componentProductId: 1, qtyBase: 7 },
+    ]);
+    assert.deepEqual(resolveIdentityStockImpact(db, pkg.id, 2), [
+      { productId: 1, quantityBase: 14 },
+    ]);
+    assert.throws(
+      () => assertSufficientIdentityStock(db, pkg.id, 2),
+      (error: unknown) => error instanceof InsufficientStockError,
+    );
+    assert.equal(getStockBalance(db, 1)?.onHand, 10);
+    assert.equal(getStockBalance(db, 3)?.onHand, 5);
+    assert.equal(listStockMovements(db, 1).length, movementsP1);
+    assert.equal(listStockMovements(db, 3).length, movementsP2);
   } finally {
     db.close();
     database.cleanup();

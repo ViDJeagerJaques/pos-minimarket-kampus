@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { inspectBackup } from "../src/backup.ts";
 import { inspectDatabase, openDatabase } from "../src/db.ts";
 import { loadMigrations, MigrationError, runMigrations } from "../src/migrate.ts";
-import { createTempDatabase, migrateFresh } from "./helpers.ts";
+import { createTempDatabase, insertBaseFixture, insertSaleFixture, migrateFresh } from "./helpers.ts";
 
 function copyMigrations(destinationDir: string): void {
   mkdirSync(destinationDir, { recursive: true });
@@ -34,8 +34,8 @@ test("migrasi dari database kosong membuat skema terbaru dan lulus integrity che
   const database = createTempDatabase();
   try {
     const result = migrateFresh(database);
-    assert.equal(result.schemaVersion, 5);
-    assert.deepEqual(result.appliedVersions, [1, 2, 3, 4, 5]);
+    assert.equal(result.schemaVersion, 6);
+    assert.deepEqual(result.appliedVersions, [1, 2, 3, 4, 5, 6]);
     assert.equal(result.integrity.integrity, "ok");
     assert.equal(result.integrity.foreignKeyViolations, 0);
     assert.ok(result.tables.includes("users"));
@@ -43,17 +43,21 @@ test("migrasi dari database kosong membuat skema terbaru dan lulus integrity che
     assert.ok(result.tables.includes("sales"));
     assert.ok(result.tables.includes("checkout_attempt_quotes"));
     assert.ok(result.tables.includes("inventory_movements"));
+    assert.ok(result.tables.includes("sale_identities"));
+    assert.ok(result.tables.includes("identity_barcodes"));
+    assert.ok(result.tables.includes("identity_prices"));
+    assert.ok(result.tables.includes("package_components"));
     assert.ok(result.tables.includes("schema_migrations"));
     assert.deepEqual(result.views, ["stock_balances"]);
 
     const report = inspectDatabase(database.dbPath);
-    assert.equal(report.userVersion, 5);
+    assert.equal(report.userVersion, 6);
     assert.equal(report.foreignKeysOn, true);
     assert.equal(report.journalMode, "wal");
     assert.equal(report.synchronous, 2);
     assert.deepEqual(
       report.appliedMigrations.map((row) => row.version),
-      [1, 2, 3, 4, 5],
+      [1, 2, 3, 4, 5, 6],
     );
   } finally {
     database.cleanup();
@@ -69,8 +73,8 @@ test("migrasi kedua tidak menggandakan tabel, indeks, maupun baris metadata", ()
     const after = schemaSignature(database.dbPath);
 
     assert.deepEqual(second.appliedVersions, []);
-    assert.deepEqual(second.skippedVersions, [1, 2, 3, 4, 5]);
-    assert.equal(second.schemaVersion, 5);
+    assert.deepEqual(second.skippedVersions, [1, 2, 3, 4, 5, 6]);
+    assert.equal(second.schemaVersion, 6);
     assert.equal(before, after);
     assert.equal(second.integrity.integrity, "ok");
   } finally {
@@ -150,7 +154,7 @@ test("migrasi baru pada database berisi data membuat cadangan pramigrasi yang va
     db.close();
 
     writeFileSync(
-      path.join(migrationsDir, "0006_tabel_uji.sql"),
+      path.join(migrationsDir, "0007_tabel_uji.sql"),
       "CREATE TABLE tabel_uji_cadangan (id INTEGER PRIMARY KEY) STRICT;\n",
       "utf8",
     );
@@ -161,14 +165,14 @@ test("migrasi baru pada database berisi data membuat cadangan pramigrasi yang va
       now: () => 1_762_992_000_000,
     });
 
-    assert.deepEqual(result.appliedVersions, [6]);
+    assert.deepEqual(result.appliedVersions, [7]);
     assert.ok(result.backupPath);
-    assert.equal(result.schemaVersion, 6);
+    assert.equal(result.schemaVersion, 7);
     assert.ok(existsSync(result.backupPath));
     const backup = inspectBackup(result.backupPath);
     assert.equal(backup.integrity, "ok");
     assert.equal(backup.foreignKeyViolations, 0);
-    assert.equal(backup.userVersion, 5);
+    assert.equal(backup.userVersion, 6);
   } finally {
     database.cleanup();
   }
@@ -179,10 +183,10 @@ test("MIG-05-01 migrasi 0005: rebuild tabel users mempertahankan data lama dan f
   const migrationsDir = path.join(database.dir, "migrations-0004");
   try {
     copyMigrations(migrationsDir);
-    // Hapus 0005 sementara untuk mensimulasikan database existing pada versi 4.
+    // Hapus 0005 dan 0006 sementara untuk mensimulasikan database existing pada versi 4.
     const allFiles = readdirSync(migrationsDir);
     for (const f of allFiles) {
-      if (f.startsWith("0005_")) {
+      if (f.startsWith("0005_") || f.startsWith("0006_")) {
         rmSync(path.join(migrationsDir, f));
       }
     }
@@ -202,9 +206,9 @@ test("MIG-05-01 migrasi 0005: rebuild tabel users mempertahankan data lama dan f
     ).run();
     db.close();
 
-    // Terapkan migrasi 0005 dari repository.
+    // Terapkan migrasi 0005 dan 0006 dari repository.
     const result = runMigrations({ dbPath: database.dbPath, backup: "auto" });
-    assert.deepEqual(result.appliedVersions, [5]);
+    assert.deepEqual(result.appliedVersions, [5, 6]);
     assert.equal(result.integrity.integrity, "ok");
     assert.equal(result.integrity.foreignKeyViolations, 0);
 
@@ -236,6 +240,115 @@ test("MIG-05-01 migrasi 0005: rebuild tabel users mempertahankan data lama dan f
            VALUES (3, 'kru.baru', 'fixture$hash', 'STOCK_CREW', 1, 200)`,
         )
         .run();
+    } finally {
+      checkDb.close();
+    }
+  } finally {
+    database.cleanup();
+  }
+});
+
+test("MIG-06-01 migrasi 0006 aditif: backfill BASE nonaktif tanpa mengubah produk, barcode, atau histori penjualan", () => {
+  const database = createTempDatabase();
+  const migrationsDir = path.join(database.dir, "migrations-0005");
+  try {
+    mkdirSync(migrationsDir, { recursive: true });
+    const allMigrations = loadMigrations();
+    for (const migration of allMigrations) {
+      if (!migration.fileName.startsWith("0006_")) {
+        copyFileSync(migration.filePath, path.join(migrationsDir, migration.fileName));
+      }
+    }
+    const before = runMigrations({ dbPath: database.dbPath, migrationsDir, backup: "off" });
+    assert.equal(before.schemaVersion, 5);
+
+    const seedDb = openDatabase(database.dbPath);
+    let productsBefore: unknown;
+    let barcodesBefore: unknown;
+    let salesBefore: unknown;
+    let itemsBefore: unknown;
+    try {
+      insertBaseFixture(seedDb);
+      insertSaleFixture(seedDb);
+      seedDb
+        .prepare("INSERT INTO product_barcodes (barcode, product_id) VALUES ('00012345', 1)")
+        .run();
+      productsBefore = seedDb.prepare("SELECT * FROM products ORDER BY id").all();
+      barcodesBefore = seedDb
+        .prepare("SELECT * FROM product_barcodes ORDER BY barcode")
+        .all();
+      salesBefore = seedDb.prepare("SELECT * FROM sales ORDER BY id").all();
+      itemsBefore = seedDb.prepare("SELECT * FROM sale_items ORDER BY id").all();
+    } finally {
+      seedDb.close();
+    }
+
+    const migration0006 = allMigrations.find((migration) =>
+      migration.fileName.startsWith("0006_"),
+    );
+    assert.ok(migration0006, "Migrasi 0006 kandidat harus tersedia");
+    copyFileSync(migration0006.filePath, path.join(migrationsDir, migration0006.fileName));
+    const applied = runMigrations({ dbPath: database.dbPath, migrationsDir, backup: "off" });
+    assert.deepEqual(applied.appliedVersions, [6]);
+    assert.equal(applied.schemaVersion, 6);
+
+    const checkDb = openDatabase(database.dbPath);
+    try {
+      assert.deepEqual(checkDb.prepare("SELECT * FROM products ORDER BY id").all(), productsBefore);
+      assert.deepEqual(
+        checkDb.prepare("SELECT * FROM product_barcodes ORDER BY barcode").all(),
+        barcodesBefore,
+      );
+      assert.deepEqual(checkDb.prepare("SELECT * FROM sales ORDER BY id").all(), salesBefore);
+      assert.deepEqual(
+        checkDb.prepare("SELECT * FROM sale_items ORDER BY id").all(),
+        itemsBefore,
+      );
+      const identities = (
+        checkDb
+          .prepare(
+            `SELECT product_id, kind, code, label, base_num, base_den, active, ratio_status, version
+             FROM sale_identities ORDER BY id`,
+          )
+          .all() as Array<Record<string, unknown>>
+      ).map((row) => ({ ...row }));
+      assert.deepEqual(identities, [
+        {
+          product_id: 1,
+          kind: "BASE",
+          code: "BASE-P-1",
+          label: "Fixture Produk",
+          base_num: 1,
+          base_den: 1,
+          active: 0,
+          ratio_status: "UNVERIFIED",
+          version: 1,
+        },
+      ]);
+      assert.equal(
+        Number(
+          (checkDb.prepare("SELECT COUNT(*) AS total FROM identity_barcodes").get() as {
+            total: number;
+          }).total,
+        ),
+        0,
+      );
+      assert.equal(
+        Number(
+          (checkDb.prepare("SELECT COUNT(*) AS total FROM identity_prices").get() as {
+            total: number;
+          }).total,
+        ),
+        0,
+      );
+      assert.equal(
+        Number(
+          (checkDb.prepare("SELECT COUNT(*) AS total FROM package_components").get() as {
+            total: number;
+          }).total,
+        ),
+        0,
+      );
     } finally {
       checkDb.close();
     }
