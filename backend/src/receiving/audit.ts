@@ -4,7 +4,13 @@ import type { DatabaseSync } from "node:sqlite";
  * AUDIT_LOG.md §3 AUD-03: `GOODS_RECEIPT_COMMITTED` dengan actor, ID
  * penerimaan, dan referensi ledger. Rincian item tidak diduplikasi ke JSON.
  */
-export const RECEIVING_AUDIT_ACTIONS = ["GOODS_RECEIPT_COMMITTED"] as const;
+export const RECEIVING_AUDIT_ACTIONS = [
+  "GOODS_RECEIPT_COMMITTED",
+  "GOODS_RECEIPT_SUBMITTED",
+  "GOODS_RECEIPT_APPROVED",
+  "GOODS_RECEIPT_APPROVAL_INVALIDATED",
+  "GOODS_RECEIPT_INVOICE_ATTACHED",
+] as const;
 
 export type ReceivingAuditAction = (typeof RECEIVING_AUDIT_ACTIONS)[number];
 export type ReceivingAuditValue = string | number | boolean | null;
@@ -34,10 +40,15 @@ function sanitizeDetails(details: ReceivingAuditDetails): string {
   return json;
 }
 
+export type ReceivingAuditEntityType =
+  | "goods_receipts"
+  | "receiving_drafts"
+  | "receiving_attachments";
+
 export type ReceivingAuditEntry = {
   actorId: number;
   action: ReceivingAuditAction;
-  entityType: "goods_receipts";
+  entityType: ReceivingAuditEntityType;
   entityId: number;
   details: ReceivingAuditDetails;
   nowMs: number;

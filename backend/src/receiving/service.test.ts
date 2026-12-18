@@ -12,7 +12,12 @@ import { ForbiddenError } from "../auth/errors.ts";
 import type { SessionUser } from "../auth/session.ts";
 import { getStockBalance } from "../inventory/ledger.ts";
 import { writeReceivingAudit } from "./audit.ts";
-import { IdempotencyConflictError, NotFoundError, ValidationError } from "./errors.ts";
+import {
+  IdempotencyConflictError,
+  NotFoundError,
+  ReceiptConflictError,
+  ValidationError,
+} from "./errors.ts";
 import { createReceivingService, type ReceiveGoodsInput } from "./service.ts";
 
 function setup() {
@@ -255,6 +260,242 @@ test("Beberapa item: total saldo cocok dengan ledger dan audit ringkas", () => {
         }),
       /Event audit penerimaan tidak terdaftar/,
     );
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-TASK-059/060/064/066/070/071: barcode draft tanpa commit, harga beli terpisah, approval -> commit atomik, faktur terpisah, dan riwayat", () => {
+  const { database, db, admin, cashier } = setup();
+  try {
+    const ids = fixtureIds();
+    db.prepare(
+      "INSERT INTO product_barcodes (product_id, barcode) VALUES (1, '000123456')",
+    ).run();
+    const service = createReceivingService(db, { now: () => FIXED_NOW });
+
+    // V2-TASK-059: scan barcode menemukan produk tanpa mutasi stok sebelum commit
+    const scanned = service.lookupProductByBarcode(admin, "000123456");
+    assert.equal(scanned.productId, 1);
+    assert.equal(scanned.barcode, "000123456");
+    assert.equal(getStockBalance(db, 1)?.onHand, 2);
+
+    // CASHIER ditolak akses penerimaan
+    assert.throws(() => service.lookupProductByBarcode(cashier, "000123456"), ForbiddenError);
+
+    // Buat draft (V2-TASK-060: harga beli terpisah dari harga jual, V2-TASK-064/066: faktur terpisah)
+    const draft = service.createReceivingDraft(admin, {
+      supplierId: 1,
+      supplierRef: "DO-001",
+      items: [{ productId: 1, actualQuantity: 4, expectedQuantity: 4, purchasePriceRp: 2900 }],
+      purchaseInvoice: {
+        invoiceNumber: "INV-2026-001",
+        invoiceDateMs: FIXED_NOW,
+        declaredTotalRp: 11600,
+      },
+      taxInvoice: {
+        taxInvoiceNumber: "010.000-26.00000001",
+        invoiceDateMs: FIXED_NOW,
+        taxAmountRp: 1276,
+        npwpRef: "01.234.567.8-901.000",
+      },
+    });
+    assert.equal(draft.status, "DRAFT");
+    assert.equal(getStockBalance(db, 1)?.onHand, 2, "draft belum mengubah stok");
+
+    // Tidak boleh commit sebelum APPROVED (V2-TASK-071)
+    assert.throws(
+      () => service.commitReceivingDraft(admin, draft.id, { receiptKey: "rcv-wp023-1" }),
+      ReceiptConflictError,
+    );
+
+    // Submit -> Approve -> Edit membatalkan approval lama
+    const submitted = service.submitReceivingDraft(admin, draft.id);
+    assert.equal(submitted.status, "SUBMITTED");
+    const approved = service.approveReceivingDraft(admin, draft.id, { note: "Sesuai fisik" });
+    assert.equal(approved.draft.status, "APPROVED");
+    assert.equal(approved.approval.invalidatedAtMs, null);
+
+    // Ubah draft via scan barcode membatalkan approval lama & kembali DRAFT
+    const edited = service.addDraftItemByBarcode(admin, draft.id, {
+      barcode: "000123456",
+      actualQuantity: 2,
+      expectedQuantity: 6,
+      purchasePriceRp: 2900,
+    });
+    assert.equal(edited.status, "DRAFT");
+    assert.equal(edited.items[0]?.actualQuantity, 6);
+    assert.throws(
+      () => service.commitReceivingDraft(admin, draft.id, { receiptKey: "rcv-wp023-1" }),
+      ReceiptConflictError,
+    );
+
+    // Perbarui invoice agar sesuai total baru (6 * 2900 = 17400), lalu submit + approve + commit
+    service.updateReceivingDraft(admin, draft.id, {
+      purchaseInvoice: {
+        invoiceNumber: "INV-2026-001",
+        invoiceDateMs: FIXED_NOW,
+        declaredTotalRp: 17400,
+      },
+    });
+    service.submitReceivingDraft(admin, draft.id);
+    service.approveReceivingDraft(admin, draft.id, { note: "Disetujui ulang" });
+
+    // Non-ADMIN tidak boleh approve/commit
+    assert.throws(
+      () => service.commitReceivingDraft(cashier, draft.id, { receiptKey: "rcv-wp023-1" }),
+      ForbiddenError,
+    );
+
+    const committed = service.commitReceivingDraft(admin, draft.id, {
+      receiptKey: "rcv-wp023-1",
+    });
+    assert.equal(committed.duplicate, false);
+    assert.equal(committed.totalQuantity, 6);
+    assert.equal(getStockBalance(db, 1)?.onHand, 8);
+
+    // NEG-01: Retry dengan attemptKey/receiptKey sama tidak menggandakan mutasi stok
+    const retry = service.commitReceivingDraft(admin, draft.id, {
+      receiptKey: "rcv-wp023-1",
+    });
+    assert.equal(retry.duplicate, true);
+    assert.equal(retry.receiptId, committed.receiptId);
+    assert.equal(getStockBalance(db, 1)?.onHand, 8);
+    assert.equal(countRows(db, "inventory_movements"), 2);
+
+    // V2-TASK-064 & V2-TASK-066: faktur pembelian dan faktur pajak terpisah & terbatas izin
+    const invoices = service.getReceivingInvoices(admin, committed.receiptId);
+    assert.equal(invoices.length, 2);
+    assert.equal(invoices[0]?.docType, "PURCHASE_INVOICE");
+    assert.equal(invoices[1]?.docType, "TAX_INVOICE");
+    const taxInv = service.getTaxInvoice(admin, committed.receiptId);
+    assert.equal(taxInv?.invoiceNumber, "010.000-26.00000001");
+    assert.throws(() => service.getTaxInvoice(cashier, committed.receiptId), ForbiddenError);
+
+    // V2-TASK-070: Riwayat mereferensikan penerimaan, pelaku, dan harga beli
+    const history = service.listReceivingHistory(admin);
+    assert.equal(history.length, 1);
+    assert.equal(history[0]?.receivedBy, ids.adminId);
+    assert.equal(history[0]?.receivedByUsername, "admin.fixture");
+    assert.equal(history[0]?.items[0]?.purchasePriceRp, 2900);
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("NEG-02 & selisih/tempo: gagal simpan faktur rollback utuh, selisih tahan draft, dan tempo/konsinyasi ditolak", () => {
+  const { database, db, admin } = setup();
+  try {
+    // Tolak tempo/konsinyasi (BIZ-10 / U-09)
+    const service = createReceivingService(db, {
+      now: () => FIXED_NOW,
+      beforeInvoiceCommit: () => {
+        throw new Error("Simulasi gagal simpan faktur");
+      },
+    });
+    assert.throws(
+      () =>
+        service.createReceivingDraft(admin, {
+          supplierId: 1,
+          items: [{ productId: 1, actualQuantity: 3, purchasePriceRp: 2500 }],
+          paymentTerm: "TEMPO_30",
+        }),
+      ValidationError,
+    );
+
+    // Selisih kuantitas menahan draft saat submit
+    const mismatchDraft = service.createReceivingDraft(admin, {
+      supplierId: 1,
+      items: [{ productId: 1, actualQuantity: 3, expectedQuantity: 5, purchasePriceRp: 2500 }],
+    });
+    assert.throws(() => service.submitReceivingDraft(admin, mismatchDraft.id), ReceiptConflictError);
+
+    // NEG-02: gagal simpan faktur setelah insert item/mutasi -> rollback utuh
+    const validDraft = service.createReceivingDraft(admin, {
+      supplierId: 1,
+      items: [{ productId: 1, actualQuantity: 3, expectedQuantity: 3, purchasePriceRp: 2500 }],
+      purchaseInvoice: {
+        invoiceNumber: "INV-ROLLBACK-1",
+        invoiceDateMs: FIXED_NOW,
+        declaredTotalRp: 7500,
+      },
+    });
+    service.submitReceivingDraft(admin, validDraft.id);
+    service.approveReceivingDraft(admin, validDraft.id);
+    assert.throws(
+      () => service.commitReceivingDraft(admin, validDraft.id, { receiptKey: "rcv-rollback-1" }),
+      /Simulasi gagal simpan faktur/,
+    );
+    assert.equal(getStockBalance(db, 1)?.onHand, 2, "stok tidak berubah setelah rollback");
+    assert.equal(countRows(db, "goods_receipts"), 0);
+    assert.equal(countRows(db, "receipt_items"), 0);
+    assert.equal(countRows(db, "inventory_movements"), 1);
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-TASK-068: lampiran PDF/PNG valid diterima, file eksekusi/path traversal ditolak, dan akses dibatasi", () => {
+  const { database, db, admin, cashier } = setup();
+  try {
+    const service = createReceivingService(db, { now: () => FIXED_NOW });
+    const draft = service.createReceivingDraft(admin, {
+      supplierId: 1,
+      items: [{ productId: 1, actualQuantity: 2, purchasePriceRp: 2000 }],
+    });
+
+    // Tolak .exe & path traversal & magic bytes palsu
+    assert.throws(
+      () =>
+        service.attachInvoiceFile(admin, {
+          draftId: draft.id,
+          docType: "PURCHASE_INVOICE",
+          fileName: "malware.exe",
+          mimeType: "application/x-msdownload",
+          contentBytes: Buffer.from("MZtest"),
+        }),
+      ValidationError,
+    );
+    assert.throws(
+      () =>
+        service.attachInvoiceFile(admin, {
+          draftId: draft.id,
+          docType: "PURCHASE_INVOICE",
+          fileName: "../evil.pdf",
+          mimeType: "application/pdf",
+          contentBytes: Buffer.from("%PDF-1.4\ntest"),
+        }),
+      ValidationError,
+    );
+    assert.throws(
+      () =>
+        service.attachInvoiceFile(admin, {
+          draftId: draft.id,
+          docType: "PURCHASE_INVOICE",
+          fileName: "palsu.pdf",
+          mimeType: "application/pdf",
+          contentBytes: Buffer.from("NOTAPDF"),
+        }),
+      ValidationError,
+    );
+
+    // Terima PDF valid
+    const attachment = service.attachInvoiceFile(admin, {
+      draftId: draft.id,
+      docType: "PURCHASE_INVOICE",
+      fileName: "faktur-001.pdf",
+      mimeType: "application/pdf",
+      contentBytes: Buffer.from("%PDF-1.4\n%valid-pdf"),
+    });
+    assert.equal(attachment.mimeType, "application/pdf");
+    assert.equal(attachment.storagePath.startsWith("receiving-attachments/"), true);
+
+    const opened = service.openInvoiceAttachment(admin, attachment.id);
+    assert.equal(opened.contentBytes.toString("utf8"), "%PDF-1.4\n%valid-pdf");
+    assert.throws(() => service.openInvoiceAttachment(cashier, attachment.id), ForbiddenError);
   } finally {
     db.close();
     database.cleanup();
