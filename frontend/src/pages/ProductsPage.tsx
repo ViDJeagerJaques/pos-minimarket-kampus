@@ -34,6 +34,7 @@ import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { MoneyText } from "../components/MoneyText";
 import { PricingCandidatePanel } from "../components/PricingCandidatePanel";
+import { SupplierPricingPanel } from "../components/SupplierPricingPanel";
 import { StatusMessage, type StatusTone } from "../components/StatusMessage";
 import { DEMO_LOW_STOCK_THRESHOLD, StockBadge } from "../components/StockBadge";
 import { buildPriceTags, buildPriceTagsPdfBlob } from "../domain/priceTags";
@@ -168,6 +169,7 @@ export function ProductsPage({
 
   const [masterTab, setMasterTab] = useState<MasterTab>("product");
   const [showCandidatePricing, setShowCandidatePricing] = useState(false);
+  const [showSupplierPricing, setShowSupplierPricing] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [busyProductId, setBusyProductId] = useState<number | null>(null);
@@ -2394,6 +2396,39 @@ export function ProductsPage({
                       </table>
                     </div>
                   )}
+                  <div style={{ marginTop: "12px" }}>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => setShowSupplierPricing((prev) => !prev)}
+                    >
+                      <IconTag size={16} />
+                      <span>
+                        {showSupplierPricing
+                          ? "Tutup Riwayat & Penawaran Harga (Kandidat)"
+                          : "Riwayat & Penawaran Harga (Kandidat)"}
+                      </span>
+                    </Button>
+                  </div>
+                  {(showSupplierPricing || (isMasterView && masterTab === "supplier")) && (() => {
+                    const mergedMap = new Map<number, CatalogProduct>();
+                    for (const item of [...(fullProducts ?? []), ...(allActiveProducts ?? []), ...(products ?? [])]) {
+                      if (!mergedMap.has(item.id)) {
+                        mergedMap.set(item.id, item);
+                      }
+                    }
+                    return (
+                      <div style={{ marginTop: "12px" }}>
+                        <SupplierPricingPanel
+                          dataSource={dataSource}
+                          suppliers={suppliers ?? []}
+                          products={Array.from(mergedMap.values())}
+                          currentRole={currentUser.role}
+                          onSessionExpired={onSessionExpired}
+                        />
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
             </div>

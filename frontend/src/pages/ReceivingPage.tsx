@@ -22,6 +22,7 @@ import {
 import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { StatusMessage, type StatusTone } from "../components/StatusMessage";
+import { SupplierPricingPanel } from "../components/SupplierPricingPanel";
 import {
   isUnresolvedReceipt,
   newReceiptKey,
@@ -40,7 +41,7 @@ interface ReceivingPageProps {
 }
 
 type Status = { tone: StatusTone; text: string };
-type ReceivingTab = "new" | "history";
+type ReceivingTab = "new" | "history" | "pricing";
 type DraftItem = { key: string; productId: number; sku: string; name: string; quantity: number };
 type HistoryRow = StockMovementEntry & { productName: string; sku: string };
 
@@ -344,6 +345,16 @@ export function ReceivingPage({
         >
           <IconHistory size={18} />
           <span>Riwayat Penerimaan ({history.length})</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "pricing"}
+          className={activeTab === "pricing" ? "admin-tab admin-tab--active" : "admin-tab"}
+          onClick={() => setActiveTab("pricing")}
+        >
+          <IconPackage size={18} />
+          <span>Riwayat Harga &amp; Penawaran (Kandidat)</span>
         </button>
       </div>
 
@@ -749,6 +760,27 @@ export function ReceivingPage({
             </div>
           )}
         </div>
+      )}
+
+      {activeTab === "pricing" && (
+        <SupplierPricingPanel
+          dataSource={dataSource}
+          suppliers={suppliers ?? []}
+          products={(searchResults ?? []).map((item) => ({
+            id: item.id,
+            categoryId: 0,
+            categoryName: "",
+            sku: item.sku,
+            name: item.name,
+            priceRp: item.priceRp,
+            stockOnHand: item.stock,
+            active: item.active,
+            barcodes: [],
+            supplierIds: [],
+          }))}
+          currentRole={_currentUser.role}
+          onSessionExpired={onSessionExpired}
+        />
       )}
 
       {showConfirm && (

@@ -595,6 +595,117 @@ export interface PosDataSource {
   evaluateCheckoutDiscounts?: (
     input: EvaluateCheckoutDiscountsInput,
   ) => Promise<DiscountEvaluationResult>;
+  /**
+   * Kontrak kandidat V2-WP-021 / V2-WP-022: penawaran supplier immutable,
+   * perbandingan pada satuan/tanggal setara, & riwayat harga beli aktual.
+   */
+  recordSupplierQuotation?: (
+    input: RecordSupplierQuotationInput,
+  ) => Promise<SupplierQuotationDto>;
+  listSupplierQuotationHistory?: (
+    filter?: SupplierQuotationFilter,
+  ) => Promise<SupplierQuotationDto[]>;
+  compareSupplierQuotations?: (
+    input: CompareSupplierQuotationsInput,
+  ) => Promise<SupplierQuotationComparisonResult>;
+  listPurchasePriceHistory?: (
+    filter?: PurchasePriceHistoryFilter,
+  ) => Promise<PurchasePriceHistoryEntryDto[]>;
+}
+
+export interface SupplierQuotationDto {
+  id: number;
+  supplierId: number;
+  supplierName: string;
+  productId: number;
+  productSku: string;
+  productName: string;
+  unitCode: string;
+  quotedPriceRp: number;
+  quotedAtMs: number;
+  validUntilMs: number | null;
+  note: string | null;
+  recordedBy: number;
+  recordedAtMs: number;
+  isActualCost: false;
+  costBasis: "QUOTATION";
+}
+
+export interface RecordSupplierQuotationInput {
+  supplierId: number;
+  productId: number;
+  unitCode: string;
+  quotedPriceRp: number;
+  quotedAtMs: number;
+  validUntilMs?: number | null;
+  note?: string | null;
+}
+
+export interface SupplierQuotationFilter {
+  supplierId?: number;
+  productId?: number;
+  unitCode?: string;
+  fromMs?: number;
+  toMs?: number;
+}
+
+export interface CompareSupplierQuotationsInput {
+  productId: number;
+  unitCode: string;
+  asOfMs?: number;
+  fromMs?: number;
+}
+
+export interface SupplierQuotationComparisonRow {
+  quotationId: number;
+  supplierId: number;
+  supplierName: string;
+  unitCode: string;
+  quotedPriceRp: number;
+  quotedAtMs: number;
+  validUntilMs: number | null;
+  priceDiffFromLowestRp: number;
+  isLowest: boolean;
+}
+
+export interface SupplierQuotationComparisonResult {
+  productId: number;
+  productSku: string;
+  productName: string;
+  unitCode: string;
+  asOfMs: number;
+  fromMs: number | null;
+  isActualCost: false;
+  costBasis: "QUOTATION";
+  quotes: SupplierQuotationComparisonRow[];
+}
+
+export interface PurchasePriceHistoryFilter {
+  supplierId?: number;
+  productId?: number;
+  unitCode?: string;
+  fromMs?: number;
+  toMs?: number;
+  limit?: number;
+}
+
+export interface PurchasePriceHistoryEntryDto {
+  receiptItemId: number;
+  receiptId: number;
+  receiptKey: string;
+  supplierId: number;
+  supplierName: string;
+  productId: number;
+  sku: string;
+  productName: string;
+  unitCode: "BASE";
+  quantity: number;
+  purchasePriceRp: number | null;
+  costRecorded: boolean;
+  costBasis: "ACTUAL_RECEIPT";
+  receivedBy: number;
+  receivedByUsername: string;
+  committedAtMs: number;
 }
 
 export type PricingRoundingPolicy = "ROUND" | "FLOOR" | "CEIL";
