@@ -579,4 +579,138 @@ export interface PosDataSource {
     packageIdentityId: number,
     options?: { includeInactive?: boolean },
   ) => Promise<PackageCompositionApprovalDto | null>;
+  /**
+   * Kontrak kandidat V2-WP-019 / V2-WP-020: simulasi margin vs markup,
+   * perlakuan pajak tervalidasi, usulan/persetujuan perubahan harga, & diskon.
+   */
+  simulateMarkupVsMargin?: (input: SimulateMarkupMarginInput) => Promise<MarkupMarginSimulationResult>;
+  listTaxTreatments?: () => Promise<TaxTreatmentDto[]>;
+  configureTaxTreatment?: (input: ConfigureTaxTreatmentInput) => Promise<TaxTreatmentDto>;
+  listPriceProposals?: (productId?: number) => Promise<PriceProposalDto[]>;
+  createPriceProposal?: (input: CreatePriceProposalInput) => Promise<PriceProposalDto>;
+  approvePriceProposal?: (proposalId: number, reviewReason: string) => Promise<PriceProposalDto>;
+  rejectPriceProposal?: (proposalId: number, reviewReason: string) => Promise<PriceProposalDto>;
+  listDiscountRules?: () => Promise<DiscountRuleDto[]>;
+  configureDiscountRule?: (input: ConfigureDiscountRuleInput) => Promise<DiscountRuleDto>;
+  evaluateCheckoutDiscounts?: (
+    input: EvaluateCheckoutDiscountsInput,
+  ) => Promise<DiscountEvaluationResult>;
+}
+
+export type PricingRoundingPolicy = "ROUND" | "FLOOR" | "CEIL";
+export type TaxTreatmentMode = "NONE" | "INCLUDED" | "EXCLUDED";
+export type PricingFormulaMode = "MARKUP" | "MARGIN";
+export type DiscountRuleKind = "NOMINAL" | "PERCENT_BPS";
+
+export interface SimulateMarkupMarginInput {
+  costRp: number;
+  sellingPriceRp: number;
+}
+
+export interface MarkupMarginSimulationResult {
+  costRp: number;
+  sellingPriceRp: number;
+  diffRp: number;
+  markupBps: number;
+  marginBps: number;
+  markupPct: number;
+  marginPct: number;
+  persisted: false;
+}
+
+export interface TaxTreatmentDto {
+  id: number;
+  code: string;
+  name: string;
+  taxMode: TaxTreatmentMode;
+  rateBps: number;
+  roundingPolicy: PricingRoundingPolicy;
+  version: number;
+  effectiveAtMs: number;
+  active: boolean;
+  createdBy: number;
+  createdAtMs: number;
+}
+
+export interface ConfigureTaxTreatmentInput {
+  code: string;
+  name: string;
+  taxMode: TaxTreatmentMode;
+  rateBps: number;
+  roundingPolicy: PricingRoundingPolicy;
+  version: number;
+  effectiveAtMs: number;
+  active: boolean;
+}
+
+export interface PriceProposalDto {
+  id: number;
+  productId: number;
+  beforePriceRp: number;
+  costBasisRp: number;
+  taxTreatmentId: number | null;
+  mode: PricingFormulaMode;
+  rateBps: number;
+  roundingPolicy: PricingRoundingPolicy;
+  roundingStepRp: number;
+  proposedPriceRp: number;
+  reason: string;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  proposedBy: number;
+  proposedAtMs: number;
+  reviewedBy: number | null;
+  reviewedAtMs: number | null;
+  reviewReason: string | null;
+}
+
+export interface CreatePriceProposalInput {
+  productId: number;
+  expectedCurrentPriceRp: number;
+  costBasisRp: number;
+  taxTreatmentId: number | null;
+  mode: PricingFormulaMode;
+  rateBps: number;
+  roundingPolicy: PricingRoundingPolicy;
+  roundingStepRp: number;
+  reason: string;
+}
+
+export interface DiscountRuleDto {
+  id: number;
+  code: string;
+  name: string;
+  kind: DiscountRuleKind;
+  value: number;
+  maxDiscountRp: number | null;
+  minSubtotalRp: number | null;
+  stackable: boolean;
+  allowedRoles: Array<"ADMIN" | "CASHIER">;
+  active: boolean;
+  createdBy: number;
+  createdAtMs: number;
+}
+
+export interface ConfigureDiscountRuleInput {
+  code: string;
+  name: string;
+  kind: DiscountRuleKind;
+  value: number;
+  maxDiscountRp: number | null;
+  minSubtotalRp: number | null;
+  stackable: boolean;
+  allowedRoles: Array<"ADMIN" | "CASHIER">;
+  active: boolean;
+}
+
+export interface EvaluateCheckoutDiscountsInput {
+  subtotalRp: number;
+  ruleCodes: string[];
+  allowInactiveCandidate?: boolean;
+}
+
+export interface DiscountEvaluationResult {
+  subtotalRp: number;
+  totalDiscountRp: number;
+  finalTotalRp: number;
+  appliedCodes: string[];
 }
