@@ -326,9 +326,86 @@ export type DiscountRuleDto = {
   createdAtMs: number;
 };
 
+export type SupplierQuotationDto = {
+  id: number;
+  supplierId: number;
+  supplierName: string;
+  productId: number;
+  productSku: string;
+  productName: string;
+  unitCode: string;
+  quotedPriceRp: number;
+  quotedAtMs: number;
+  validUntilMs: number | null;
+  note: string | null;
+  recordedBy: number;
+  recordedAtMs: number;
+  isActualCost: false;
+  costBasis: "QUOTATION";
+};
+
+export type SupplierQuotationComparisonRow = {
+  quotationId: number;
+  supplierId: number;
+  supplierName: string;
+  unitCode: string;
+  quotedPriceRp: number;
+  quotedAtMs: number;
+  validUntilMs: number | null;
+  priceDiffFromLowestRp: number;
+  isLowest: boolean;
+};
+
+export type SupplierQuotationComparisonResult = {
+  productId: number;
+  productSku: string;
+  productName: string;
+  unitCode: string;
+  asOfMs: number;
+  fromMs: number | null;
+  isActualCost: false;
+  costBasis: "QUOTATION";
+  quotes: SupplierQuotationComparisonRow[];
+};
+
 export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps = {}) {
   const now = deps.now ?? (() => Date.now());
   let pricingSchemaReady = false;
+  let supplierQuotationSchemaReady = false;
+
+  function ensureSupplierQuotationTables(): void {
+    if (supplierQuotationSchemaReady) return;
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS supplier_quotations (
+        id INTEGER PRIMARY KEY,
+        supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+        product_id INTEGER NOT NULL REFERENCES products(id),
+        unit_code TEXT NOT NULL CHECK (length(trim(unit_code)) > 0),
+        quoted_price_rp INTEGER NOT NULL CHECK (quoted_price_rp >= 0),
+        quoted_at_ms INTEGER NOT NULL CHECK (quoted_at_ms >= 0),
+        valid_until_ms INTEGER CHECK (valid_until_ms IS NULL OR valid_until_ms >= quoted_at_ms),
+        note TEXT,
+        recorded_by INTEGER NOT NULL REFERENCES users(id),
+        recorded_at_ms INTEGER NOT NULL CHECK (recorded_at_ms >= 0)
+      ) STRICT;
+
+      CREATE INDEX IF NOT EXISTS idx_supplier_quotations_lookup
+        ON supplier_quotations (product_id, unit_code, supplier_id, quoted_at_ms DESC, id DESC);
+
+      CREATE TRIGGER IF NOT EXISTS trg_supplier_quotations_no_update
+      BEFORE UPDATE ON supplier_quotations
+      BEGIN
+        SELECT RAISE(ABORT, 'Histori penawaran supplier bersifat immutable.');
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_supplier_quotations_no_delete
+      BEFORE DELETE ON supplier_quotations
+      BEGIN
+        SELECT RAISE(ABORT, 'Histori penawaran supplier bersifat immutable.');
+      END;
+    `);
+    supplierQuotationSchemaReady = true;
+  }
 
   function ensurePricingCandidateTables(): void {
     if (pricingSchemaReady) return;
@@ -2402,6 +2479,332 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
     return { subtotalRp, totalDiscountRp, finalTotalRp, appliedCodes };
   }
 
+  function deleteSupplier(actorInput: Actor, supplierIdInput: number): { id: number; deleted: true } {
+    const actor = requireVerifiedActor(actorInput);
+    requireAdmin(actor);
+    const id = assertId(supplierIdInput, "supplierId");
+
+    return withTransaction(() => {
+      assertActiveActor(actor);
+      const existing = db
+        .prepare("SELECT id, name FROM suppliers WHERE id = ?")
+        .get(id) as { id: number; name: string } | undefined;
+      if (!existing) {
+        throw new NotFoundError(`Supplier ${id} tidak ditemukan.`);
+      }
+      try {
+        db.prepare("DELETE FROM product_suppliers WHERE supplier_id = ?").run(id);
+        db.prepare("DELETE FROM suppliers WHERE id = ?").run(id);
+      } catch (error) {
+        if (errorMessage(error).includes("FOREIGN KEY constraint failed")) {
+          throw new ConflictError(
+            "VALIDATION_ERROR",
+            `Supplier ${existing.name} masih dirujuk oleh penerimaan atau histori penawaran.`,
+            "supplierId",
+          );
+        }
+        throw error;
+      }
+      return { id, deleted: true };
+    });
+  }
+
+  function recordSupplierQuotation(
+    actorInput: Actor,
+    input: {
+      supplierId?: unknown;
+      productId?: unknown;
+      unitCode?: unknown;
+      quotedPriceRp?: unknown;
+      quotedAtMs?: unknown;
+      validUntilMs?: unknown;
+      note?: unknown;
+    },
+  ): SupplierQuotationDto {
+    const actor = requireVerifiedActor(actorInput);
+    requireAdmin(actor);
+    ensureSupplierQuotationTables();
+    const supplierId = assertId(input?.supplierId, "supplierId");
+    const productId = assertId(input?.productId, "productId");
+    const unitCode = normalizeIdentityCode(input?.unitCode);
+    const quotedPriceRp = assertPriceRp(input?.quotedPriceRp, "quotedPriceRp");
+    if (
+      typeof input?.quotedAtMs !== "number" ||
+      !Number.isSafeInteger(input.quotedAtMs) ||
+      input.quotedAtMs < 0
+    ) {
+      throw new ValidationError("quotedAtMs wajib epoch ms non-negatif.", "quotedAtMs");
+    }
+    const quotedAtMs = input.quotedAtMs;
+    let validUntilMs: number | null = null;
+    if (input?.validUntilMs !== undefined && input?.validUntilMs !== null) {
+      if (
+        typeof input.validUntilMs !== "number" ||
+        !Number.isSafeInteger(input.validUntilMs) ||
+        input.validUntilMs < quotedAtMs
+      ) {
+        throw new ValidationError(
+          "validUntilMs wajib epoch ms >= quotedAtMs.",
+          "validUntilMs",
+        );
+      }
+      validUntilMs = input.validUntilMs;
+    }
+    const note =
+      input?.note === undefined || input?.note === null || String(input.note).trim() === ""
+        ? null
+        : normalizeText(input.note, "note", MAX_REASON_LENGTH);
+    const recordedAtMs = now();
+
+    return withTransaction(() => {
+      assertActiveActor(actor);
+      const supplier = db
+        .prepare("SELECT id, name FROM suppliers WHERE id = ?")
+        .get(supplierId) as { id: number; name: string } | undefined;
+      if (!supplier) {
+        throw new ValidationError(`Supplier ${supplierId} tidak ditemukan.`, "supplierId");
+      }
+      const product = requireProductRow(productId);
+      const res = db
+        .prepare(
+          `INSERT INTO supplier_quotations
+             (supplier_id, product_id, unit_code, quoted_price_rp, quoted_at_ms,
+              valid_until_ms, note, recorded_by, recorded_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          supplierId,
+          productId,
+          unitCode,
+          quotedPriceRp,
+          quotedAtMs,
+          validUntilMs,
+          note,
+          actor.userId,
+          recordedAtMs,
+        );
+      return {
+        id: Number(res.lastInsertRowid),
+        supplierId,
+        supplierName: String(supplier.name),
+        productId,
+        productSku: String(product.sku),
+        productName: String(product.name),
+        unitCode,
+        quotedPriceRp,
+        quotedAtMs,
+        validUntilMs,
+        note,
+        recordedBy: actor.userId,
+        recordedAtMs,
+        isActualCost: false,
+        costBasis: "QUOTATION",
+      };
+    });
+  }
+
+  function listSupplierQuotationHistory(
+    actorInput: Actor,
+    filter: {
+      supplierId?: unknown;
+      productId?: unknown;
+      unitCode?: unknown;
+      fromMs?: unknown;
+      toMs?: unknown;
+    } = {},
+  ): SupplierQuotationDto[] {
+    const actor = requireVerifiedActor(actorInput);
+    requireAdmin(actor);
+    ensureSupplierQuotationTables();
+    const supplierId =
+      filter.supplierId === undefined || filter.supplierId === null
+        ? null
+        : assertId(filter.supplierId, "supplierId");
+    const productId =
+      filter.productId === undefined || filter.productId === null
+        ? null
+        : assertId(filter.productId, "productId");
+    const unitCode =
+      filter.unitCode === undefined || filter.unitCode === null || String(filter.unitCode).trim() === ""
+        ? null
+        : normalizeIdentityCode(filter.unitCode);
+    const fromMs =
+      filter.fromMs === undefined || filter.fromMs === null
+        ? null
+        : (() => {
+            if (typeof filter.fromMs !== "number" || !Number.isSafeInteger(filter.fromMs) || filter.fromMs < 0) {
+              throw new ValidationError("fromMs wajib epoch ms non-negatif.", "fromMs");
+            }
+            return filter.fromMs;
+          })();
+    const toMs =
+      filter.toMs === undefined || filter.toMs === null
+        ? null
+        : (() => {
+            if (typeof filter.toMs !== "number" || !Number.isSafeInteger(filter.toMs) || filter.toMs < 0) {
+              throw new ValidationError("toMs wajib epoch ms non-negatif.", "toMs");
+            }
+            return filter.toMs;
+          })();
+
+    const rows = db
+      .prepare(
+        `SELECT sq.id, sq.supplier_id, s.name AS supplier_name,
+                sq.product_id, p.sku AS product_sku, p.name AS product_name,
+                sq.unit_code, sq.quoted_price_rp, sq.quoted_at_ms, sq.valid_until_ms,
+                sq.note, sq.recorded_by, sq.recorded_at_ms
+         FROM supplier_quotations sq
+         JOIN suppliers s ON s.id = sq.supplier_id
+         JOIN products p ON p.id = sq.product_id
+         WHERE (? IS NULL OR sq.supplier_id = ?)
+           AND (? IS NULL OR sq.product_id = ?)
+           AND (? IS NULL OR sq.unit_code = ?)
+           AND (? IS NULL OR sq.quoted_at_ms >= ?)
+           AND (? IS NULL OR sq.quoted_at_ms <= ?)
+         ORDER BY sq.quoted_at_ms DESC, sq.id DESC`,
+      )
+      .all(
+        supplierId,
+        supplierId,
+        productId,
+        productId,
+        unitCode,
+        unitCode,
+        fromMs,
+        fromMs,
+        toMs,
+        toMs,
+      ) as Array<{
+      id: number;
+      supplier_id: number;
+      supplier_name: string;
+      product_id: number;
+      product_sku: string;
+      product_name: string;
+      unit_code: string;
+      quoted_price_rp: number;
+      quoted_at_ms: number;
+      valid_until_ms: number | null;
+      note: string | null;
+      recorded_by: number;
+      recorded_at_ms: number;
+    }>;
+
+    return rows.map((row) => ({
+      id: Number(row.id),
+      supplierId: Number(row.supplier_id),
+      supplierName: String(row.supplier_name),
+      productId: Number(row.product_id),
+      productSku: String(row.product_sku),
+      productName: String(row.product_name),
+      unitCode: String(row.unit_code),
+      quotedPriceRp: Number(row.quoted_price_rp),
+      quotedAtMs: Number(row.quoted_at_ms),
+      validUntilMs: row.valid_until_ms === null ? null : Number(row.valid_until_ms),
+      note: row.note === null ? null : String(row.note),
+      recordedBy: Number(row.recorded_by),
+      recordedAtMs: Number(row.recorded_at_ms),
+      isActualCost: false,
+      costBasis: "QUOTATION",
+    }));
+  }
+
+  function compareSupplierQuotations(
+    actorInput: Actor,
+    input: {
+      productId?: unknown;
+      unitCode?: unknown;
+      asOfMs?: unknown;
+      fromMs?: unknown;
+    },
+  ): SupplierQuotationComparisonResult {
+    const actor = requireVerifiedActor(actorInput);
+    requireAdmin(actor);
+    ensureSupplierQuotationTables();
+    const productId = assertId(input?.productId, "productId");
+    const unitCode = normalizeIdentityCode(input?.unitCode);
+    const asOfMs =
+      input?.asOfMs === undefined || input?.asOfMs === null
+        ? now()
+        : (() => {
+            if (typeof input.asOfMs !== "number" || !Number.isSafeInteger(input.asOfMs) || input.asOfMs < 0) {
+              throw new ValidationError("asOfMs wajib epoch ms non-negatif.", "asOfMs");
+            }
+            return input.asOfMs;
+          })();
+    const fromMs =
+      input?.fromMs === undefined || input?.fromMs === null
+        ? null
+        : (() => {
+            if (typeof input.fromMs !== "number" || !Number.isSafeInteger(input.fromMs) || input.fromMs < 0) {
+              throw new ValidationError("fromMs wajib epoch ms non-negatif.", "fromMs");
+            }
+            if (input.fromMs > asOfMs) {
+              throw new ValidationError("fromMs tidak boleh lebih besar dari asOfMs.", "fromMs");
+            }
+            return input.fromMs;
+          })();
+
+    const product = requireProductRow(productId);
+    const rows = db
+      .prepare(
+        `SELECT sq.id, sq.supplier_id, s.name AS supplier_name, sq.unit_code,
+                sq.quoted_price_rp, sq.quoted_at_ms, sq.valid_until_ms
+         FROM supplier_quotations sq
+         JOIN suppliers s ON s.id = sq.supplier_id
+         WHERE sq.product_id = ?
+           AND sq.unit_code = ?
+           AND sq.quoted_at_ms <= ?
+           AND (? IS NULL OR sq.quoted_at_ms >= ?)
+           AND (sq.valid_until_ms IS NULL OR sq.valid_until_ms >= ?)
+         ORDER BY sq.quoted_at_ms DESC, sq.id DESC`,
+      )
+      .all(productId, unitCode, asOfMs, fromMs, fromMs, asOfMs) as Array<{
+      id: number;
+      supplier_id: number;
+      supplier_name: string;
+      unit_code: string;
+      quoted_price_rp: number;
+      quoted_at_ms: number;
+      valid_until_ms: number | null;
+    }>;
+
+    // Ambil penawaran terbaru per supplier pada basis satuan & rentang tanggal yang setara.
+    const latestBySupplier = new Map<number, (typeof rows)[number]>();
+    for (const row of rows) {
+      const sid = Number(row.supplier_id);
+      if (!latestBySupplier.has(sid)) {
+        latestBySupplier.set(sid, row);
+      }
+    }
+    const candidates = Array.from(latestBySupplier.values()).sort(
+      (a, b) => Number(a.quoted_price_rp) - Number(b.quoted_price_rp) || Number(b.quoted_at_ms) - Number(a.quoted_at_ms),
+    );
+    const lowestPrice = candidates.length > 0 ? Number(candidates[0]!.quoted_price_rp) : 0;
+
+    return {
+      productId,
+      productSku: String(product.sku),
+      productName: String(product.name),
+      unitCode,
+      asOfMs,
+      fromMs,
+      isActualCost: false,
+      costBasis: "QUOTATION",
+      quotes: candidates.map((row) => ({
+        quotationId: Number(row.id),
+        supplierId: Number(row.supplier_id),
+        supplierName: String(row.supplier_name),
+        unitCode: String(row.unit_code),
+        quotedPriceRp: Number(row.quoted_price_rp),
+        quotedAtMs: Number(row.quoted_at_ms),
+        validUntilMs: row.valid_until_ms === null ? null : Number(row.valid_until_ms),
+        priceDiffFromLowestRp: Number(row.quoted_price_rp) - lowestPrice,
+        isLowest: Number(row.quoted_price_rp) === lowestPrice,
+      })),
+    };
+  }
+
   return {
     listCategories,
     createCategory,
@@ -2409,6 +2812,10 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
     listSuppliers,
     createSupplier,
     renameSupplier,
+    deleteSupplier,
+    recordSupplierQuotation,
+    listSupplierQuotationHistory,
+    compareSupplierQuotations,
     listProducts,
     getProduct,
     findByBarcode,

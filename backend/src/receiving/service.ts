@@ -227,6 +227,36 @@ export type ReceivingService = {
       cursor?: { committedAtMs?: unknown; receiptId?: unknown };
     },
   ): ReceivingHistoryEntryDto[];
+  listPurchasePriceHistory(
+    actor: SessionUser,
+    options?: {
+      supplierId?: unknown;
+      productId?: unknown;
+      unitCode?: unknown;
+      fromMs?: unknown;
+      toMs?: unknown;
+      limit?: unknown;
+    },
+  ): PurchasePriceHistoryEntryDto[];
+};
+
+export type PurchasePriceHistoryEntryDto = {
+  receiptItemId: number;
+  receiptId: number;
+  receiptKey: string;
+  supplierId: number;
+  supplierName: string;
+  productId: number;
+  sku: string;
+  productName: string;
+  unitCode: "BASE";
+  quantity: number;
+  purchasePriceRp: number | null;
+  costRecorded: boolean;
+  costBasis: "ACTUAL_RECEIPT";
+  receivedBy: number;
+  receivedByUsername: string;
+  committedAtMs: number;
 };
 
 const RECEIPT_HASH_VERSION = "goods-receipt-v1";
@@ -1472,6 +1502,109 @@ export function createReceivingService(
           attachmentCount: Number(attachmentCountRow.total),
         };
       });
+    },
+    listPurchasePriceHistory(actor, options = {}) {
+      assertReceivingReaderRole(actor);
+      ensureCandidateTables();
+      assertActiveReceivingReader(actor);
+      const supplierId =
+        options.supplierId === undefined || options.supplierId === null
+          ? null
+          : assertPositiveInt(options.supplierId, "supplierId");
+      const productId =
+        options.productId === undefined || options.productId === null
+          ? null
+          : assertPositiveInt(options.productId, "productId");
+      const normalizedUnit =
+        options.unitCode === undefined ||
+        options.unitCode === null ||
+        String(options.unitCode).trim() === ""
+          ? null
+          : String(options.unitCode).trim().toUpperCase();
+      const fromMs =
+        options.fromMs === undefined || options.fromMs === null
+          ? null
+          : assertNonNegativeInt(options.fromMs, "fromMs");
+      const toMs =
+        options.toMs === undefined || options.toMs === null
+          ? null
+          : assertNonNegativeInt(options.toMs, "toMs");
+      const limit =
+        options.limit === undefined || options.limit === null
+          ? 100
+          : Math.min(Math.max(1, assertPositiveInt(options.limit, "limit")), 500);
+
+      // Saat ini receipt_items hanya menyimpan satuan dasar ('BASE').
+      // Jangan mencampur satuan lain secara diam-diam.
+      if (normalizedUnit !== null && normalizedUnit !== "BASE") {
+        return [];
+      }
+
+      const rows = db
+        .prepare(
+          `SELECT ri.id AS receipt_item_id, gr.id AS receipt_id, gr.receipt_key,
+                  gr.supplier_id, s.name AS supplier_name,
+                  ri.product_id, p.sku, p.name AS product_name,
+                  ri.quantity, ric.purchase_price_rp,
+                  gr.received_by, u.username AS received_by_username,
+                  gr.committed_at_ms
+           FROM receipt_items ri
+           JOIN goods_receipts gr ON gr.id = ri.receipt_id
+           JOIN suppliers s ON s.id = gr.supplier_id
+           JOIN products p ON p.id = ri.product_id
+           JOIN users u ON u.id = gr.received_by
+           LEFT JOIN receipt_item_costs ric ON ric.receipt_item_id = ri.id
+           WHERE (? IS NULL OR gr.supplier_id = ?)
+             AND (? IS NULL OR ri.product_id = ?)
+             AND (? IS NULL OR gr.committed_at_ms >= ?)
+             AND (? IS NULL OR gr.committed_at_ms <= ?)
+           ORDER BY gr.committed_at_ms DESC, ri.id DESC
+           LIMIT ?`,
+        )
+        .all(
+          supplierId,
+          supplierId,
+          productId,
+          productId,
+          fromMs,
+          fromMs,
+          toMs,
+          toMs,
+          limit,
+        ) as Array<{
+        receipt_item_id: number;
+        receipt_id: number;
+        receipt_key: string;
+        supplier_id: number;
+        supplier_name: string;
+        product_id: number;
+        sku: string;
+        product_name: string;
+        quantity: number;
+        purchase_price_rp: number | null;
+        received_by: number;
+        received_by_username: string;
+        committed_at_ms: number;
+      }>;
+
+      return rows.map((row) => ({
+        receiptItemId: Number(row.receipt_item_id),
+        receiptId: Number(row.receipt_id),
+        receiptKey: String(row.receipt_key),
+        supplierId: Number(row.supplier_id),
+        supplierName: String(row.supplier_name),
+        productId: Number(row.product_id),
+        sku: String(row.sku),
+        productName: String(row.product_name),
+        unitCode: "BASE",
+        quantity: Number(row.quantity),
+        purchasePriceRp: row.purchase_price_rp === null ? null : Number(row.purchase_price_rp),
+        costRecorded: row.purchase_price_rp !== null,
+        costBasis: "ACTUAL_RECEIPT",
+        receivedBy: Number(row.received_by),
+        receivedByUsername: String(row.received_by_username),
+        committedAtMs: Number(row.committed_at_ms),
+      }));
     },
   };
 }

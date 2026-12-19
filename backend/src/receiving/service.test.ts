@@ -694,3 +694,88 @@ test("CodeRabbit PR #82 ronde 2: retry draft yang sudah committed dengan hash v1
     database.cleanup();
   }
 });
+
+test("V2-WP-021 (V2-TASK-057): riwayat harga beli per receipt item, legacy tanpa tebak biaya, filter, & retry idempoten", () => {
+  const { database, db, admin, cashier } = setup();
+  const service = createReceivingService(db, { now: () => FIXED_NOW });
+  try {
+    // Seed supplier kedua (produk 2 'FX-002' sudah dibuat oleh setup)
+    db.prepare("INSERT INTO suppliers (id, name) VALUES (2, 'Supplier Beta')").run();
+
+    // 1. Penerimaan legacy tanpa receipt_item_costs -> costRecorded: false, purchasePriceRp: null
+    const legacy = service.receiveGoods(admin, {
+      receiptKey: "rcv-wp021-legacy",
+      supplierId: 1,
+      supplierRef: "SJ-LEGACY",
+      items: [{ productId: 1, quantity: 3 }],
+    });
+    assert.equal(legacy.duplicate, false);
+
+    // 2. Penerimaan kandidat via draft (supplier 1, product 1, cost 2100)
+    const d1 = service.createReceivingDraft(admin, {
+      supplierId: 1,
+      supplierRef: "SJ-WP021-1",
+      items: [{ productId: 1, actualQuantity: 5, expectedQuantity: 5, purchasePriceRp: 2100 }],
+    });
+    service.submitReceivingDraft(admin, d1.id);
+    service.approveReceivingDraft(admin, d1.id);
+    const c1 = service.commitReceivingDraft(admin, d1.id, { receiptKey: "rcv-wp021-d1" });
+    assert.equal(c1.duplicate, false);
+
+    // Retry identik tidak menggandakan stok maupun histori harga beli
+    const retry = service.commitReceivingDraft(admin, d1.id, { receiptKey: "rcv-wp021-d1" });
+    assert.equal(retry.duplicate, true);
+    assert.equal(retry.receiptId, c1.receiptId);
+
+    // 3. Penerimaan kandidat supplier 2, product 2, cost 4200
+    const d2 = service.createReceivingDraft(admin, {
+      supplierId: 2,
+      supplierRef: "SJ-WP021-2",
+      items: [{ productId: 2, actualQuantity: 4, expectedQuantity: 4, purchasePriceRp: 4200 }],
+    });
+    service.submitReceivingDraft(admin, d2.id);
+    service.approveReceivingDraft(admin, d2.id);
+    service.commitReceivingDraft(admin, d2.id, { receiptKey: "rcv-wp021-d2" });
+
+    // Semua histori untuk product 1 hanya 2 baris (legacy + d1, retry tidak menggandakan)
+    const prod1History = service.listPurchasePriceHistory(admin, { productId: 1 });
+    assert.equal(prod1History.length, 2);
+    const legacyEntry = prod1History.find((row) => row.receiptKey === "rcv-wp021-legacy");
+    const d1Entry = prod1History.find((row) => row.receiptKey === "rcv-wp021-d1");
+    assert.ok(legacyEntry);
+    assert.equal(legacyEntry.costRecorded, false);
+    assert.equal(legacyEntry.purchasePriceRp, null);
+    assert.ok(d1Entry);
+    assert.equal(d1Entry.costRecorded, true);
+    assert.equal(d1Entry.purchasePriceRp, 2100);
+    assert.equal(d1Entry.supplierId, 1);
+    assert.equal(d1Entry.costBasis, "ACTUAL_RECEIPT");
+    assert.equal(d1Entry.unitCode, "BASE");
+
+    // Filter supplierId=2 hanya mengembalikan d2
+    const sup2History = service.listPurchasePriceHistory(admin, { supplierId: 2 });
+    assert.equal(sup2History.length, 1);
+    assert.equal(sup2History[0]!.purchasePriceRp, 4200);
+    assert.equal(sup2History[0]!.productId, 2);
+
+    // Filter unitCode selain BASE tidak mencampur satuan -> []
+    assert.deepEqual(service.listPurchasePriceHistory(admin, { unitCode: "BOX" }), []);
+
+    // Filter waktu mengecualikan baris di luar rentang
+    assert.equal(
+      service.listPurchasePriceHistory(admin, { fromMs: FIXED_NOW + 1_000_000 }).length,
+      0,
+    );
+
+    // NEG-01: penghapusan supplier yang dirujuk goods_receipts gagal FK
+    assert.throws(() => {
+      db.prepare("DELETE FROM suppliers WHERE id = 1").run();
+    }, /FOREIGN KEY constraint failed/);
+
+    // Non-admin ditolak
+    assert.throws(() => service.listPurchasePriceHistory(cashier, {}), /ADMIN/i);
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
