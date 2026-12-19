@@ -33,6 +33,7 @@ import {
 import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { MoneyText } from "../components/MoneyText";
+import { PricingCandidatePanel } from "../components/PricingCandidatePanel";
 import { StatusMessage, type StatusTone } from "../components/StatusMessage";
 import { DEMO_LOW_STOCK_THRESHOLD, StockBadge } from "../components/StockBadge";
 import { buildPriceTags, buildPriceTagsPdfBlob } from "../domain/priceTags";
@@ -52,7 +53,7 @@ interface ProductsPageProps {
 }
 
 type Status = { tone: StatusTone; text: string };
-type MasterTab = "product" | "category" | "supplier" | "tags";
+type MasterTab = "product" | "category" | "supplier" | "tags" | "pricing";
 
 type EditState = {
   product: CatalogProduct;
@@ -166,6 +167,7 @@ export function ProductsPage({
   const [pageSize, setPageSize] = useState<number>(25);
 
   const [masterTab, setMasterTab] = useState<MasterTab>("product");
+  const [showCandidatePricing, setShowCandidatePricing] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [busyProductId, setBusyProductId] = useState<number | null>(null);
@@ -1278,6 +1280,9 @@ export function ProductsPage({
   const showCategorySection = view === "all" || (isMasterView && masterTab === "category");
   const showSupplierSection = view === "all" || (isMasterView && masterTab === "supplier");
   const showTagSection = view === "all" || (isMasterView && masterTab === "tags");
+  const showPricingSection =
+    (isMasterView && masterTab === "pricing") ||
+    ((isCatalogView || view === "all") && showCandidatePricing);
 
   function renderSaleIdentitySection(targetProduct: CatalogProduct, readOnly: boolean) {
     const listAvailable = typeof dataSource.listSaleIdentities === "function";
@@ -1920,12 +1925,22 @@ export function ProductsPage({
           </p>
         </div>
 
-        {isCatalogView && !isReadOnly && onNavigateToCreate && (
-          <div className="admin-header__actions">
-            <Button type="button" variant="primary" onClick={onNavigateToCreate}>
-              <IconPlus size={18} />
-              <span>Tambah Barang</span>
+        {(isCatalogView || view === "all") && (
+          <div className="admin-header__actions" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setShowCandidatePricing((prev) => !prev)}
+            >
+              <IconTag size={18} />
+              <span>{showCandidatePricing ? "Tutup Harga & Diskon (Kandidat)" : "Harga & Diskon (Kandidat)"}</span>
             </Button>
+            {isCatalogView && !isReadOnly && onNavigateToCreate && (
+              <Button type="button" variant="primary" onClick={onNavigateToCreate}>
+                <IconPlus size={18} />
+                <span>Tambah Barang</span>
+              </Button>
+            )}
           </div>
         )}
       </header>
@@ -1996,6 +2011,16 @@ export function ProductsPage({
               >
                 <IconTag size={18} />
                 <span>Tag Harga</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={masterTab === "pricing"}
+                className={masterTab === "pricing" ? "admin-tab admin-tab--active" : "admin-tab"}
+                onClick={() => setMasterTab("pricing")}
+              >
+                <IconTag size={18} />
+                <span>Harga &amp; Diskon (Kandidat)</span>
               </button>
             </div>
           )}
@@ -2513,6 +2538,18 @@ export function ProductsPage({
               );
             })()}
         </>
+      )}
+
+      {showPricingSection && (
+        <PricingCandidatePanel
+          dataSource={dataSource}
+          products={productCollection ?? products ?? []}
+          isReadOnly={isReadOnly}
+          onSessionExpired={onSessionExpired}
+          onReloadProducts={() => {
+            setReloadKey((value) => value + 1);
+          }}
+        />
       )}
 
       {/* =====================================================================

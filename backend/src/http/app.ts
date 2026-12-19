@@ -501,6 +501,83 @@ function createCatalogRoutes(catalog: CatalogService): Route[] {
         };
       },
     },
+    {
+      method: "POST",
+      pattern: /^\/pricing\/simulate$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => ({ data: catalog.simulateMarkupVsMargin(actorOf(ctx), asObject(ctx.body)) }),
+    },
+    {
+      method: "GET",
+      pattern: /^\/pricing\/tax-treatments$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => ({ data: catalog.listTaxTreatments(actorOf(ctx)) }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/pricing\/tax-treatments$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => ({
+        status: 201,
+        data: catalog.configureTaxTreatment(actorOf(ctx), asObject(ctx.body)),
+      }),
+    },
+    {
+      method: "GET",
+      pattern: /^\/pricing\/proposals$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => {
+        const rawProductId = ctx.searchParams.get("productId");
+        const productId = rawProductId !== null && rawProductId.trim().length > 0 ? Number(rawProductId) : undefined;
+        return { data: catalog.listPriceProposals(actorOf(ctx), productId) };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/pricing\/proposals$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => ({
+        status: 201,
+        data: catalog.createPriceProposal(actorOf(ctx), asObject(ctx.body)),
+      }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/pricing\/proposals\/(?<id>\d+)\/approve$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => ({
+        data: catalog.approvePriceProposal(actorOf(ctx), Number(ctx.params.id), asObject(ctx.body)),
+      }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/pricing\/proposals\/(?<id>\d+)\/reject$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => ({
+        data: catalog.rejectPriceProposal(actorOf(ctx), Number(ctx.params.id), asObject(ctx.body)),
+      }),
+    },
+    {
+      method: "GET",
+      pattern: /^\/pricing\/discount-rules$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => ({ data: catalog.listDiscountRules(actorOf(ctx)) }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/pricing\/discount-rules$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => ({
+        status: 201,
+        data: catalog.configureDiscountRule(actorOf(ctx), asObject(ctx.body)),
+      }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/pricing\/discount-rules\/evaluate$/,
+      roles: ["ADMIN", "CASHIER"],
+      handler: (ctx) => ({ data: catalog.evaluateCheckoutDiscounts(actorOf(ctx), asObject(ctx.body)) }),
+    },
   ];
 }
 

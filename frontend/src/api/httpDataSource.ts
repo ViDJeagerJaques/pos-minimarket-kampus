@@ -19,6 +19,9 @@ import type {
   CatalogQuery,
   CategorySummary,
   CheckoutPaymentMethod,
+  ConfigureDiscountRuleInput,
+  ConfigureTaxTreatmentInput,
+  CreatePriceProposalInput,
   DailyReport,
   DailyReportFilter,
   DailySaleRow,
@@ -29,12 +32,17 @@ import type {
   CommitCheckoutResult,
   CreateAccountInput,
   CreateProductInput,
+  DiscountEvaluationResult,
+  DiscountRuleDto,
+  EvaluateCheckoutDiscountsInput,
   LoginResult,
+  MarkupMarginSimulationResult,
   PaymentReport,
   PosDataSource,
   PrepareCheckoutInput,
   PrepareCheckoutResult,
   PendingQrisVerification,
+  PriceProposalDto,
   PrintResult,
   ProductSummary,
   ProductStockReport,
@@ -45,6 +53,8 @@ import type {
   ReceiveGoodsInput,
   Role,
   SessionUser,
+  SimulateMarkupMarginInput,
+  TaxTreatmentDto,
   VerifiedQrisVerification,
   ShiftSummary,
   ShiftClosePreview,
@@ -1499,5 +1509,98 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     receiveGoods,
     getDailyReport,
     getStockReport,
+    async simulateMarkupVsMargin(input: SimulateMarkupMarginInput): Promise<MarkupMarginSimulationResult> {
+      const data = await request("POST", "/pricing/simulate", input, requireToken());
+      if (
+        !isRecord(data) ||
+        !isPositiveInt(data.costRp) ||
+        !isPositiveInt(data.sellingPriceRp) ||
+        typeof data.diffRp !== "number" ||
+        typeof data.markupBps !== "number" ||
+        typeof data.marginBps !== "number" ||
+        typeof data.markupPct !== "number" ||
+        typeof data.marginPct !== "number" ||
+        data.persisted !== false
+      ) {
+        throw invalidResponse("Hasil simulasi margin/markup tidak valid.");
+      }
+      return data as unknown as MarkupMarginSimulationResult;
+    },
+    async listTaxTreatments(): Promise<TaxTreatmentDto[]> {
+      const data = await request("GET", "/pricing/tax-treatments", undefined, requireToken());
+      if (!Array.isArray(data)) throw invalidResponse("Daftar perlakuan pajak tidak valid.");
+      return data as TaxTreatmentDto[];
+    },
+    async configureTaxTreatment(input: ConfigureTaxTreatmentInput): Promise<TaxTreatmentDto> {
+      const data = await request("POST", "/pricing/tax-treatments", input, requireToken());
+      if (!isRecord(data) || !isPositiveInt(data.id)) {
+        throw invalidResponse("Respons perlakuan pajak tidak valid.");
+      }
+      return data as unknown as TaxTreatmentDto;
+    },
+    async listPriceProposals(productId?: number): Promise<PriceProposalDto[]> {
+      const qs = productId !== undefined ? `?productId=${encodeURIComponent(String(productId))}` : "";
+      const data = await request("GET", `/pricing/proposals${qs}`, undefined, requireToken());
+      if (!Array.isArray(data)) throw invalidResponse("Daftar usulan harga tidak valid.");
+      return data as PriceProposalDto[];
+    },
+    async createPriceProposal(input: CreatePriceProposalInput): Promise<PriceProposalDto> {
+      const data = await request("POST", "/pricing/proposals", input, requireToken());
+      if (!isRecord(data) || !isPositiveInt(data.id)) {
+        throw invalidResponse("Respons usulan harga tidak valid.");
+      }
+      return data as unknown as PriceProposalDto;
+    },
+    async approvePriceProposal(proposalId: number, reviewReason: string): Promise<PriceProposalDto> {
+      const data = await request(
+        "POST",
+        `/pricing/proposals/${encodeURIComponent(String(proposalId))}/approve`,
+        { reviewReason },
+        requireToken(),
+      );
+      if (!isRecord(data) || !isPositiveInt(data.id)) {
+        throw invalidResponse("Respons persetujuan harga tidak valid.");
+      }
+      return data as unknown as PriceProposalDto;
+    },
+    async rejectPriceProposal(proposalId: number, reviewReason: string): Promise<PriceProposalDto> {
+      const data = await request(
+        "POST",
+        `/pricing/proposals/${encodeURIComponent(String(proposalId))}/reject`,
+        { reviewReason },
+        requireToken(),
+      );
+      if (!isRecord(data) || !isPositiveInt(data.id)) {
+        throw invalidResponse("Respons penolakan harga tidak valid.");
+      }
+      return data as unknown as PriceProposalDto;
+    },
+    async listDiscountRules(): Promise<DiscountRuleDto[]> {
+      const data = await request("GET", "/pricing/discount-rules", undefined, requireToken());
+      if (!Array.isArray(data)) throw invalidResponse("Daftar aturan diskon tidak valid.");
+      return data as DiscountRuleDto[];
+    },
+    async configureDiscountRule(input: ConfigureDiscountRuleInput): Promise<DiscountRuleDto> {
+      const data = await request("POST", "/pricing/discount-rules", input, requireToken());
+      if (!isRecord(data) || !isPositiveInt(data.id)) {
+        throw invalidResponse("Respons aturan diskon tidak valid.");
+      }
+      return data as unknown as DiscountRuleDto;
+    },
+    async evaluateCheckoutDiscounts(
+      input: EvaluateCheckoutDiscountsInput,
+    ): Promise<DiscountEvaluationResult> {
+      const data = await request("POST", "/pricing/discount-rules/evaluate", input, requireToken());
+      if (
+        !isRecord(data) ||
+        !isNonNegativeInt(data.subtotalRp) ||
+        !isNonNegativeInt(data.totalDiscountRp) ||
+        !isNonNegativeInt(data.finalTotalRp) ||
+        !Array.isArray(data.appliedCodes)
+      ) {
+        throw invalidResponse("Hasil evaluasi diskon tidak valid.");
+      }
+      return data as unknown as DiscountEvaluationResult;
+    },
   };
 }

@@ -2276,6 +2276,47 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
     });
   }
 
+  function listDiscountRules(actorInput: Actor): DiscountRuleDto[] {
+    const actor = requireVerifiedActor(actorInput);
+    requireAdmin(actor);
+    ensurePricingCandidateTables();
+    const rows = db
+      .prepare(
+        `SELECT id, code, name, kind, value, max_discount_rp, min_subtotal_rp,
+                stackable, allowed_roles_json, active, created_by, created_at_ms
+         FROM pricing_discount_rules
+         ORDER BY id DESC`,
+      )
+      .all() as Array<{
+      id: number;
+      code: string;
+      name: string;
+      kind: DiscountRuleKind;
+      value: number;
+      max_discount_rp: number | null;
+      min_subtotal_rp: number | null;
+      stackable: number;
+      allowed_roles_json: string;
+      active: number;
+      created_by: number;
+      created_at_ms: number;
+    }>;
+    return rows.map((row) => ({
+      id: Number(row.id),
+      code: String(row.code),
+      name: String(row.name),
+      kind: row.kind,
+      value: Number(row.value),
+      maxDiscountRp: row.max_discount_rp === null ? null : Number(row.max_discount_rp),
+      minSubtotalRp: row.min_subtotal_rp === null ? null : Number(row.min_subtotal_rp),
+      stackable: Number(row.stackable) === 1,
+      allowedRoles: JSON.parse(String(row.allowed_roles_json)) as Array<"ADMIN" | "CASHIER">,
+      active: Number(row.active) === 1,
+      createdBy: Number(row.created_by),
+      createdAtMs: Number(row.created_at_ms),
+    }));
+  }
+
   function evaluateCheckoutDiscounts(
     actorInput: Actor,
     input: { subtotalRp?: unknown; ruleCodes?: unknown; allowInactiveCandidate?: boolean },
@@ -2395,6 +2436,7 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
     rejectPriceProposal,
     listPriceProposals,
     configureDiscountRule,
+    listDiscountRules,
     evaluateCheckoutDiscounts,
   };
 }

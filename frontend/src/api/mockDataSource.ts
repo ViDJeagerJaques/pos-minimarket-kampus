@@ -28,19 +28,29 @@ import type {
   CheckoutStatusResult,
   CommitCheckoutInput,
   CommitCheckoutResult,
+  ConfigureDiscountRuleInput,
+  ConfigureTaxTreatmentInput,
   CreateAccountInput,
+  CreatePriceProposalInput,
   CreateProductInput,
   DailyReport,
+  DiscountEvaluationResult,
+  DiscountRuleDto,
+  EvaluateCheckoutDiscountsInput,
   LoginResult,
+  MarkupMarginSimulationResult,
   PaymentReport,
   PosDataSource,
   PrepareCheckoutInput,
   PrepareCheckoutResult,
+  PriceProposalDto,
   ProductSummary,
   SessionUser,
   ShiftSummary,
+  SimulateMarkupMarginInput,
   StockReport,
   SupplierSummary,
+  TaxTreatmentDto,
   UpdateProductInput,
 } from "./types";
 
@@ -96,6 +106,23 @@ export function createMockDataSource(options: { latencyMs?: number } = {}): PosD
   const latencyMs = options.latencyMs ?? 0;
   const callLog: CallLogEntry[] = [];
   let currentUser: SessionUser | null = null;
+  const taxTreatments: TaxTreatmentDto[] = [];
+  const priceProposals: PriceProposalDto[] = [];
+  const discountRules: DiscountRuleDto[] = [];
+  const demoPriceOverrides = new Map<number, number>();
+  let nextTaxId = 1;
+  let nextProposalId = 1;
+  let nextDiscountRuleId = 1;
+
+  function requireMockAdmin(): SessionUser {
+    if (!currentUser) {
+      throw new ApiError(401, "AUTH_REQUIRED", "Sesi tidak aktif.");
+    }
+    if (currentUser.role !== "ADMIN") {
+      throw new ApiError(403, "FORBIDDEN", "Operasi ini khusus ADMIN.");
+    }
+    return currentUser;
+  }
 
   const delay = () =>
     latencyMs > 0 ? new Promise<void>((resolve) => setTimeout(resolve, latencyMs)) : Promise.resolve();
@@ -530,6 +557,220 @@ export function createMockDataSource(options: { latencyMs?: number } = {}): PosD
           },
         ],
       };
+    },
+    async simulateMarkupVsMargin(input: SimulateMarkupMarginInput): Promise<MarkupMarginSimulationResult> {
+      requireMockAdmin();
+      if (!Number.isSafeInteger(input.costRp) || input.costRp <= 0) {
+        throw new ApiError(400, "VALIDATION_ERROR", "costRp wajib bilangan bulat positif.");
+      }
+      if (!Number.isSafeInteger(input.sellingPriceRp) || input.sellingPriceRp <= 0) {
+        throw new ApiError(400, "VALIDATION_ERROR", "sellingPriceRp wajib bilangan bulat positif.");
+      }
+      const diffRp = input.sellingPriceRp - input.costRp;
+      return {
+        costRp: input.costRp,
+        sellingPriceRp: input.sellingPriceRp,
+        diffRp,
+        markupBps: Math.round((diffRp * 10000) / input.costRp),
+        marginBps: Math.round((diffRp * 10000) / input.sellingPriceRp),
+        markupPct: Number(((diffRp * 100) / input.costRp).toFixed(2)),
+        marginPct: Number(((diffRp * 100) / input.sellingPriceRp).toFixed(2)),
+        persisted: false,
+      };
+    },
+    async listTaxTreatments(): Promise<TaxTreatmentDto[]> {
+      requireMockAdmin();
+      return [...taxTreatments];
+    },
+    async configureTaxTreatment(input: ConfigureTaxTreatmentInput): Promise<TaxTreatmentDto> {
+      const actor = requireMockAdmin();
+      const code = input.code.trim().toUpperCase();
+      if (!code) throw new ApiError(400, "VALIDATION_ERROR", "Kode perlakuan pajak wajib diisi.");
+      if (input.taxMode === "NONE" && input.rateBps !== 0) {
+        throw new ApiError(400, "VALIDATION_ERROR", "taxMode NONE wajib memiliki rateBps = 0.");
+      }
+      if (!Number.isSafeInteger(input.rateBps) || input.rateBps < 0 || input.rateBps > 10000) {
+        throw new ApiError(400, "VALIDATION_ERROR", "rateBps wajib bilangan bulat 0-10000.");
+      }
+      if (taxTreatments.some((t) => t.code === code && t.version === input.version)) {
+        throw new ApiError(409, "DUPLICATE_SKU", `Perlakuan pajak ${code} versi ${input.version} sudah ada.`);
+      }
+      const created: TaxTreatmentDto = {
+        id: nextTaxId++,
+        code,
+        name: input.name.trim(),
+        taxMode: input.taxMode,
+        rateBps: input.rateBps,
+        roundingPolicy: input.roundingPolicy,
+        version: input.version,
+        effectiveAtMs: input.effectiveAtMs,
+        active: input.active,
+        createdBy: actor.userId,
+        createdAtMs: Date.now(),
+      };
+      taxTreatments.unshift(created);
+      return created;
+    },
+    async listPriceProposals(productId?: number): Promise<PriceProposalDto[]> {
+      requireMockAdmin();
+      return productId === undefined
+        ? [...priceProposals]
+        : priceProposals.filter((p) => p.productId === productId);
+    },
+    async createPriceProposal(input: CreatePriceProposalInput): Promise<PriceProposalDto> {
+      const actor = requireMockAdmin();
+      const product = DEMO_PRODUCTS.find((p) => p.id === input.productId);
+      if (!product) throw new ApiError(404, "NOT_FOUND", `Produk ${input.productId} tidak ditemukan.`);
+      const currentPrice = demoPriceOverrides.get(product.id) ?? product.priceRp;
+      if (currentPrice !== input.expectedCurrentPriceRp) {
+        throw new ApiError(
+          409,
+          "VALIDATION_ERROR",
+          `Harga saat ini (${currentPrice}) sudah berubah dari ${input.expectedCurrentPriceRp}; muat ulang dan pertahankan draft usulan.`,
+        );
+      }
+      if (input.mode === "MARGIN" && input.rateBps >= 10000) {
+        throw new ApiError(400, "VALIDATION_ERROR", "Margin harus kurang dari 100% (< 10000 bps).");
+      }
+      const tax = input.taxTreatmentId !== null ? taxTreatments.find((t) => t.id === input.taxTreatmentId) : null;
+      const base =
+        input.mode === "MARKUP"
+          ? (input.costBasisRp * (10000 + input.rateBps)) / 10000
+          : (input.costBasisRp * 10000) / (10000 - input.rateBps);
+      const withTax = tax && tax.taxMode === "EXCLUDED" ? (base * (10000 + tax.rateBps)) / 10000 : base;
+      const step = Math.max(1, input.roundingStepRp);
+      const proposedPriceRp =
+        input.roundingPolicy === "FLOOR"
+          ? Math.floor(withTax / step) * step
+          : input.roundingPolicy === "CEIL"
+            ? Math.ceil(withTax / step) * step
+            : Math.round(withTax / step) * step;
+      const created: PriceProposalDto = {
+        id: nextProposalId++,
+        productId: product.id,
+        beforePriceRp: currentPrice,
+        costBasisRp: input.costBasisRp,
+        taxTreatmentId: input.taxTreatmentId,
+        mode: input.mode,
+        rateBps: input.rateBps,
+        roundingPolicy: input.roundingPolicy,
+        roundingStepRp: step,
+        proposedPriceRp,
+        reason: input.reason.trim(),
+        status: "PENDING",
+        proposedBy: actor.userId,
+        proposedAtMs: Date.now(),
+        reviewedBy: null,
+        reviewedAtMs: null,
+        reviewReason: null,
+      };
+      priceProposals.unshift(created);
+      return created;
+    },
+    async approvePriceProposal(proposalId: number, reviewReason: string): Promise<PriceProposalDto> {
+      const actor = requireMockAdmin();
+      const proposal = priceProposals.find((p) => p.id === proposalId);
+      if (!proposal) throw new ApiError(404, "NOT_FOUND", `Usulan harga ${proposalId} tidak ditemukan.`);
+      if (proposal.status !== "PENDING") {
+        throw new ApiError(409, "VALIDATION_ERROR", `Usulan harga ${proposalId} sudah berstatus ${proposal.status}.`);
+      }
+      const product = DEMO_PRODUCTS.find((p) => p.id === proposal.productId);
+      if (!product) throw new ApiError(404, "NOT_FOUND", "Produk tidak ditemukan.");
+      const currentPrice = demoPriceOverrides.get(product.id) ?? product.priceRp;
+      if (currentPrice !== proposal.beforePriceRp) {
+        throw new ApiError(409, "VALIDATION_ERROR", "Harga produk telah berubah sejak usulan dibuat; ajukan usulan baru.");
+      }
+      if (!reviewReason.trim()) throw new ApiError(400, "VALIDATION_ERROR", "Alasan persetujuan wajib diisi.");
+      demoPriceOverrides.set(product.id, proposal.proposedPriceRp);
+      proposal.status = "APPROVED";
+      proposal.reviewedBy = actor.userId;
+      proposal.reviewedAtMs = Date.now();
+      proposal.reviewReason = reviewReason.trim();
+      return { ...proposal };
+    },
+    async rejectPriceProposal(proposalId: number, reviewReason: string): Promise<PriceProposalDto> {
+      const actor = requireMockAdmin();
+      const proposal = priceProposals.find((p) => p.id === proposalId);
+      if (!proposal) throw new ApiError(404, "NOT_FOUND", `Usulan harga ${proposalId} tidak ditemukan.`);
+      if (proposal.status !== "PENDING") {
+        throw new ApiError(409, "VALIDATION_ERROR", `Usulan harga ${proposalId} sudah berstatus ${proposal.status}.`);
+      }
+      if (!reviewReason.trim()) throw new ApiError(400, "VALIDATION_ERROR", "Alasan penolakan wajib diisi.");
+      proposal.status = "REJECTED";
+      proposal.reviewedBy = actor.userId;
+      proposal.reviewedAtMs = Date.now();
+      proposal.reviewReason = reviewReason.trim();
+      return { ...proposal };
+    },
+    async listDiscountRules(): Promise<DiscountRuleDto[]> {
+      requireMockAdmin();
+      return [...discountRules];
+    },
+    async configureDiscountRule(input: ConfigureDiscountRuleInput): Promise<DiscountRuleDto> {
+      const actor = requireMockAdmin();
+      const code = input.code.trim().toUpperCase();
+      if (!code) throw new ApiError(400, "VALIDATION_ERROR", "Kode diskon wajib diisi.");
+      if (discountRules.some((r) => r.code === code)) {
+        throw new ApiError(409, "DUPLICATE_SKU", `Aturan diskon ${code} sudah ada.`);
+      }
+      const created: DiscountRuleDto = {
+        id: nextDiscountRuleId++,
+        code,
+        name: input.name.trim(),
+        kind: input.kind,
+        value: input.value,
+        maxDiscountRp: input.maxDiscountRp,
+        minSubtotalRp: input.minSubtotalRp,
+        stackable: input.stackable,
+        allowedRoles: [...input.allowedRoles],
+        active: input.active,
+        createdBy: actor.userId,
+        createdAtMs: Date.now(),
+      };
+      discountRules.unshift(created);
+      return created;
+    },
+    async evaluateCheckoutDiscounts(
+      input: EvaluateCheckoutDiscountsInput,
+    ): Promise<DiscountEvaluationResult> {
+      const actor = currentUser;
+      if (!actor) throw new ApiError(401, "AUTH_REQUIRED", "Sesi tidak aktif.");
+      const seen = new Set<string>();
+      let totalDiscountRp = 0;
+      let nonStackableCount = 0;
+      const appliedCodes: string[] = [];
+      for (const raw of input.ruleCodes) {
+        const code = raw.trim().toUpperCase();
+        if (seen.has(code)) throw new ApiError(400, "VALIDATION_ERROR", `Aturan diskon "${code}" duplikat tidak diizinkan.`);
+        seen.add(code);
+        const rule = discountRules.find((r) => r.code === code);
+        if (!rule) throw new ApiError(404, "NOT_FOUND", `Aturan diskon "${code}" tidak ditemukan.`);
+        if (!rule.active && input.allowInactiveCandidate !== true) {
+          throw new ApiError(400, "VALIDATION_ERROR", `Aturan diskon "${code}" belum aktif.`);
+        }
+        if (actor.role !== "ADMIN" && actor.role !== "CASHIER") {
+          throw new ApiError(403, "FORBIDDEN", `Role ${actor.role} tidak berizin memakai diskon "${code}".`);
+        }
+        if (!rule.allowedRoles.includes(actor.role)) {
+          throw new ApiError(403, "FORBIDDEN", `Role ${actor.role} tidak berizin memakai diskon "${code}".`);
+        }
+        if (rule.minSubtotalRp !== null && input.subtotalRp < rule.minSubtotalRp) {
+          throw new ApiError(400, "VALIDATION_ERROR", `Subtotal ${input.subtotalRp} kurang dari minimum ${rule.minSubtotalRp}.`);
+        }
+        if (!rule.stackable) nonStackableCount += 1;
+        if (nonStackableCount > 0 && input.ruleCodes.length > 1) {
+          throw new ApiError(400, "VALIDATION_ERROR", `Diskon "${code}" tidak dapat ditumpuk dengan diskon lain.`);
+        }
+        let d = rule.kind === "NOMINAL" ? rule.value : Math.floor((input.subtotalRp * rule.value) / 10000);
+        if (rule.maxDiscountRp !== null && d > rule.maxDiscountRp) d = rule.maxDiscountRp;
+        totalDiscountRp += d;
+        appliedCodes.push(rule.code);
+      }
+      const finalTotalRp = input.subtotalRp - totalDiscountRp;
+      if (finalTotalRp < 0) {
+        throw new ApiError(400, "VALIDATION_ERROR", `Total setelah diskon tidak boleh negatif (${finalTotalRp}).`);
+      }
+      return { subtotalRp: input.subtotalRp, totalDiscountRp, finalTotalRp, appliedCodes };
     },
   };
 }
