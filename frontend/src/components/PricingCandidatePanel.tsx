@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "../api/errors";
 import type {
   CatalogProduct,
@@ -10,6 +10,7 @@ import type {
   PriceProposalDto,
   PricingFormulaMode,
   PricingRoundingPolicy,
+  Role,
   TaxTreatmentDto,
   TaxTreatmentMode,
 } from "../api/types";
@@ -21,6 +22,7 @@ export interface PricingCandidatePanelProps {
   dataSource: PosDataSource;
   products: CatalogProduct[];
   isReadOnly: boolean;
+  currentRole?: Role;
   onSessionExpired: () => void;
   onReloadProducts: () => Promise<void> | void;
 }
@@ -35,10 +37,15 @@ export function PricingCandidatePanel({
   dataSource,
   products,
   isReadOnly,
+  currentRole,
   onSessionExpired,
   onReloadProducts,
 }: PricingCandidatePanelProps) {
+  const effectiveRole: Role = currentRole ?? (isReadOnly ? "STOCK_CREW" : "ADMIN");
+  const canAdminManage = effectiveRole === "ADMIN" && !isReadOnly;
+  const canEvaluateDiscounts = effectiveRole === "ADMIN" || effectiveRole === "CASHIER";
   const baseId = useId();
+  const loadGenRef = useRef(0);
   const [loading, setLoading] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -114,6 +121,11 @@ export function PricingCandidatePanel({
   );
 
   const loadCandidateData = useCallback(async () => {
+    const gen = ++loadGenRef.current;
+    if (!canAdminManage) {
+      setLoading(false);
+      return;
+    }
     if (
       typeof dataSource.listTaxTreatments !== "function" &&
       typeof dataSource.listPriceProposals !== "function" &&
@@ -135,15 +147,19 @@ export function PricingCandidatePanel({
           ? dataSource.listDiscountRules()
           : Promise.resolve([]),
       ]);
+      if (loadGenRef.current !== gen) return;
       setTaxTreatments(taxes);
       setProposals(propsList);
       setDiscountRules(rules);
     } catch (error) {
+      if (loadGenRef.current !== gen) return;
       handleApiError(error, "Gagal memuat data kandidat harga dan diskon.");
     } finally {
-      setLoading(false);
+      if (loadGenRef.current === gen) {
+        setLoading(false);
+      }
     }
-  }, [dataSource, handleApiError]);
+  }, [canAdminManage, dataSource, handleApiError]);
 
   useEffect(() => {
     void loadCandidateData();
@@ -153,6 +169,7 @@ export function PricingCandidatePanel({
 
   async function handleSimulate(event: FormEvent) {
     event.preventDefault();
+    if (!canAdminManage) return;
     setErrorMsg(null);
     setSuccessMsg(null);
     if (typeof dataSource.simulateMarkupVsMargin !== "function") {
@@ -178,7 +195,7 @@ export function PricingCandidatePanel({
 
   async function handleConfigureTax(event: FormEvent) {
     event.preventDefault();
-    if (isReadOnly) return;
+    if (!canAdminManage) return;
     setErrorMsg(null);
     setSuccessMsg(null);
     if (typeof dataSource.configureTaxTreatment !== "function") {
@@ -208,6 +225,7 @@ export function PricingCandidatePanel({
         effectiveAtMs,
         active: taxActive,
       });
+      loadGenRef.current += 1;
       setTaxTreatments((prev) => [created, ...prev]);
       setTaxCode("");
       setTaxName("");
@@ -222,7 +240,7 @@ export function PricingCandidatePanel({
 
   async function handleCreateProposal(event: FormEvent) {
     event.preventDefault();
-    if (isReadOnly) return;
+    if (!canAdminManage) return;
     setErrorMsg(null);
     setSuccessMsg(null);
     setPropConflict(null);
@@ -254,6 +272,7 @@ export function PricingCandidatePanel({
         roundingStepRp,
         reason: propReason,
       });
+      loadGenRef.current += 1;
       setProposals((prev) => [created, ...prev]);
       setSuccessMsg(
         `Usulan #${created.id} dibuat (${formatRupiah(created.beforePriceRp)} -> ${formatRupiah(created.proposedPriceRp)}). Harga aktif belum berubah sebelum persetujuan.`,
@@ -270,7 +289,7 @@ export function PricingCandidatePanel({
   }
 
   async function handleApproveProposal(proposal: PriceProposalDto) {
-    if (isReadOnly) return;
+    if (!canAdminManage) return;
     setErrorMsg(null);
     setSuccessMsg(null);
     setPropConflict(null);
@@ -286,6 +305,7 @@ export function PricingCandidatePanel({
     setBusyAction(`approve-${proposal.id}`);
     try {
       const updated = await dataSource.approvePriceProposal(proposal.id, reason);
+      loadGenRef.current += 1;
       setProposals((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
       await onReloadProducts();
       setSuccessMsg(
@@ -303,7 +323,7 @@ export function PricingCandidatePanel({
   }
 
   async function handleRejectProposal(proposal: PriceProposalDto) {
-    if (isReadOnly) return;
+    if (!canAdminManage) return;
     setErrorMsg(null);
     setSuccessMsg(null);
     if (typeof dataSource.rejectPriceProposal !== "function") {
@@ -318,6 +338,7 @@ export function PricingCandidatePanel({
     setBusyAction(`reject-${proposal.id}`);
     try {
       const updated = await dataSource.rejectPriceProposal(proposal.id, reason);
+      loadGenRef.current += 1;
       setProposals((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
       setSuccessMsg(`Usulan #${updated.id} ditolak; harga efektif tetap.`);
     } catch (error) {
@@ -329,7 +350,7 @@ export function PricingCandidatePanel({
 
   async function handleConfigureDiscount(event: FormEvent) {
     event.preventDefault();
-    if (isReadOnly) return;
+    if (!canAdminManage) return;
     setErrorMsg(null);
     setSuccessMsg(null);
     if (typeof dataSource.configureDiscountRule !== "function") {
@@ -356,6 +377,7 @@ export function PricingCandidatePanel({
         allowedRoles,
         active: discActive,
       });
+      loadGenRef.current += 1;
       setDiscountRules((prev) => [created, ...prev]);
       setDiscCode("");
       setDiscName("");
@@ -372,6 +394,7 @@ export function PricingCandidatePanel({
 
   async function handleEvaluateDiscounts(event: FormEvent) {
     event.preventDefault();
+    if (!canEvaluateDiscounts) return;
     setErrorMsg(null);
     setSuccessMsg(null);
     if (typeof dataSource.evaluateCheckoutDiscounts !== "function") {
@@ -409,14 +432,16 @@ export function PricingCandidatePanel({
               Menu harga lama tetap berjalan untuk produk tanpa aturan baru.
             </p>
           </div>
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={loading || busyAction !== null}
-            onClick={() => void loadCandidateData()}
-          >
-            Muat ulang kandidat
-          </Button>
+          {canAdminManage && (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={loading || busyAction !== null}
+              onClick={() => void loadCandidateData()}
+            >
+              Muat ulang kandidat
+            </Button>
+          )}
         </div>
 
         <StatusMessage
@@ -446,7 +471,8 @@ export function PricingCandidatePanel({
       </div>
 
       {/* 1. Simulasi Markup vs Margin (V2-TASK-044) */}
-      <div className="admin-card">
+      {canAdminManage && (
+        <div className="admin-card">
         <h3 className="admin-card__title">1. Simulasi Markup vs Margin (Preview Non-Persisten)</h3>
         <form onSubmit={handleSimulate} noValidate className="search__row" style={{ alignItems: "flex-end", marginTop: "8px" }}>
           <div>
@@ -491,10 +517,12 @@ export function PricingCandidatePanel({
             </p>
           </div>
         )}
-      </div>
+        </div>
+      )}
 
       {/* 2. Perlakuan Pajak (V2-TASK-046) */}
-      <div className="admin-card">
+      {canAdminManage && (
+        <div className="admin-card">
         <h3 className="admin-card__title">2. Perlakuan Pajak Tervalidasi</h3>
         {!isReadOnly && (
           <form onSubmit={handleConfigureTax} noValidate style={{ display: "grid", gap: "10px", marginTop: "8px" }}>
@@ -626,10 +654,12 @@ export function PricingCandidatePanel({
             </table>
           </div>
         )}
-      </div>
+        </div>
+      )}
 
       {/* 3. Rekomendasi & Persetujuan Perubahan Harga (V2-TASK-048 & V2-TASK-050) */}
-      <div className="admin-card">
+      {canAdminManage && (
+        <div className="admin-card">
         <h3 className="admin-card__title">3. Usulan & Persetujuan Perubahan Harga</h3>
 
         {propConflict && (
@@ -826,12 +856,14 @@ export function PricingCandidatePanel({
             </table>
           </div>
         )}
-      </div>
+        </div>
+      )}
 
       {/* 4. Aturan Diskon Nominal/Persentase & Evaluasi Server (V2-TASK-052) */}
-      <div className="admin-card">
-        <h3 className="admin-card__title">4. Aturan Diskon & Evaluasi Server (Anti-Manipulasi Klien)</h3>
-        {!isReadOnly && (
+      {(canAdminManage || canEvaluateDiscounts) && (
+        <div className="admin-card">
+          <h3 className="admin-card__title">4. Aturan Diskon & Evaluasi Server (Anti-Manipulasi Klien)</h3>
+          {canAdminManage && (
           <form onSubmit={handleConfigureDiscount} noValidate style={{ display: "grid", gap: "10px", marginTop: "8px" }}>
             <div className="search__row">
               <div>
@@ -927,7 +959,7 @@ export function PricingCandidatePanel({
           </form>
         )}
 
-        {discountRules.length > 0 && (
+        {canAdminManage && discountRules.length > 0 && (
           <div className="table-wrap" style={{ marginTop: "8px" }}>
             <table className="table" aria-label="Daftar aturan diskon">
               <thead>
@@ -956,7 +988,8 @@ export function PricingCandidatePanel({
           </div>
         )}
 
-        <form onSubmit={handleEvaluateDiscounts} noValidate className="search__row" style={{ alignItems: "flex-end", marginTop: "12px" }}>
+        {canEvaluateDiscounts && (
+          <form onSubmit={handleEvaluateDiscounts} noValidate className="search__row" style={{ alignItems: "flex-end", marginTop: "12px" }}>
           <div>
             <label htmlFor={`${baseId}-eval-sub`} className="field-label">Subtotal Uji (Rp)</label>
             <input
@@ -988,11 +1021,12 @@ export function PricingCandidatePanel({
             />
             <span>Izinkan kandidat non-aktif</span>
           </label>
-          <Button type="submit" variant="secondary" disabled={busyAction !== null}>
-            Uji Evaluasi Diskon
-          </Button>
-        </form>
-        {evalResult && (
+            <Button type="submit" variant="secondary" disabled={busyAction !== null}>
+              Uji Evaluasi Diskon
+            </Button>
+          </form>
+        )}
+        {canEvaluateDiscounts && evalResult && (
           <div style={{ marginTop: "8px" }} data-testid="eval-discount-result">
             <p>
               Subtotal: <strong>{formatRupiah(evalResult.subtotalRp)}</strong> · Diskon Server:{" "}
@@ -1002,7 +1036,8 @@ export function PricingCandidatePanel({
             </p>
           </div>
         )}
-      </div>
+        </div>
+      )}
     </section>
   );
 }

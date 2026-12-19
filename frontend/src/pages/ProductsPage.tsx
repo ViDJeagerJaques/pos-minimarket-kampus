@@ -2540,17 +2540,26 @@ export function ProductsPage({
         </>
       )}
 
-      {showPricingSection && (
-        <PricingCandidatePanel
-          dataSource={dataSource}
-          products={productCollection ?? products ?? []}
-          isReadOnly={isReadOnly}
-          onSessionExpired={onSessionExpired}
-          onReloadProducts={() => {
-            setReloadKey((value) => value + 1);
-          }}
-        />
-      )}
+      {showPricingSection && (() => {
+        const mergedMap = new Map<number, CatalogProduct>();
+        for (const item of [...(fullProducts ?? []), ...(allActiveProducts ?? []), ...(products ?? [])]) {
+          if (!mergedMap.has(item.id)) {
+            mergedMap.set(item.id, item);
+          }
+        }
+        return (
+          <PricingCandidatePanel
+            dataSource={dataSource}
+            products={Array.from(mergedMap.values())}
+            isReadOnly={isReadOnly}
+            currentRole={currentUser.role}
+            onSessionExpired={onSessionExpired}
+            onReloadProducts={() => {
+              setReloadKey((value) => value + 1);
+            }}
+          />
+        );
+      })()}
 
       {/* =====================================================================
           BAGIAN 2: BARANG/STOK (TABEL KATALOG, FILTER & UBAH PRODUK)

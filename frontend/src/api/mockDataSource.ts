@@ -63,14 +63,14 @@ function categoryName(categoryId: number): string {
   return DEMO_CATEGORIES.find((item) => item.id === categoryId)?.name ?? "Tanpa kategori (DEMO)";
 }
 
-function toCatalogProduct(product: DemoProduct): CatalogProduct {
+function toCatalogProduct(product: DemoProduct, priceRp = product.priceRp): CatalogProduct {
   return {
     id: product.id,
     categoryId: product.categoryId,
     categoryName: categoryName(product.categoryId),
     sku: product.sku,
     name: product.name,
-    priceRp: product.priceRp,
+    priceRp,
     active: product.active,
     barcodes: [...product.barcodes],
     supplierIds: [...product.supplierIds],
@@ -78,12 +78,12 @@ function toCatalogProduct(product: DemoProduct): CatalogProduct {
   };
 }
 
-function toSummary(product: DemoProduct): ProductSummary {
+function toSummary(product: DemoProduct, priceRp = product.priceRp): ProductSummary {
   return {
     id: product.id,
     sku: product.sku,
     name: product.name,
-    priceRp: product.priceRp,
+    priceRp,
     stock: product.stock,
     active: product.active,
   };
@@ -113,6 +113,10 @@ export function createMockDataSource(options: { latencyMs?: number } = {}): PosD
   let nextTaxId = 1;
   let nextProposalId = 1;
   let nextDiscountRuleId = 1;
+
+  function effectivePrice(product: DemoProduct): number {
+    return demoPriceOverrides.get(product.id) ?? product.priceRp;
+  }
 
   function requireMockAdmin(): SessionUser {
     if (!currentUser) {
@@ -281,7 +285,7 @@ export function createMockDataSource(options: { latencyMs?: number } = {}): PosD
         }
         return true;
       });
-      return rows.slice(offset, offset + limit).map(toCatalogProduct);
+      return rows.slice(offset, offset + limit).map((row) => toCatalogProduct(row, effectivePrice(row)));
     },
 
     async createProduct(_input: CreateProductInput): Promise<CatalogProduct> {
@@ -332,7 +336,7 @@ export function createMockDataSource(options: { latencyMs?: number } = {}): PosD
         return null;
       }
       const product = DEMO_PRODUCTS.find((item) => item.active && item.barcodes.includes(normalized));
-      return product ? toSummary(product) : null;
+      return product ? toSummary(product, effectivePrice(product)) : null;
     },
 
     async searchActiveProducts(query: string): Promise<ProductSummary[]> {
@@ -348,13 +352,13 @@ export function createMockDataSource(options: { latencyMs?: number } = {}): PosD
           (item.name.toLowerCase().includes(needle) ||
             item.sku.toLowerCase().includes(needle) ||
             item.barcodes.some((code) => code.includes(needle))),
-      ).map(toSummary);
+      ).map((row) => toSummary(row, effectivePrice(row)));
     },
 
     async listProducts(): Promise<ProductSummary[]> {
       callLog.push({ operation: "listProducts", isMutation: false });
       await delay();
-      return DEMO_PRODUCTS.map(toSummary);
+      return DEMO_PRODUCTS.map((row) => toSummary(row, effectivePrice(row)));
     },
 
     async getCurrentShift(): Promise<ShiftSummary | null> {

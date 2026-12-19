@@ -179,6 +179,26 @@ test("HTTP /pricing/*: alur lengkap, NEG-01, NEG-02, dan produk lama tetap terju
     assert.equal(approved.status, 200);
     assert.equal(approved.json.data.status, "APPROVED");
 
+    // Gate deployment produksi (Finding 2): POS_DB_PROFILE=operational tanpa POS_BIZ_04_07_APPROVED=1 diblokir 403
+    const prevProfile = process.env.POS_DB_PROFILE;
+    const prevApproved = process.env.POS_BIZ_04_07_APPROVED;
+    try {
+      process.env.POS_DB_PROFILE = "operational";
+      delete process.env.POS_BIZ_04_07_APPROVED;
+      const gated = await ctx.req(
+        "POST",
+        `/pricing/proposals/${proposalId}/approve`,
+        { reviewReason: "Uji gate" },
+        adminToken,
+      );
+      assert.equal(gated.status, 403);
+    } finally {
+      if (prevProfile === undefined) delete process.env.POS_DB_PROFILE;
+      else process.env.POS_DB_PROFILE = prevProfile;
+      if (prevApproved === undefined) delete process.env.POS_BIZ_04_07_APPROVED;
+      else process.env.POS_BIZ_04_07_APPROVED = prevApproved;
+    }
+
     // 4. Aturan diskon & NEG-01 evaluasi server
     const disc = await ctx.req(
       "POST",

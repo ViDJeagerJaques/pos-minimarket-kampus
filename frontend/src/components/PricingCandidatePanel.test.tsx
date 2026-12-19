@@ -233,21 +233,125 @@ describe("PricingCandidatePanel (V2-WP-020)", () => {
     });
   });
 
-  it("Kru Stok (isReadOnly): hanya dapat melihat, tanpa tombol mutasi harga/pajak/diskon", async () => {
+  it("Kru Stok (isReadOnly): hanya dapat melihat, tanpa list admin, simulasi, mutasi, atau evaluasi diskon", async () => {
     const ds = await makeLoggedInMockDataSource();
+    const listTaxSpy = vi.fn().mockResolvedValue([]);
+    const listPropSpy = vi.fn().mockResolvedValue([]);
+    const listDiscSpy = vi.fn().mockResolvedValue([]);
     render(
       <PricingCandidatePanel
-        dataSource={ds}
+        dataSource={{
+          ...ds,
+          listTaxTreatments: listTaxSpy,
+          listPriceProposals: listPropSpy,
+          listDiscountRules: listDiscSpy,
+        }}
         products={SAMPLE_PRODUCTS}
         isReadOnly={true}
+        currentRole="STOCK_CREW"
         onSessionExpired={() => {}}
         onReloadProducts={() => {}}
       />,
     );
 
     expect(screen.getByText(/Mode Lihat Saja \(Kru Stok\)/i)).toBeTruthy();
+    expect(listTaxSpy).not.toHaveBeenCalled();
+    expect(listPropSpy).not.toHaveBeenCalled();
+    expect(listDiscSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Simulasikan Markup vs Margin" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Simpan Perlakuan Pajak" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Ajukan Usulan Harga" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Simpan Aturan Diskon" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Uji Evaluasi Diskon" })).toBeNull();
+  });
+
+  it("CASHIER: tidak memanggil list admin, tetapi tetap dapat menjalankan evaluasi diskon", async () => {
+    const ds = await makeLoggedInMockDataSource();
+    const listTaxSpy = vi.fn().mockResolvedValue([]);
+    render(
+      <PricingCandidatePanel
+        dataSource={{ ...ds, listTaxTreatments: listTaxSpy }}
+        products={SAMPLE_PRODUCTS}
+        isReadOnly={true}
+        currentRole="CASHIER"
+        onSessionExpired={() => {}}
+        onReloadProducts={() => {}}
+      />,
+    );
+
+    expect(listTaxSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Simulasikan Markup vs Margin" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Uji Evaluasi Diskon" })).toBeTruthy();
+  });
+
+  it("mockDataSource: override harga proposal disetujui konsisten di semua query katalog/kasir", async () => {
+    const ds = await makeLoggedInMockDataSource();
+    const [first] = await ds.listCatalogProducts();
+    expect(first).toBeTruthy();
+    const prop = await ds.createPriceProposal!({
+      productId: first!.id,
+      expectedCurrentPriceRp: first!.priceRp,
+      costBasisRp: first!.priceRp,
+      taxTreatmentId: null,
+      mode: "MARKUP",
+      rateBps: 5000,
+      roundingPolicy: "ROUND",
+      roundingStepRp: 100,
+      reason: "Uji konsistensi override",
+    });
+    const approved = await ds.approvePriceProposal!(prop.id, "Disetujui");
+
+    const catalogAfter = (await ds.listCatalogProducts()).find((p) => p.id === first!.id);
+    const listAfter = (await ds.listProducts()).find((p) => p.id === first!.id);
+    const searchAfter = (await ds.searchActiveProducts(first!.sku)).find((p) => p.id === first!.id);
+    const barcodeAfter = first!.barcodes[0]
+      ? await ds.findActiveProductByBarcode(first!.barcodes[0])
+      : null;
+
+    expect(catalogAfter?.priceRp).toBe(approved.proposedPriceRp);
+    expect(listAfter?.priceRp).toBe(approved.proposedPriceRp);
+    expect(searchAfter?.priceRp).toBe(approved.proposedPriceRp);
+    if (barcodeAfter) {
+      expect(barcodeAfter.priceRp).toBe(approved.proposedPriceRp);
+    }
+  });
+
+  it("GET awal terlambat dan 401 basi tidak menimpa mutasi yang sudah commit atau memanggil onSessionExpired", async () => {
+    const ds = await makeLoggedInMockDataSource();
+    let rejectInitialGet!: (err: unknown) => void;
+    const initialGetPromise = new Promise<never>((_resolve, reject) => {
+      rejectInitialGet = reject;
+    });
+    const sessionExpiredSpy = vi.fn();
+
+    render(
+      <PricingCandidatePanel
+        dataSource={{
+          ...ds,
+          listTaxTreatments: () => initialGetPromise,
+        }}
+        products={SAMPLE_PRODUCTS}
+        isReadOnly={false}
+        currentRole="ADMIN"
+        onSessionExpired={sessionExpiredSpy}
+        onReloadProducts={() => {}}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Kode Pajak"), { target: { value: "TAX-NEW" } });
+    fireEvent.change(screen.getByLabelText("Nama Perlakuan"), { target: { value: "Pajak Baru" } });
+    fireEvent.change(screen.getByLabelText("Tarif (bps, eksplisit)"), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText("Tanggal Efektif"), { target: { value: "2026-12-20" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Simpan Perlakuan Pajak" }).closest("form")!);
+
+    await waitFor(() => {
+      expect(screen.getByText("TAX-NEW")).toBeTruthy();
+    });
+
+    // Reject GET awal dengan 401 setelah mutasi -> harus diabaikan
+    rejectInitialGet(new ApiError(401, "SESSION_INVALID", "Sesi basi"));
+    await Promise.resolve();
+    expect(sessionExpiredSpy).not.toHaveBeenCalled();
+    expect(screen.getByText("TAX-NEW")).toBeTruthy();
   });
 });
