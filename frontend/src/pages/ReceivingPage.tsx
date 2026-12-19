@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ApiError } from "../api/errors";
 import type {
+  CatalogProduct,
   PosDataSource,
   ProductSummary,
   ReceiveGoodsInput,
@@ -22,6 +23,7 @@ import {
 import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { StatusMessage, type StatusTone } from "../components/StatusMessage";
+import { SupplierPricingPanel } from "../components/SupplierPricingPanel";
 import {
   isUnresolvedReceipt,
   newReceiptKey,
@@ -40,7 +42,7 @@ interface ReceivingPageProps {
 }
 
 type Status = { tone: StatusTone; text: string };
-type ReceivingTab = "new" | "history";
+type ReceivingTab = "new" | "history" | "pricing";
 type DraftItem = { key: string; productId: number; sku: string; name: string; quantity: number };
 type HistoryRow = StockMovementEntry & { productName: string; sku: string };
 
@@ -97,6 +99,40 @@ export function ReceivingPage({
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyKey, setHistoryKey] = useState(0);
+  const [pricingProducts, setPricingProducts] = useState<CatalogProduct[]>([]);
+  const pricingProductsLoadedRef = useRef(false);
+
+  useEffect(() => {
+    if (activeTab !== "pricing" || _currentUser.role !== "ADMIN" || pricingProductsLoadedRef.current) {
+      return;
+    }
+    let cancelled = false;
+    pricingProductsLoadedRef.current = true;
+    (async () => {
+      const collected: CatalogProduct[] = [];
+      const pageSize = 100;
+      for (let offset = 0; offset < 2000; offset += pageSize) {
+        const page = await dataSource.listCatalogProducts({
+          includeInactive: false,
+          limit: pageSize,
+          offset,
+        });
+        if (cancelled) return;
+        collected.push(...page);
+        if (page.length < pageSize) break;
+      }
+      if (!cancelled) setPricingProducts(collected);
+    })().catch((err) => {
+      if (cancelled) return;
+      pricingProductsLoadedRef.current = false;
+      if (err instanceof ApiError && err.isSessionExpired) {
+        onSessionExpired();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, _currentUser.role, dataSource, onSessionExpired]);
 
   const supplierSelectId = useId();
   const supplierRefId = useId();
@@ -344,6 +380,16 @@ export function ReceivingPage({
         >
           <IconHistory size={18} />
           <span>Riwayat Penerimaan ({history.length})</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "pricing"}
+          className={activeTab === "pricing" ? "admin-tab admin-tab--active" : "admin-tab"}
+          onClick={() => setActiveTab("pricing")}
+        >
+          <IconPackage size={18} />
+          <span>Riwayat Harga &amp; Penawaran (Kandidat)</span>
         </button>
       </div>
 
@@ -749,6 +795,16 @@ export function ReceivingPage({
             </div>
           )}
         </div>
+      )}
+
+      {activeTab === "pricing" && (
+        <SupplierPricingPanel
+          dataSource={dataSource}
+          suppliers={suppliers ?? []}
+          products={pricingProducts}
+          currentRole={_currentUser.role}
+          onSessionExpired={onSessionExpired}
+        />
       )}
 
       {showConfirm && (
