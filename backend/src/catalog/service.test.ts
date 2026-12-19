@@ -1495,3 +1495,190 @@ test("V2-WP-017 review: persetujuan komposisi mengikat versi dan edit mencabut p
     database.cleanup();
   }
 });
+
+test("V2-WP-019 (V2-TASK-043/045/047/049/051 & NEG-02): markup/margin, pajak tervalidasi, proposal/approval harga, histori tetap, dan diskon", () => {
+  const { database, db, service, admin, cashier } = setup();
+  try {
+    // V2-TASK-043: Simulasi markup vs margin (cost 2905, sell 3500 -> markup 20.48%, margin 17%) tanpa menyimpan
+    const sim = service.simulateMarkupVsMargin(admin, { costRp: 2905, sellingPriceRp: 3500 });
+    assert.equal(sim.diffRp, 595);
+    assert.equal(sim.markupPct, 20.48);
+    assert.equal(sim.marginPct, 17);
+    assert.equal(sim.persisted, false);
+    assert.equal(service.getProduct(admin, 1).priceRp, 2500);
+    assert.throws(
+      () => service.simulateMarkupVsMargin(admin, { costRp: 0, sellingPriceRp: 3500 }),
+      ValidationError,
+    );
+
+    // V2-TASK-045: Perlakuan pajak wajib parameter tervalidasi, tidak hardcode 11%
+    assert.throws(
+      () =>
+        service.configureTaxTreatment(admin, {
+          code: "TAX-BAD",
+          name: "Pajak Tanpa Tarif",
+          taxMode: "EXCLUDED",
+          roundingPolicy: "ROUND",
+          version: 1,
+          effectiveAtMs: FIXED_NOW,
+        }),
+      ValidationError,
+    );
+    const taxExcluded = service.configureTaxTreatment(admin, {
+      code: "TAX-TEST",
+      name: "Pajak Uji Sintetis",
+      taxMode: "EXCLUDED",
+      rateBps: 500,
+      roundingPolicy: "CEIL",
+      version: 1,
+      effectiveAtMs: FIXED_NOW,
+      active: false,
+    });
+    assert.equal(taxExcluded.rateBps, 500);
+    assert.equal(taxExcluded.active, false);
+
+    // V2-TASK-047: Proposal harga tidak mengubah harga efektif sebelum disetujui; konflik harga minta refresh
+    assert.throws(
+      () =>
+        service.createPriceProposal(admin, {
+          productId: 1,
+          expectedCurrentPriceRp: 9999,
+          costBasisRp: 2000,
+          mode: "MARKUP",
+          rateBps: 2500,
+          roundingPolicy: "ROUND",
+          roundingStepRp: 100,
+          reason: "uji konflik",
+        }),
+      ConflictError,
+    );
+    assert.throws(
+      () =>
+        service.createPriceProposal(admin, {
+          productId: 1,
+          expectedCurrentPriceRp: 2500,
+          costBasisRp: 2000,
+          mode: "MARGIN",
+          rateBps: 10000,
+          roundingPolicy: "ROUND",
+          roundingStepRp: 100,
+          reason: "margin 100% invalid",
+        }),
+      ValidationError,
+    );
+    const proposal = service.createPriceProposal(admin, {
+      productId: 1,
+      expectedCurrentPriceRp: 2500,
+      costBasisRp: 2500,
+      taxTreatmentId: taxExcluded.id,
+      mode: "MARKUP",
+      rateBps: 2000,
+      roundingPolicy: "ROUND",
+      roundingStepRp: 100,
+      reason: "rekomendasi uji kandidat",
+    });
+    assert.equal(proposal.status, "PENDING");
+    assert.equal(proposal.proposedPriceRp, 3200);
+    assert.equal(service.getProduct(admin, 1).priceRp, 2500, "simulasi/proposal belum mengubah harga efektif");
+
+    // Buat snapshot penjualan lama sebelum approval untuk membuktikan histori tidak berubah
+    db.prepare(
+      `INSERT INTO shifts (id, cashier_id, opened_at_ms, opening_cash_rp) VALUES (1, ?, ?, 0)`,
+    ).run(cashier.userId, FIXED_NOW);
+    db.prepare(
+      `INSERT INTO checkout_attempts (attempt_key, shift_id, cashier_id, request_hash, prepared_at_ms)
+       VALUES ('att-hist-1', 1, ?, zeroblob(32), ?)`,
+    ).run(cashier.userId, FIXED_NOW);
+    db.prepare(
+      `INSERT INTO sales (id, sale_no, attempt_key, committed_at_ms, total_rp)
+       VALUES (1, 'S-HIST-1', 'att-hist-1', ?, 2500)`,
+    ).run(FIXED_NOW);
+    db.prepare(
+      `INSERT INTO sale_items (sale_id, product_id, sku_snapshot, name_snapshot, quantity, unit_price_rp, line_total_rp)
+       VALUES (1, 1, 'FX-001', 'Produk Satu', 1, 2500, 2500)`,
+    ).run();
+
+    // NEG-02 & V2-TASK-049: Non-ADMIN atau tanpa reason ditolak; ADMIN approve mencatat audit & menjaga histori
+    assert.throws(
+      () => service.approvePriceProposal(cashier, proposal.id, { reviewReason: "coba kasir" }),
+      ForbiddenError,
+    );
+    assert.throws(
+      () => service.approvePriceProposal(admin, proposal.id, { reviewReason: "" }),
+      ValidationError,
+    );
+    const approved = service.approvePriceProposal(admin, proposal.id, {
+      reviewReason: "disetujui admin uji",
+    });
+    assert.equal(approved.status, "APPROVED");
+    assert.equal(service.getProduct(admin, 1).priceRp, 3200);
+    const oldSaleItem = db
+      .prepare("SELECT unit_price_rp, line_total_rp FROM sale_items WHERE sale_id = 1")
+      .get() as { unit_price_rp: number; line_total_rp: number };
+    assert.equal(oldSaleItem.unit_price_rp, 2500);
+    assert.equal(oldSaleItem.line_total_rp, 2500);
+    const auditActions = (
+      db.prepare("SELECT action FROM audit_log ORDER BY id").all() as Array<{ action: string }>
+    ).map((row) => row.action);
+    assert.equal(auditActions.includes("PRICE_CHANGED"), true);
+    assert.equal(auditActions.includes("PRICE_PROPOSAL_APPROVED"), true);
+
+    // V2-TASK-051: Diskon nominal & persen, batas/izin/non-stackable/negatif ditolak
+    service.configureDiscountRule(admin, {
+      code: "DISC-NOM",
+      name: "Diskon Nominal",
+      kind: "NOMINAL",
+      value: 2000,
+      stackable: false,
+      allowedRoles: ["ADMIN"],
+      active: true,
+    });
+    service.configureDiscountRule(admin, {
+      code: "DISC-PCT",
+      name: "Diskon Persen",
+      kind: "PERCENT_BPS",
+      value: 1000,
+      maxDiscountRp: 1500,
+      minSubtotalRp: 5000,
+      stackable: true,
+      allowedRoles: ["ADMIN", "CASHIER"],
+      active: true,
+    });
+
+    assert.throws(
+      () =>
+        service.evaluateCheckoutDiscounts(cashier, {
+          subtotalRp: 10000,
+          ruleCodes: ["DISC-NOM"],
+        }),
+      ForbiddenError,
+    );
+    assert.throws(
+      () =>
+        service.evaluateCheckoutDiscounts(admin, {
+          subtotalRp: 1000,
+          ruleCodes: ["DISC-NOM"],
+        }),
+      ValidationError,
+      "total negatif harus ditolak",
+    );
+    assert.throws(
+      () =>
+        service.evaluateCheckoutDiscounts(admin, {
+          subtotalRp: 10000,
+          ruleCodes: ["DISC-NOM", "DISC-PCT"],
+        }),
+      ValidationError,
+      "non-stackable harus ditolak",
+    );
+    const discOk = service.evaluateCheckoutDiscounts(cashier, {
+      subtotalRp: 20000,
+      ruleCodes: ["DISC-PCT"],
+    });
+    assert.equal(discOk.totalDiscountRp, 1500);
+    assert.equal(discOk.finalTotalRp, 18500);
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});

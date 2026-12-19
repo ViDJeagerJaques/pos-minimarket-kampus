@@ -117,6 +117,18 @@ function parsePrepareItems(raw: unknown): Array<{ productId: number; quantity: n
       throw new ValidationError("Setiap item harus objek { productId, quantity }.", "items");
     }
     const obj = entry as Record<string, unknown>;
+    if (
+      obj.unitPriceRp !== undefined ||
+      obj.priceRp !== undefined ||
+      obj.lineTotalRp !== undefined ||
+      obj.discountRp !== undefined ||
+      obj.discountPercent !== undefined
+    ) {
+      throw new ValidationError(
+        "Harga dan diskon item checkout hanya dihitung server; override klien ditolak (GAP-V2-001).",
+        "items",
+      );
+    }
     const productId = assertPositiveInt(obj.productId, "items.productId");
     if (seen.has(productId)) {
       throw new ValidationError(`productId ganda di dalam keranjang: ${productId}.`, "items");
@@ -304,6 +316,19 @@ export function createCheckoutService(
     prepare(actor, input) {
       if (actor.role !== "CASHIER") {
         throw new ForbiddenError("Hanya CASHIER yang boleh menyiapkan checkout.");
+      }
+      const rawInput = input as Record<string, unknown> | undefined;
+      if (
+        rawInput &&
+        (rawInput.totalRp !== undefined ||
+          rawInput.clientTotalRp !== undefined ||
+          rawInput.discountRp !== undefined ||
+          rawInput.promoCode !== undefined)
+      ) {
+        throw new ValidationError(
+          "Total dan diskon checkout hanya dihitung server; otorisasi server wajib (GAP-V2-001).",
+          "totalRp",
+        );
       }
       const attemptKey = assertAttemptKey(input?.attemptKey);
       const shiftId = assertPositiveInt(input?.shiftId, "shiftId");
