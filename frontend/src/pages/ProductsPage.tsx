@@ -170,6 +170,11 @@ export function ProductsPage({
   const [masterTab, setMasterTab] = useState<MasterTab>("product");
   const [showCandidatePricing, setShowCandidatePricing] = useState(false);
   const [showSupplierPricing, setShowSupplierPricing] = useState(false);
+  useEffect(() => {
+    if (view === "manage" && masterTab === "supplier") {
+      setShowSupplierPricing(true);
+    }
+  }, [view, masterTab]);
   const [status, setStatus] = useState<Status | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [busyProductId, setBusyProductId] = useState<number | null>(null);
@@ -2410,7 +2415,7 @@ export function ProductsPage({
                       </span>
                     </Button>
                   </div>
-                  {(showSupplierPricing || (isMasterView && masterTab === "supplier")) && (() => {
+                  {showSupplierPricing && (() => {
                     const mergedMap = new Map<number, CatalogProduct>();
                     for (const item of [...(fullProducts ?? []), ...(allActiveProducts ?? []), ...(products ?? [])]) {
                       if (!mergedMap.has(item.id)) {

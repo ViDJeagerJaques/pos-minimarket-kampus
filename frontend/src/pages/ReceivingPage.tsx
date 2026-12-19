@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ApiError } from "../api/errors";
 import type {
+  CatalogProduct,
   PosDataSource,
   ProductSummary,
   ReceiveGoodsInput,
@@ -98,6 +99,40 @@ export function ReceivingPage({
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyKey, setHistoryKey] = useState(0);
+  const [pricingProducts, setPricingProducts] = useState<CatalogProduct[]>([]);
+  const pricingProductsLoadedRef = useRef(false);
+
+  useEffect(() => {
+    if (activeTab !== "pricing" || _currentUser.role !== "ADMIN" || pricingProductsLoadedRef.current) {
+      return;
+    }
+    let cancelled = false;
+    pricingProductsLoadedRef.current = true;
+    (async () => {
+      const collected: CatalogProduct[] = [];
+      const pageSize = 100;
+      for (let offset = 0; offset < 2000; offset += pageSize) {
+        const page = await dataSource.listCatalogProducts({
+          includeInactive: false,
+          limit: pageSize,
+          offset,
+        });
+        if (cancelled) return;
+        collected.push(...page);
+        if (page.length < pageSize) break;
+      }
+      if (!cancelled) setPricingProducts(collected);
+    })().catch((err) => {
+      if (cancelled) return;
+      pricingProductsLoadedRef.current = false;
+      if (err instanceof ApiError && err.isSessionExpired) {
+        onSessionExpired();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, _currentUser.role, dataSource, onSessionExpired]);
 
   const supplierSelectId = useId();
   const supplierRefId = useId();
@@ -766,18 +801,7 @@ export function ReceivingPage({
         <SupplierPricingPanel
           dataSource={dataSource}
           suppliers={suppliers ?? []}
-          products={(searchResults ?? []).map((item) => ({
-            id: item.id,
-            categoryId: 0,
-            categoryName: "",
-            sku: item.sku,
-            name: item.name,
-            priceRp: item.priceRp,
-            stockOnHand: item.stock,
-            active: item.active,
-            barcodes: [],
-            supplierIds: [],
-          }))}
+          products={pricingProducts}
           currentRole={_currentUser.role}
           onSessionExpired={onSessionExpired}
         />

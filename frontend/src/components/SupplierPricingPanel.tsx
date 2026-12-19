@@ -120,6 +120,15 @@ export function SupplierPricingPanel({
 }: SupplierPricingPanelProps) {
   const baseId = useId();
   const isAdmin = currentRole === "ADMIN";
+  const hasRecordQuote = typeof dataSource.recordSupplierQuotation === "function";
+  const hasQuoteHistory = typeof dataSource.listSupplierQuotationHistory === "function";
+  const hasCompareQuotes = typeof dataSource.compareSupplierQuotations === "function";
+  const hasPriceHistory = typeof dataSource.listPurchasePriceHistory === "function";
+  const missingCapabilities: string[] = [];
+  if (!hasRecordQuote) missingCapabilities.push("recordSupplierQuotation");
+  if (!hasQuoteHistory) missingCapabilities.push("listSupplierQuotationHistory");
+  if (!hasCompareQuotes) missingCapabilities.push("compareSupplierQuotations");
+  if (!hasPriceHistory) missingCapabilities.push("listPurchasePriceHistory");
 
   const compareGenRef = useRef(0);
   const quotesGenRef = useRef(0);
@@ -162,6 +171,17 @@ export function SupplierPricingPanel({
   const [histToDate, setHistToDate] = useState("");
   const [histLoading, setHistLoading] = useState(false);
   const [priceHistory, setPriceHistory] = useState<PurchasePriceHistoryEntryDto[]>([]);
+
+  const cmpSelectionRef = useRef({ productId: cmpProductId, unitCode: cmpUnitCode });
+  useEffect(() => {
+    cmpSelectionRef.current = { productId: cmpProductId, unitCode: cmpUnitCode };
+  }, [cmpProductId, cmpUnitCode]);
+
+  function invalidateComparison() {
+    compareGenRef.current += 1;
+    setCmpResult(null);
+    setCmpLoading(false);
+  }
 
   useEffect(() => {
     if (!quoteSupplierId && suppliers[0]) setQuoteSupplierId(String(suppliers[0].id));
@@ -325,7 +345,12 @@ export function SupplierPricingPanel({
       setErrorMsg("Supplier, produk, satuan, dan tanggal penawaran wajib diisi valid.");
       return;
     }
-    const quotedPriceRp = Number(quotePriceRp);
+    const rawQuotePrice = quotePriceRp.trim();
+    if (rawQuotePrice.length === 0) {
+      setErrorMsg("Harga penawaran wajib diisi (0 diperbolehkan bila eksplisit).");
+      return;
+    }
+    const quotedPriceRp = Number(rawQuotePrice);
     if (!Number.isSafeInteger(quotedPriceRp) || quotedPriceRp < 0) {
       setErrorMsg("Harga penawaran wajib bilangan bulat non-negatif.");
       return;
@@ -347,9 +372,16 @@ export function SupplierPricingPanel({
       setSuccessMsg(
         `Penawaran ${created.supplierName} (${created.unitCode}: ${formatRupiah(created.quotedPriceRp)}) tercatat sebagai referensi penawaran (bukan HPP aktual).`,
       );
-      void loadQuotationHistory();
-      if (cmpProductId === String(created.productId) && cmpUnitCode.trim().toUpperCase() === created.unitCode) {
-        void runComparison();
+      const activeCmp = cmpSelectionRef.current;
+      void loadQuotationHistory(activeCmp.productId, activeCmp.unitCode);
+      if (
+        activeCmp.productId === String(created.productId) &&
+        activeCmp.unitCode.trim().toUpperCase() === created.unitCode
+      ) {
+        void runComparison({
+          productId: activeCmp.productId,
+          unitCode: activeCmp.unitCode,
+        });
       }
     } catch (error) {
       handleApiError(error, "Gagal mencatat penawaran supplier.");
@@ -383,6 +415,14 @@ export function SupplierPricingPanel({
             <StatusMessage
               tone="info"
               text="Akses terbatas: pencatatan penawaran, perbandingan harga, dan riwayat biaya pembelian hanya untuk ADMIN."
+            />
+          </div>
+        )}
+        {isAdmin && missingCapabilities.length > 0 && (
+          <div style={{ marginTop: "8px" }}>
+            <StatusMessage
+              tone="warning"
+              text={`Kontrak belum tersedia pada data source ini: ${missingCapabilities.join(", ")}. Kontrol terkait dinonaktifkan.`}
             />
           </div>
         )}
@@ -485,7 +525,7 @@ export function SupplierPricingPanel({
                     onChange={(e) => setQuoteNote(e.target.value)}
                   />
                 </div>
-                <Button type="submit" variant="primary" disabled={busyAction !== null}>
+                <Button type="submit" variant="primary" disabled={busyAction !== null || !hasRecordQuote}>
                   Catat Penawaran Supplier
                 </Button>
               </div>
@@ -501,8 +541,7 @@ export function SupplierPricingPanel({
                   onChange={(e) => {
                     const nextProd = e.target.value;
                     setCmpProductId(nextProd);
-                    compareGenRef.current += 1;
-                    setCmpResult(null);
+                    invalidateComparison();
                   }}
                 >
                   {products.map((p) => (
@@ -520,8 +559,7 @@ export function SupplierPricingPanel({
                   onChange={(e) => {
                     const nextUnit = e.target.value;
                     setCmpUnitCode(nextUnit);
-                    compareGenRef.current += 1;
-                    setCmpResult(null);
+                    invalidateComparison();
                   }}
                 />
               </div>
@@ -534,8 +572,7 @@ export function SupplierPricingPanel({
                   value={cmpAsOfDate}
                   onChange={(e) => {
                     setCmpAsOfDate(e.target.value);
-                    compareGenRef.current += 1;
-                    setCmpResult(null);
+                    invalidateComparison();
                   }}
                 />
               </div>
@@ -548,12 +585,11 @@ export function SupplierPricingPanel({
                   value={cmpFromDate}
                   onChange={(e) => {
                     setCmpFromDate(e.target.value);
-                    compareGenRef.current += 1;
-                    setCmpResult(null);
+                    invalidateComparison();
                   }}
                 />
               </div>
-              <Button type="button" variant="secondary" disabled={cmpLoading} onClick={() => void runComparison()}>
+              <Button type="button" variant="secondary" disabled={cmpLoading || !hasCompareQuotes} onClick={() => void runComparison()}>
                 Bandingkan Penawaran
               </Button>
             </div>
@@ -698,12 +734,16 @@ export function SupplierPricingPanel({
                   }}
                 />
               </div>
-              <Button type="button" variant="secondary" disabled={histLoading} onClick={() => void loadPriceHistory()}>
+              <Button type="button" variant="secondary" disabled={histLoading || !hasPriceHistory} onClick={() => void loadPriceHistory()}>
                 Muat Riwayat Harga Beli
               </Button>
             </div>
 
-            {histLoading ? (
+            {!hasPriceHistory ? (
+              <p className="muted" style={{ marginTop: "8px" }}>
+                Kontrak riwayat harga beli (listPurchasePriceHistory) tidak tersedia pada data source ini.
+              </p>
+            ) : histLoading ? (
               <p className="muted" style={{ marginTop: "8px" }}>Memuat riwayat harga beli…</p>
             ) : priceHistory.length === 0 ? (
               <p className="muted" style={{ marginTop: "8px" }}>Belum ada riwayat harga beli untuk filter ini.</p>

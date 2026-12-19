@@ -246,4 +246,85 @@ describe("SupplierPricingPanel (V2-WP-022)", () => {
       expect(recordQuoteSpy).not.toHaveBeenCalled();
     }
   });
+
+  it("CodeRabbit PR #86: method hilang dibedakan dari kosong, harga kosong ditolak (0 eksplisit boleh), dan invalidasi comparison mereset cmpLoading", async () => {
+    const dsMissing = createMockDataSource();
+    render(
+      <SupplierPricingPanel
+        dataSource={dsMissing}
+        suppliers={SUPPLIERS}
+        products={PRODUCTS}
+        currentRole="ADMIN"
+        onSessionExpired={() => {}}
+      />,
+    );
+
+    expect(screen.getByText(/Kontrak belum tersedia pada data source ini/i)).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "Catat Penawaran Supplier" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "Bandingkan Penawaran" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "Muat Riwayat Harga Beli" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    // Uji harga kosong ditolak & 0 eksplisit diterima + cmpLoading di-reset saat filter berubah
+    cleanup();
+    const recordSpy = vi.fn().mockResolvedValue({
+      id: 1,
+      supplierId: 1,
+      supplierName: "Supplier Alpha",
+      productId: 1,
+      productSku: "BRG-001",
+      productName: "Air Mineral 600ml",
+      unitCode: "PCS",
+      quotedPriceRp: 0,
+      quotedAtMs: BASE_MS,
+      validUntilMs: null,
+      note: null,
+      recordedBy: 1,
+      recordedAtMs: BASE_MS,
+      isActualCost: false,
+      costBasis: "QUOTATION",
+    });
+    const pendingCompare = new Promise<SupplierQuotationComparisonResult>(() => {});
+    const ds = {
+      ...createMockDataSource(),
+      recordSupplierQuotation: recordSpy,
+      listSupplierQuotationHistory: vi.fn().mockResolvedValue([]),
+      compareSupplierQuotations: vi.fn().mockReturnValue(pendingCompare),
+      listPurchasePriceHistory: vi.fn().mockResolvedValue([]),
+    };
+    render(
+      <SupplierPricingPanel
+        dataSource={ds}
+        suppliers={SUPPLIERS}
+        products={PRODUCTS}
+        currentRole="ADMIN"
+        onSessionExpired={() => {}}
+      />,
+    );
+
+    // Kosong ditolak
+    fireEvent.submit(screen.getByRole("button", { name: "Catat Penawaran Supplier" }).closest("form")!);
+    expect(screen.getByText(/Harga penawaran wajib diisi/i)).toBeTruthy();
+    expect(recordSpy).not.toHaveBeenCalled();
+
+    // 0 eksplisit diterima
+    fireEvent.change(screen.getByLabelText("Harga Penawaran (Rp)"), { target: { value: "0" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Catat Penawaran Supplier" }).closest("form")!);
+    await waitFor(() => expect(recordSpy).toHaveBeenCalledTimes(1));
+
+    // Start comparison pending lalu ganti filter -> cmpLoading di-reset sehingga tombol aktif kembali
+    fireEvent.click(screen.getByRole("button", { name: "Bandingkan Penawaran" }));
+    expect(
+      (screen.getByRole("button", { name: "Bandingkan Penawaran" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.change(screen.getByLabelText("Satuan Setara"), { target: { value: "BOX" } });
+    expect(
+      (screen.getByRole("button", { name: "Bandingkan Penawaran" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
 });
