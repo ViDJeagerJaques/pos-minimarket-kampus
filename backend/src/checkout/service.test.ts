@@ -573,3 +573,34 @@ test("BUG-015: prepare identik mengembalikan quote tersimpan meskipun harga prod
     database.cleanup();
   }
 });
+
+test("V2-WP-019 NEG-01 (GAP-V2-001): checkout menolak harga atau diskon klien tanpa otorisasi server", () => {
+  const { database, db, cashier, shift } = setup();
+  try {
+    const checkout = createCheckoutService(db, { now: () => FIXED_NOW + 20 });
+    assert.throws(
+      () =>
+        checkout.prepare(cashier, {
+          attemptKey: "co-neg01-total",
+          shiftId: shift.id,
+          items: [{ productId: 1, quantity: 2 }],
+          payment: { method: "CASH" },
+          totalRp: 100,
+        } as unknown as Parameters<typeof checkout.prepare>[1]),
+      (error: unknown) => error instanceof ValidationError && error.httpStatus === 422,
+    );
+    assert.throws(
+      () =>
+        checkout.prepare(cashier, {
+          attemptKey: "co-neg01-item-price",
+          shiftId: shift.id,
+          items: [{ productId: 1, quantity: 2, unitPriceRp: 1, discountRp: 500 }],
+          payment: { method: "CASH" },
+        } as unknown as Parameters<typeof checkout.prepare>[1]),
+      (error: unknown) => error instanceof ValidationError && error.httpStatus === 422,
+    );
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});

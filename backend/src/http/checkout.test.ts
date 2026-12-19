@@ -192,3 +192,47 @@ test("TASK-016 HTTP: prepare, commit paralel, konflik harga/stok/hash, dan GET s
     database.cleanup();
   }
 });
+
+test("V2-WP-019 NEG-01 HTTP (GAP-V2-001): POST /checkouts/prepare menolak override total/diskon klien dengan 422", async () => {
+  const database = createTempDatabase("pos-http-co-neg01-");
+  const db = database.open();
+  migrateFresh(database);
+  insertBaseFixture(db);
+  seedUsersAndStock(db);
+
+  const securityLog = createSecurityLogger({ sink: () => {} });
+  const sessions = createSessionStore(db, { secret: randomBytes(32), ttlMs: 60_000 });
+  const auth = createAuthService(db, { sessions, securityLog });
+  const shift = createShiftService(db, { now: () => FIXED_NOW });
+  const checkout = createCheckoutService(db, { now: () => FIXED_NOW + 10 });
+  const adminActor = { userId: 1, username: "admin.fixture", role: "ADMIN" as const };
+  auth.createUser(adminActor, {
+    username: "kasir.co.neg01",
+    password: CASHIER_PASS,
+    role: "CASHIER",
+  });
+
+  const running = await startHttpServer({ auth, sessions, securityLog, shift, checkout });
+  try {
+    const cashierRes = await call(running.url, "/auth/login", {
+      payload: { username: "kasir.co.neg01", password: CASHIER_PASS },
+    });
+    const cashierToken = (cashierRes.json.data as { token: string }).token;
+    const rejected = await call(running.url, "/checkouts/prepare", {
+      token: cashierToken,
+      payload: {
+        attemptKey: "http-neg01-discount",
+        shiftId: 1,
+        items: [{ productId: 1, quantity: 2 }],
+        payment: { method: "CASH" },
+        discountRp: 1000,
+      },
+    });
+    assert.equal(rejected.status, 422);
+    assert.equal(rejected.json.error?.code, "VALIDATION_ERROR");
+  } finally {
+    await running.close();
+    db.close();
+    database.cleanup();
+  }
+});

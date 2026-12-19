@@ -3,6 +3,7 @@ import { writeAudit } from "./audit.ts";
 import { assertActor, canSeeInactive, requireAdmin } from "./authz.ts";
 import {
   ConflictError,
+  ForbiddenError,
   NotFoundError,
   SessionInvalidError,
   ValidationError,
@@ -260,8 +261,130 @@ export type CatalogServiceDeps = {
 
 export type CatalogService = ReturnType<typeof createCatalogService>;
 
+export type PricingRoundingPolicy = "ROUND" | "FLOOR" | "CEIL";
+export type TaxTreatmentMode = "NONE" | "INCLUDED" | "EXCLUDED";
+export type PricingFormulaMode = "MARKUP" | "MARGIN";
+export type DiscountRuleKind = "NOMINAL" | "PERCENT_BPS";
+
+export type MarkupMarginSimulationResult = {
+  costRp: number;
+  sellingPriceRp: number;
+  diffRp: number;
+  markupBps: number;
+  marginBps: number;
+  markupPct: number;
+  marginPct: number;
+  persisted: false;
+};
+
+export type TaxTreatmentDto = {
+  id: number;
+  code: string;
+  name: string;
+  taxMode: TaxTreatmentMode;
+  rateBps: number;
+  roundingPolicy: PricingRoundingPolicy;
+  version: number;
+  effectiveAtMs: number;
+  active: boolean;
+  createdBy: number;
+  createdAtMs: number;
+};
+
+export type PriceProposalDto = {
+  id: number;
+  productId: number;
+  beforePriceRp: number;
+  costBasisRp: number;
+  taxTreatmentId: number | null;
+  mode: PricingFormulaMode;
+  rateBps: number;
+  roundingPolicy: PricingRoundingPolicy;
+  roundingStepRp: number;
+  proposedPriceRp: number;
+  reason: string;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  proposedBy: number;
+  proposedAtMs: number;
+  reviewedBy: number | null;
+  reviewedAtMs: number | null;
+  reviewReason: string | null;
+};
+
+export type DiscountRuleDto = {
+  id: number;
+  code: string;
+  name: string;
+  kind: DiscountRuleKind;
+  value: number;
+  maxDiscountRp: number | null;
+  minSubtotalRp: number | null;
+  stackable: boolean;
+  allowedRoles: Array<"ADMIN" | "CASHIER">;
+  active: boolean;
+  createdBy: number;
+  createdAtMs: number;
+};
+
 export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps = {}) {
   const now = deps.now ?? (() => Date.now());
+  let pricingSchemaReady = false;
+
+  function ensurePricingCandidateTables(): void {
+    if (pricingSchemaReady) return;
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS pricing_tax_treatments (
+        id INTEGER PRIMARY KEY,
+        code TEXT NOT NULL CHECK (length(trim(code)) > 0),
+        name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+        tax_mode TEXT NOT NULL CHECK (tax_mode IN ('NONE', 'INCLUDED', 'EXCLUDED')),
+        rate_bps INTEGER NOT NULL CHECK (rate_bps BETWEEN 0 AND 10000),
+        rounding_policy TEXT NOT NULL CHECK (rounding_policy IN ('ROUND', 'FLOOR', 'CEIL')),
+        version INTEGER NOT NULL CHECK (version > 0),
+        effective_at_ms INTEGER NOT NULL CHECK (effective_at_ms >= 0),
+        active INTEGER NOT NULL DEFAULT 0 CHECK (active IN (0, 1)),
+        created_by INTEGER NOT NULL REFERENCES users(id),
+        created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0),
+        UNIQUE (code, version)
+      ) STRICT;
+
+      CREATE TABLE IF NOT EXISTS pricing_price_proposals (
+        id INTEGER PRIMARY KEY,
+        product_id INTEGER NOT NULL REFERENCES products(id),
+        before_price_rp INTEGER NOT NULL CHECK (before_price_rp >= 0),
+        cost_basis_rp INTEGER NOT NULL CHECK (cost_basis_rp > 0),
+        tax_treatment_id INTEGER REFERENCES pricing_tax_treatments(id),
+        mode TEXT NOT NULL CHECK (mode IN ('MARKUP', 'MARGIN')),
+        rate_bps INTEGER NOT NULL CHECK (rate_bps >= 0),
+        rounding_policy TEXT NOT NULL CHECK (rounding_policy IN ('ROUND', 'FLOOR', 'CEIL')),
+        rounding_step_rp INTEGER NOT NULL CHECK (rounding_step_rp > 0),
+        proposed_price_rp INTEGER NOT NULL CHECK (proposed_price_rp >= 0),
+        reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+        status TEXT NOT NULL CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
+        proposed_by INTEGER NOT NULL REFERENCES users(id),
+        proposed_at_ms INTEGER NOT NULL CHECK (proposed_at_ms >= 0),
+        reviewed_by INTEGER REFERENCES users(id),
+        reviewed_at_ms INTEGER,
+        review_reason TEXT
+      ) STRICT;
+
+      CREATE TABLE IF NOT EXISTS pricing_discount_rules (
+        id INTEGER PRIMARY KEY,
+        code TEXT NOT NULL UNIQUE CHECK (length(trim(code)) > 0),
+        name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+        kind TEXT NOT NULL CHECK (kind IN ('NOMINAL', 'PERCENT_BPS')),
+        value INTEGER NOT NULL CHECK (value >= 0),
+        max_discount_rp INTEGER CHECK (max_discount_rp IS NULL OR max_discount_rp >= 0),
+        min_subtotal_rp INTEGER CHECK (min_subtotal_rp IS NULL OR min_subtotal_rp >= 0),
+        stackable INTEGER NOT NULL CHECK (stackable IN (0, 1)),
+        allowed_roles_json TEXT NOT NULL,
+        active INTEGER NOT NULL DEFAULT 0 CHECK (active IN (0, 1)),
+        created_by INTEGER NOT NULL REFERENCES users(id),
+        created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0)
+      ) STRICT;
+    `);
+    pricingSchemaReady = true;
+  }
 
   function withTransaction<T>(operation: () => T): T {
     db.exec("BEGIN IMMEDIATE");
@@ -1538,6 +1661,706 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
     };
   }
 
+  function assertPricingRoundingPolicy(value: unknown, field = "roundingPolicy"): PricingRoundingPolicy {
+    if (value !== "ROUND" && value !== "FLOOR" && value !== "CEIL") {
+      throw new ValidationError(
+        `${field} wajib salah satu dari ROUND, FLOOR, atau CEIL (tidak ada default produksi).`,
+        field,
+      );
+    }
+    return value;
+  }
+
+  function applyRationalStepRounding(
+    numerator: bigint,
+    denominator: bigint,
+    policy: PricingRoundingPolicy,
+    stepRp: bigint,
+  ): number {
+    if (denominator <= 0n || stepRp <= 0n || numerator < 0n) {
+      throw new ValidationError("Hasil perhitungan harga tidak valid.", "proposedPriceRp");
+    }
+    const scaledDenom = denominator * stepRp;
+    const quotient = numerator / scaledDenom;
+    const remainder = numerator % scaledDenom;
+    let roundedUnits = quotient;
+    if (policy === "CEIL") {
+      if (remainder > 0n) roundedUnits += 1n;
+    } else if (policy === "ROUND") {
+      if (remainder * 2n >= scaledDenom) roundedUnits += 1n;
+    }
+    const result = roundedUnits * stepRp;
+    if (result > BigInt(Number.MAX_SAFE_INTEGER) || result < 0n) {
+      throw new ValidationError("Harga hasil pembulatan melebihi batas integer aman.", "proposedPriceRp");
+    }
+    return Number(result);
+  }
+
+  function simulateMarkupVsMargin(
+    actorInput: Actor,
+    input: { costRp?: unknown; sellingPriceRp?: unknown },
+  ): MarkupMarginSimulationResult {
+    const actor = requireVerifiedActor(actorInput);
+    requireAdmin(actor);
+    const costRp = assertPositiveSafeInteger(input?.costRp, "costRp");
+    const sellingPriceRp = assertPositiveSafeInteger(input?.sellingPriceRp, "sellingPriceRp");
+    const diffRp = sellingPriceRp - costRp;
+    const markupBps = Math.round((diffRp * 10000) / costRp);
+    const marginBps = Math.round((diffRp * 10000) / sellingPriceRp);
+    return {
+      costRp,
+      sellingPriceRp,
+      diffRp,
+      markupBps,
+      marginBps,
+      markupPct: Number(((diffRp * 100) / costRp).toFixed(2)),
+      marginPct: Number(((diffRp * 100) / sellingPriceRp).toFixed(2)),
+      persisted: false,
+    };
+  }
+
+  function configureTaxTreatment(
+    actorInput: Actor,
+    input: {
+      code?: unknown;
+      name?: unknown;
+      taxMode?: unknown;
+      rateBps?: unknown;
+      roundingPolicy?: unknown;
+      version?: unknown;
+      effectiveAtMs?: unknown;
+      active?: unknown;
+    },
+  ): TaxTreatmentDto {
+    const actor = requireVerifiedActor(actorInput);
+    requireAdmin(actor);
+    ensurePricingCandidateTables();
+    const code = normalizeIdentityCode(input?.code);
+    const name = normalizeText(input?.name, "name", MAX_NAME_LENGTH);
+    if (
+      input?.taxMode !== "NONE" &&
+      input?.taxMode !== "INCLUDED" &&
+      input?.taxMode !== "EXCLUDED"
+    ) {
+      throw new ValidationError("taxMode wajib NONE, INCLUDED, atau EXCLUDED.", "taxMode");
+    }
+    const taxMode = input.taxMode as TaxTreatmentMode;
+    if (
+      typeof input?.rateBps !== "number" ||
+      !Number.isSafeInteger(input.rateBps) ||
+      input.rateBps < 0 ||
+      input.rateBps > 10000
+    ) {
+      throw new ValidationError(
+        "rateBps wajib bilangan bulat 0-10000 secara eksplisit (tidak hardcode 11%).",
+        "rateBps",
+      );
+    }
+    const rateBps = input.rateBps;
+    if (taxMode === "NONE" && rateBps !== 0) {
+      throw new ValidationError("taxMode NONE wajib memiliki rateBps = 0.", "rateBps");
+    }
+    const roundingPolicy = assertPricingRoundingPolicy(input?.roundingPolicy);
+    const version = assertPositiveSafeInteger(input?.version, "version");
+    if (
+      typeof input?.effectiveAtMs !== "number" ||
+      !Number.isSafeInteger(input.effectiveAtMs) ||
+      input.effectiveAtMs < 0
+    ) {
+      throw new ValidationError("effectiveAtMs wajib epoch ms non-negatif.", "effectiveAtMs");
+    }
+    const effectiveAtMs = input.effectiveAtMs;
+    const active = input?.active === true ? 1 : 0;
+    const nowMs = now();
+
+    return withTransaction(() => {
+      assertActiveActor(actor);
+      let insertedId: number;
+      try {
+        const res = db
+          .prepare(
+            `INSERT INTO pricing_tax_treatments
+               (code, name, tax_mode, rate_bps, rounding_policy, version, effective_at_ms, active, created_by, created_at_ms)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            code,
+            name,
+            taxMode,
+            rateBps,
+            roundingPolicy,
+            version,
+            effectiveAtMs,
+            active,
+            actor.userId,
+            nowMs,
+          );
+        insertedId = Number(res.lastInsertRowid);
+      } catch (error) {
+        if (errorMessage(error).includes("UNIQUE constraint failed")) {
+          throw new ConflictError("DUPLICATE_SKU", `Perlakuan pajak ${code} versi ${version} sudah ada.`, "version");
+        }
+        throw error;
+      }
+      writeAudit(db, {
+        actorId: actor.userId,
+        action: "TAX_TREATMENT_CONFIGURED",
+        entityType: "pricing_tax_treatments",
+        entityId: insertedId,
+        details: { code, taxMode, rateBps, version, effectiveAtMs, active: active === 1 },
+        nowMs,
+      });
+      return {
+        id: insertedId,
+        code,
+        name,
+        taxMode,
+        rateBps,
+        roundingPolicy,
+        version,
+        effectiveAtMs,
+        active: active === 1,
+        createdBy: actor.userId,
+        createdAtMs: nowMs,
+      };
+    });
+  }
+
+  function listTaxTreatments(actorInput: Actor): TaxTreatmentDto[] {
+    const actor = requireVerifiedActor(actorInput);
+    requireAdmin(actor);
+    ensurePricingCandidateTables();
+    const rows = db
+      .prepare(
+        `SELECT id, code, name, tax_mode, rate_bps, rounding_policy, version, effective_at_ms,
+                active, created_by, created_at_ms
+         FROM pricing_tax_treatments
+         ORDER BY code, version DESC`,
+      )
+      .all() as Array<{
+      id: number;
+      code: string;
+      name: string;
+      tax_mode: TaxTreatmentMode;
+      rate_bps: number;
+      rounding_policy: PricingRoundingPolicy;
+      version: number;
+      effective_at_ms: number;
+      active: number;
+      created_by: number;
+      created_at_ms: number;
+    }>;
+    return rows.map((row) => ({
+      id: Number(row.id),
+      code: String(row.code),
+      name: String(row.name),
+      taxMode: row.tax_mode,
+      rateBps: Number(row.rate_bps),
+      roundingPolicy: row.rounding_policy,
+      version: Number(row.version),
+      effectiveAtMs: Number(row.effective_at_ms),
+      active: Number(row.active) === 1,
+      createdBy: Number(row.created_by),
+      createdAtMs: Number(row.created_at_ms),
+    }));
+  }
+
+  function mapProposalRow(row: {
+    id: number;
+    product_id: number;
+    before_price_rp: number;
+    cost_basis_rp: number;
+    tax_treatment_id: number | null;
+    mode: PricingFormulaMode;
+    rate_bps: number;
+    rounding_policy: PricingRoundingPolicy;
+    rounding_step_rp: number;
+    proposed_price_rp: number;
+    reason: string;
+    status: "PENDING" | "APPROVED" | "REJECTED";
+    proposed_by: number;
+    proposed_at_ms: number;
+    reviewed_by: number | null;
+    reviewed_at_ms: number | null;
+    review_reason: string | null;
+  }): PriceProposalDto {
+    return {
+      id: Number(row.id),
+      productId: Number(row.product_id),
+      beforePriceRp: Number(row.before_price_rp),
+      costBasisRp: Number(row.cost_basis_rp),
+      taxTreatmentId: row.tax_treatment_id === null ? null : Number(row.tax_treatment_id),
+      mode: row.mode,
+      rateBps: Number(row.rate_bps),
+      roundingPolicy: row.rounding_policy,
+      roundingStepRp: Number(row.rounding_step_rp),
+      proposedPriceRp: Number(row.proposed_price_rp),
+      reason: String(row.reason),
+      status: row.status,
+      proposedBy: Number(row.proposed_by),
+      proposedAtMs: Number(row.proposed_at_ms),
+      reviewedBy: row.reviewed_by === null ? null : Number(row.reviewed_by),
+      reviewedAtMs: row.reviewed_at_ms === null ? null : Number(row.reviewed_at_ms),
+      reviewReason: row.review_reason === null ? null : String(row.review_reason),
+    };
+  }
+
+  function createPriceProposal(
+    actorInput: Actor,
+    input: {
+      productId?: unknown;
+      expectedCurrentPriceRp?: unknown;
+      costBasisRp?: unknown;
+      taxTreatmentId?: unknown;
+      mode?: unknown;
+      rateBps?: unknown;
+      roundingPolicy?: unknown;
+      roundingStepRp?: unknown;
+      reason?: unknown;
+    },
+  ): PriceProposalDto {
+    const actor = requireVerifiedActor(actorInput);
+    requireAdmin(actor);
+    ensurePricingCandidateTables();
+    const productId = assertId(input?.productId, "productId");
+    const expectedCurrentPriceRp = assertPriceRp(
+      input?.expectedCurrentPriceRp,
+      "expectedCurrentPriceRp",
+    );
+    const costBasisRp = assertPositiveSafeInteger(input?.costBasisRp, "costBasisRp");
+    const taxTreatmentId =
+      input?.taxTreatmentId === undefined || input?.taxTreatmentId === null
+        ? null
+        : assertId(input.taxTreatmentId, "taxTreatmentId");
+    if (input?.mode !== "MARKUP" && input?.mode !== "MARGIN") {
+      throw new ValidationError("mode wajib MARKUP atau MARGIN.", "mode");
+    }
+    const mode = input.mode as PricingFormulaMode;
+    if (
+      typeof input?.rateBps !== "number" ||
+      !Number.isSafeInteger(input.rateBps) ||
+      input.rateBps < 0
+    ) {
+      throw new ValidationError("rateBps wajib bilangan bulat non-negatif.", "rateBps");
+    }
+    const rateBps = input.rateBps;
+    if (mode === "MARGIN" && rateBps >= 10000) {
+      throw new ValidationError("Margin harus kurang dari 100% (< 10000 bps).", "rateBps");
+    }
+    const roundingPolicy = assertPricingRoundingPolicy(input?.roundingPolicy);
+    const roundingStepRp = assertPositiveSafeInteger(input?.roundingStepRp, "roundingStepRp");
+    const reason = normalizeText(input?.reason, "reason", MAX_REASON_LENGTH);
+    const nowMs = now();
+
+    return withTransaction(() => {
+      assertActiveActor(actor);
+      const product = requireProductRow(productId);
+      if (Number(product.price_rp) !== expectedCurrentPriceRp) {
+        throw new ConflictError(
+          "VALIDATION_ERROR",
+          `Harga saat ini (${product.price_rp}) sudah berubah dari ${expectedCurrentPriceRp}; muat ulang dan pertahankan draft usulan.`,
+          "expectedCurrentPriceRp",
+        );
+      }
+      let taxRateBps = 0;
+      let taxMode: TaxTreatmentMode = "NONE";
+      if (taxTreatmentId !== null) {
+        const tax = db
+          .prepare("SELECT id, tax_mode, rate_bps FROM pricing_tax_treatments WHERE id = ?")
+          .get(taxTreatmentId) as
+          | { id: number; tax_mode: TaxTreatmentMode; rate_bps: number }
+          | undefined;
+        if (!tax) {
+          throw new NotFoundError(`Perlakuan pajak ${taxTreatmentId} tidak ditemukan.`);
+        }
+        taxMode = tax.tax_mode;
+        taxRateBps = Number(tax.rate_bps);
+      }
+      const baseNum =
+        BigInt(costBasisRp) *
+        (mode === "MARKUP" ? 10000n + BigInt(rateBps) : 10000n);
+      const baseDen = mode === "MARKUP" ? 10000n : 10000n - BigInt(rateBps);
+      const totalNum =
+        taxMode === "EXCLUDED" ? baseNum * (10000n + BigInt(taxRateBps)) : baseNum;
+      const totalDen = taxMode === "EXCLUDED" ? baseDen * 10000n : baseDen;
+      const proposedPriceRp = applyRationalStepRounding(
+        totalNum,
+        totalDen,
+        roundingPolicy,
+        BigInt(roundingStepRp),
+      );
+
+      const res = db
+        .prepare(
+          `INSERT INTO pricing_price_proposals
+             (product_id, before_price_rp, cost_basis_rp, tax_treatment_id, mode, rate_bps,
+              rounding_policy, rounding_step_rp, proposed_price_rp, reason, status,
+              proposed_by, proposed_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)`,
+        )
+        .run(
+          productId,
+          Number(product.price_rp),
+          costBasisRp,
+          taxTreatmentId,
+          mode,
+          rateBps,
+          roundingPolicy,
+          roundingStepRp,
+          proposedPriceRp,
+          reason,
+          actor.userId,
+          nowMs,
+        );
+      const proposalId = Number(res.lastInsertRowid);
+      writeAudit(db, {
+        actorId: actor.userId,
+        action: "PRICE_PROPOSAL_CREATED",
+        entityType: "pricing_price_proposals",
+        entityId: proposalId,
+        details: {
+          productId,
+          beforePriceRp: Number(product.price_rp),
+          proposedPriceRp,
+          mode,
+          rateBps,
+        },
+        nowMs,
+      });
+      const created = db
+        .prepare("SELECT * FROM pricing_price_proposals WHERE id = ?")
+        .get(proposalId) as Parameters<typeof mapProposalRow>[0];
+      return mapProposalRow(created);
+    });
+  }
+
+  function approvePriceProposal(
+    actorInput: Actor,
+    proposalIdInput: number,
+    input: { reviewReason?: unknown },
+  ): PriceProposalDto {
+    const actor = requireVerifiedActor(actorInput);
+    requireAdmin(actor);
+    ensurePricingCandidateTables();
+    const proposalId = assertId(proposalIdInput, "proposalId");
+    const reviewReason = normalizeText(input?.reviewReason, "reviewReason", MAX_REASON_LENGTH);
+    const nowMs = now();
+
+    return withTransaction(() => {
+      assertActiveActor(actor);
+      const row = db
+        .prepare("SELECT * FROM pricing_price_proposals WHERE id = ?")
+        .get(proposalId) as Parameters<typeof mapProposalRow>[0] | undefined;
+      if (!row) {
+        throw new NotFoundError(`Usulan harga ${proposalId} tidak ditemukan.`);
+      }
+      if (row.status !== "PENDING") {
+        throw new ConflictError("VALIDATION_ERROR", `Usulan harga ${proposalId} sudah berstatus ${row.status}.`, "status");
+      }
+      const product = requireProductRow(Number(row.product_id));
+      if (Number(product.price_rp) !== Number(row.before_price_rp)) {
+        throw new ConflictError(
+          "VALIDATION_ERROR",
+          "Harga produk telah berubah sejak usulan dibuat; ajukan usulan baru.",
+          "beforePriceRp",
+        );
+      }
+      const newPriceRp = Number(row.proposed_price_rp);
+      db.prepare("UPDATE products SET price_rp = ? WHERE id = ?").run(
+        newPriceRp,
+        Number(row.product_id),
+      );
+      db.prepare(
+        `UPDATE pricing_price_proposals
+         SET status = 'APPROVED', reviewed_by = ?, reviewed_at_ms = ?, review_reason = ?
+         WHERE id = ?`,
+      ).run(actor.userId, nowMs, reviewReason, proposalId);
+      writeAudit(db, {
+        actorId: actor.userId,
+        action: "PRICE_CHANGED",
+        entityType: "products",
+        entityId: Number(row.product_id),
+        details: {
+          sku: String(product.sku),
+          oldPriceRp: Number(row.before_price_rp),
+          newPriceRp,
+          reason: reviewReason,
+          proposalId,
+        },
+        nowMs,
+      });
+      writeAudit(db, {
+        actorId: actor.userId,
+        action: "PRICE_PROPOSAL_APPROVED",
+        entityType: "pricing_price_proposals",
+        entityId: proposalId,
+        details: {
+          productId: Number(row.product_id),
+          oldPriceRp: Number(row.before_price_rp),
+          newPriceRp,
+          reviewReason,
+        },
+        nowMs,
+      });
+      const updated = db
+        .prepare("SELECT * FROM pricing_price_proposals WHERE id = ?")
+        .get(proposalId) as Parameters<typeof mapProposalRow>[0];
+      return mapProposalRow(updated);
+    });
+  }
+
+  function rejectPriceProposal(
+    actorInput: Actor,
+    proposalIdInput: number,
+    input: { reviewReason?: unknown },
+  ): PriceProposalDto {
+    const actor = requireVerifiedActor(actorInput);
+    requireAdmin(actor);
+    ensurePricingCandidateTables();
+    const proposalId = assertId(proposalIdInput, "proposalId");
+    const reviewReason = normalizeText(input?.reviewReason, "reviewReason", MAX_REASON_LENGTH);
+    const nowMs = now();
+
+    return withTransaction(() => {
+      assertActiveActor(actor);
+      const row = db
+        .prepare("SELECT * FROM pricing_price_proposals WHERE id = ?")
+        .get(proposalId) as Parameters<typeof mapProposalRow>[0] | undefined;
+      if (!row) {
+        throw new NotFoundError(`Usulan harga ${proposalId} tidak ditemukan.`);
+      }
+      if (row.status !== "PENDING") {
+        throw new ConflictError("VALIDATION_ERROR", `Usulan harga ${proposalId} sudah berstatus ${row.status}.`, "status");
+      }
+      db.prepare(
+        `UPDATE pricing_price_proposals
+         SET status = 'REJECTED', reviewed_by = ?, reviewed_at_ms = ?, review_reason = ?
+         WHERE id = ?`,
+      ).run(actor.userId, nowMs, reviewReason, proposalId);
+      writeAudit(db, {
+        actorId: actor.userId,
+        action: "PRICE_PROPOSAL_REJECTED",
+        entityType: "pricing_price_proposals",
+        entityId: proposalId,
+        details: { productId: Number(row.product_id), reviewReason },
+        nowMs,
+      });
+      const updated = db
+        .prepare("SELECT * FROM pricing_price_proposals WHERE id = ?")
+        .get(proposalId) as Parameters<typeof mapProposalRow>[0];
+      return mapProposalRow(updated);
+    });
+  }
+
+  function listPriceProposals(actorInput: Actor, productIdInput?: number): PriceProposalDto[] {
+    const actor = requireVerifiedActor(actorInput);
+    requireAdmin(actor);
+    ensurePricingCandidateTables();
+    const productId =
+      productIdInput === undefined ? null : assertId(productIdInput, "productId");
+    const rows = db
+      .prepare(
+        `SELECT * FROM pricing_price_proposals
+         WHERE (? IS NULL OR product_id = ?)
+         ORDER BY id DESC`,
+      )
+      .all(productId, productId) as Array<Parameters<typeof mapProposalRow>[0]>;
+    return rows.map(mapProposalRow);
+  }
+
+  function configureDiscountRule(
+    actorInput: Actor,
+    input: {
+      code?: unknown;
+      name?: unknown;
+      kind?: unknown;
+      value?: unknown;
+      maxDiscountRp?: unknown;
+      minSubtotalRp?: unknown;
+      stackable?: unknown;
+      allowedRoles?: unknown;
+      active?: unknown;
+    },
+  ): DiscountRuleDto {
+    const actor = requireVerifiedActor(actorInput);
+    requireAdmin(actor);
+    ensurePricingCandidateTables();
+    const code = normalizeIdentityCode(input?.code);
+    const name = normalizeText(input?.name, "name", MAX_NAME_LENGTH);
+    if (input?.kind !== "NOMINAL" && input?.kind !== "PERCENT_BPS") {
+      throw new ValidationError("kind diskon wajib NOMINAL atau PERCENT_BPS.", "kind");
+    }
+    const kind = input.kind as DiscountRuleKind;
+    if (typeof input?.value !== "number" || !Number.isSafeInteger(input.value) || input.value < 0) {
+      throw new ValidationError("value diskon wajib bilangan bulat non-negatif.", "value");
+    }
+    const value = input.value;
+    if (kind === "PERCENT_BPS" && value > 10000) {
+      throw new ValidationError("Diskon persen tidak boleh melebihi 100% (10000 bps).", "value");
+    }
+    const maxDiscountRp =
+      input?.maxDiscountRp === undefined || input?.maxDiscountRp === null
+        ? null
+        : assertPriceRp(input.maxDiscountRp, "maxDiscountRp");
+    const minSubtotalRp =
+      input?.minSubtotalRp === undefined || input?.minSubtotalRp === null
+        ? null
+        : assertPriceRp(input.minSubtotalRp, "minSubtotalRp");
+    const stackable = input?.stackable === true ? 1 : 0;
+    if (!Array.isArray(input?.allowedRoles) || input.allowedRoles.length === 0) {
+      throw new ValidationError("allowedRoles wajib berisi minimal satu role.", "allowedRoles");
+    }
+    const allowedRoles: Array<"ADMIN" | "CASHIER"> = [];
+    for (const r of input.allowedRoles) {
+      if (r !== "ADMIN" && r !== "CASHIER") {
+        throw new ValidationError("allowedRoles hanya mendukung ADMIN atau CASHIER.", "allowedRoles");
+      }
+      if (!allowedRoles.includes(r)) allowedRoles.push(r);
+    }
+    const active = input?.active === true ? 1 : 0;
+    const nowMs = now();
+
+    return withTransaction(() => {
+      assertActiveActor(actor);
+      let id: number;
+      try {
+        const res = db
+          .prepare(
+            `INSERT INTO pricing_discount_rules
+               (code, name, kind, value, max_discount_rp, min_subtotal_rp, stackable,
+                allowed_roles_json, active, created_by, created_at_ms)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            code,
+            name,
+            kind,
+            value,
+            maxDiscountRp,
+            minSubtotalRp,
+            stackable,
+            JSON.stringify(allowedRoles),
+            active,
+            actor.userId,
+            nowMs,
+          );
+        id = Number(res.lastInsertRowid);
+      } catch (error) {
+        if (errorMessage(error).includes("UNIQUE constraint failed")) {
+          throw new ConflictError("DUPLICATE_SKU", `Aturan diskon ${code} sudah ada.`, "code");
+        }
+        throw error;
+      }
+      writeAudit(db, {
+        actorId: actor.userId,
+        action: "DISCOUNT_RULE_CONFIGURED",
+        entityType: "pricing_discount_rules",
+        entityId: id,
+        details: { code, kind, value, stackable: stackable === 1, active: active === 1 },
+        nowMs,
+      });
+      return {
+        id,
+        code,
+        name,
+        kind,
+        value,
+        maxDiscountRp,
+        minSubtotalRp,
+        stackable: stackable === 1,
+        allowedRoles,
+        active: active === 1,
+        createdBy: actor.userId,
+        createdAtMs: nowMs,
+      };
+    });
+  }
+
+  function evaluateCheckoutDiscounts(
+    actorInput: Actor,
+    input: { subtotalRp?: unknown; ruleCodes?: unknown; allowInactiveCandidate?: boolean },
+  ): { subtotalRp: number; totalDiscountRp: number; finalTotalRp: number; appliedCodes: string[] } {
+    const actor = requireVerifiedActor(actorInput);
+    ensurePricingCandidateTables();
+    const subtotalRp = assertPriceRp(input?.subtotalRp, "subtotalRp");
+    if (!Array.isArray(input?.ruleCodes)) {
+      throw new ValidationError("ruleCodes wajib berupa array.", "ruleCodes");
+    }
+    const codes: string[] = [];
+    const seenCodes = new Set<string>();
+    for (const rawCode of input.ruleCodes) {
+      const normalized = normalizeIdentityCode(rawCode);
+      if (seenCodes.has(normalized)) {
+        throw new ValidationError(
+          `Aturan diskon "${normalized}" duplikat tidak diizinkan.`,
+          "ruleCodes",
+        );
+      }
+      seenCodes.add(normalized);
+      codes.push(normalized);
+    }
+    let totalDiscountRp = 0;
+    let nonStackableCount = 0;
+    const appliedCodes: string[] = [];
+
+    for (const code of codes) {
+      const row = db
+        .prepare("SELECT * FROM pricing_discount_rules WHERE code = ?")
+        .get(code) as
+        | {
+            code: string;
+            kind: DiscountRuleKind;
+            value: number;
+            max_discount_rp: number | null;
+            min_subtotal_rp: number | null;
+            stackable: number;
+            allowed_roles_json: string;
+            active: number;
+          }
+        | undefined;
+      if (!row) {
+        throw new NotFoundError(`Aturan diskon "${code}" tidak ditemukan.`);
+      }
+      if (Number(row.active) !== 1 && input?.allowInactiveCandidate !== true) {
+        throw new ValidationError(`Aturan diskon "${code}" belum aktif.`, "ruleCodes");
+      }
+      const allowedRoles = JSON.parse(String(row.allowed_roles_json)) as string[];
+      if (!allowedRoles.includes(actor.role)) {
+        throw new ForbiddenError(`Role ${actor.role} tidak berizin memakai diskon "${code}".`);
+      }
+      if (row.min_subtotal_rp !== null && subtotalRp < Number(row.min_subtotal_rp)) {
+        throw new ValidationError(
+          `Subtotal ${subtotalRp} kurang dari minimum ${row.min_subtotal_rp} untuk "${code}".`,
+          "subtotalRp",
+        );
+      }
+      if (Number(row.stackable) !== 1) {
+        nonStackableCount += 1;
+      }
+      if (nonStackableCount > 0 && codes.length > 1) {
+        throw new ValidationError(`Diskon "${code}" tidak dapat ditumpuk dengan diskon lain.`, "ruleCodes");
+      }
+      let discount =
+        row.kind === "NOMINAL"
+          ? Number(row.value)
+          : Math.floor((subtotalRp * Number(row.value)) / 10000);
+      if (row.max_discount_rp !== null && discount > Number(row.max_discount_rp)) {
+        discount = Number(row.max_discount_rp);
+      }
+      totalDiscountRp += discount;
+      appliedCodes.push(String(row.code));
+    }
+
+    const finalTotalRp = subtotalRp - totalDiscountRp;
+    if (finalTotalRp < 0) {
+      throw new ValidationError(
+        `Total setelah diskon tidak boleh negatif (${finalTotalRp}).`,
+        "ruleCodes",
+      );
+    }
+    return { subtotalRp, totalDiscountRp, finalTotalRp, appliedCodes };
+  }
+
   return {
     listCategories,
     createCategory,
@@ -1564,5 +2387,14 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
     getPackageComposition,
     approvePackageComposition,
     getPackageCompositionApproval,
+    simulateMarkupVsMargin,
+    configureTaxTreatment,
+    listTaxTreatments,
+    createPriceProposal,
+    approvePriceProposal,
+    rejectPriceProposal,
+    listPriceProposals,
+    configureDiscountRule,
+    evaluateCheckoutDiscounts,
   };
 }
