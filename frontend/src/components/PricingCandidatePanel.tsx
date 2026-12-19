@@ -33,6 +33,12 @@ function getErrorText(error: unknown, fallback: string): string {
   return fallback;
 }
 
+function upsertById<T extends { id: number }>(prev: T[], item: T): T[] {
+  return prev.some((existing) => existing.id === item.id)
+    ? prev.map((existing) => (existing.id === item.id ? item : existing))
+    : [item, ...prev];
+}
+
 export function PricingCandidatePanel({
   dataSource,
   products,
@@ -248,7 +254,7 @@ export function PricingCandidatePanel({
         active: taxActive,
       });
       reconcileAfterMutation();
-      setTaxTreatments((prev) => [created, ...prev]);
+      setTaxTreatments((prev) => upsertById(prev, created));
       setTaxCode("");
       setTaxName("");
       setTaxRateBps("");
@@ -295,7 +301,7 @@ export function PricingCandidatePanel({
         reason: propReason,
       });
       reconcileAfterMutation();
-      setProposals((prev) => [created, ...prev]);
+      setProposals((prev) => upsertById(prev, created));
       setSuccessMsg(
         `Usulan #${created.id} dibuat (${formatRupiah(created.beforePriceRp)} -> ${formatRupiah(created.proposedPriceRp)}). Harga aktif belum berubah sebelum persetujuan.`,
       );
@@ -400,7 +406,7 @@ export function PricingCandidatePanel({
         active: discActive,
       });
       reconcileAfterMutation();
-      setDiscountRules((prev) => [created, ...prev]);
+      setDiscountRules((prev) => upsertById(prev, created));
       setDiscCode("");
       setDiscName("");
       setDiscValue("");

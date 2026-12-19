@@ -367,7 +367,7 @@ describe("PricingCandidatePanel (V2-WP-020)", () => {
 
     // Load pengganti otoritatif melengkapi koleksi lain (EXISTING99) dan mempertahankan TAX-NEW serta melepas loading
     await waitFor(() => {
-      expect(screen.getByText("TAX-NEW")).toBeTruthy();
+      expect(screen.getAllByText("TAX-NEW")).toHaveLength(1);
       expect(screen.getByText("EXISTING99")).toBeTruthy();
       expect(
         (screen.getByRole("button", { name: "Muat ulang kandidat" }) as HTMLButtonElement).disabled,
