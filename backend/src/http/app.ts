@@ -404,6 +404,21 @@ function assertPricingCandidateGate(): void {
   }
 }
 
+function assertSupplierPricingGate(): void {
+  const isLiveDeployment =
+    process.env.NODE_ENV === "production" || process.env.POS_DB_PROFILE === "operational";
+  if (isLiveDeployment && process.env.POS_BIZ_04_06_08_APPROVED !== "1") {
+    throw new ForbiddenError(
+      "Fitur kandidat penawaran/histori harga supplier (V2-WP-021) ditahan pada deployment produksi sebelum pengesahan BIZ-04 s.d. BIZ-06 & BIZ-08.",
+    );
+  }
+}
+
+function parseOptionalIntParam(raw: string | null): number | undefined {
+  if (raw === null || raw.trim() === "") return undefined;
+  return Number(raw);
+}
+
 function createCatalogRoutes(catalog: CatalogService): Route[] {
   const actorOf = (ctx: RequestContext): Actor => ctx.actor as Actor;
   return [
@@ -436,6 +451,59 @@ function createCatalogRoutes(catalog: CatalogService): Route[] {
         status: 201,
         data: catalog.createSupplier(actorOf(ctx), asObject(ctx.body) as unknown as CreateSupplierInput),
       }),
+    },
+    {
+      method: "DELETE",
+      pattern: /^\/suppliers\/(?<id>\d+)$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => ({
+        data: catalog.deleteSupplier(actorOf(ctx), Number(ctx.params.id)),
+      }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/suppliers\/quotations$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => {
+        assertSupplierPricingGate();
+        return {
+          status: 201,
+          data: catalog.recordSupplierQuotation(actorOf(ctx), asObject(ctx.body)),
+        };
+      },
+    },
+    {
+      method: "GET",
+      pattern: /^\/suppliers\/quotations$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => {
+        assertSupplierPricingGate();
+        return {
+          data: catalog.listSupplierQuotationHistory(actorOf(ctx), {
+            supplierId: parseOptionalIntParam(ctx.searchParams.get("supplierId")),
+            productId: parseOptionalIntParam(ctx.searchParams.get("productId")),
+            unitCode: ctx.searchParams.get("unitCode") ?? undefined,
+            fromMs: parseOptionalIntParam(ctx.searchParams.get("fromMs")),
+            toMs: parseOptionalIntParam(ctx.searchParams.get("toMs")),
+          }),
+        };
+      },
+    },
+    {
+      method: "GET",
+      pattern: /^\/suppliers\/quotations\/compare$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => {
+        assertSupplierPricingGate();
+        return {
+          data: catalog.compareSupplierQuotations(actorOf(ctx), {
+            productId: parseOptionalIntParam(ctx.searchParams.get("productId")),
+            unitCode: ctx.searchParams.get("unitCode") ?? undefined,
+            asOfMs: parseOptionalIntParam(ctx.searchParams.get("asOfMs")),
+            fromMs: parseOptionalIntParam(ctx.searchParams.get("fromMs")),
+          }),
+        };
+      },
     },
     {
       method: "GET",
@@ -719,6 +787,24 @@ function createReceivingRoutes(receiving: ReceivingService): Route[] {
         status: 201,
         data: receiving.receiveGoods(ctx.actor as SessionUser, asObject(ctx.body)),
       }),
+    },
+    {
+      method: "GET",
+      pattern: /^\/receiving\/price-history$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => {
+        assertSupplierPricingGate();
+        return {
+          data: receiving.listPurchasePriceHistory(ctx.actor as SessionUser, {
+            supplierId: parseOptionalIntParam(ctx.searchParams.get("supplierId")),
+            productId: parseOptionalIntParam(ctx.searchParams.get("productId")),
+            unitCode: ctx.searchParams.get("unitCode") ?? undefined,
+            fromMs: parseOptionalIntParam(ctx.searchParams.get("fromMs")),
+            toMs: parseOptionalIntParam(ctx.searchParams.get("toMs")),
+            limit: parseOptionalIntParam(ctx.searchParams.get("limit")),
+          }),
+        };
+      },
     },
   ];
 }

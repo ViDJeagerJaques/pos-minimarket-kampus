@@ -1762,3 +1762,114 @@ test("CodeRabbit PR #83: tolak ruleCodes diskon duplikat dan hitung rasional exa
     database.cleanup();
   }
 });
+
+test("V2-WP-021 (V2-TASK-055, NEG-01, NEG-02): perbandingan penawaran supplier immutable & integritas FK", () => {
+  const { database, db, service, admin, cashier } = setup();
+  try {
+    const supA = service.createSupplier(admin, { name: "Supplier Alpha" });
+    const supB = service.createSupplier(admin, { name: "Supplier Beta" });
+    const supUnused = service.createSupplier(admin, { name: "Supplier Tidak Terpakai" });
+    const priceBefore = service.getProduct(admin, 1).priceRp;
+
+    // NEG-01: pengaitan supplier yang tidak ada ditolak tanpa mengubah tautan lama
+    service.setProductSuppliers(admin, 1, [supA.id]);
+    assert.throws(
+      () => service.setProductSuppliers(admin, 1, [supA.id, 999999]),
+      ValidationError,
+    );
+    assert.deepEqual(service.getProduct(admin, 1).supplierIds, [supA.id]);
+
+    // Catat penawaran lama dan baru dari supplier A (PCS) + supplier B (PCS) + supplier B (BOX)
+    const q1 = service.recordSupplierQuotation(admin, {
+      supplierId: supA.id,
+      productId: 1,
+      unitCode: "PCS",
+      quotedPriceRp: 2400,
+      quotedAtMs: FIXED_NOW - 86_400_000 * 5,
+      validUntilMs: FIXED_NOW + 86_400_000 * 5,
+      note: "Penawaran minggu lalu",
+    });
+    const q2 = service.recordSupplierQuotation(admin, {
+      supplierId: supA.id,
+      productId: 1,
+      unitCode: "PCS",
+      quotedPriceRp: 2200,
+      quotedAtMs: FIXED_NOW - 86_400_000,
+      validUntilMs: FIXED_NOW + 86_400_000 * 10,
+      note: "Penawaran terbaru",
+    });
+    service.recordSupplierQuotation(admin, {
+      supplierId: supB.id,
+      productId: 1,
+      unitCode: "PCS",
+      quotedPriceRp: 2300,
+      quotedAtMs: FIXED_NOW - 86_400_000 * 2,
+      validUntilMs: FIXED_NOW + 86_400_000 * 10,
+    });
+    service.recordSupplierQuotation(admin, {
+      supplierId: supB.id,
+      productId: 1,
+      unitCode: "BOX",
+      quotedPriceRp: 50000,
+      quotedAtMs: FIXED_NOW - 86_400_000,
+      validUntilMs: FIXED_NOW + 86_400_000 * 10,
+    });
+
+    // Penawaran tidak mengubah harga jual/HPP produk
+    assert.equal(q1.isActualCost, false);
+    assert.equal(q1.costBasis, "QUOTATION");
+    assert.equal(service.getProduct(admin, 1).priceRp, priceBefore);
+
+    // NEG-02: histori penawaran lama tetap ada bersama penawaran baru
+    const histA = service.listSupplierQuotationHistory(admin, {
+      supplierId: supA.id,
+      productId: 1,
+      unitCode: "PCS",
+    });
+    assert.equal(histA.length, 2);
+    assert.equal(histA[0]!.id, q2.id);
+    assert.equal(histA[1]!.id, q1.id);
+    assert.equal(histA[1]!.quotedPriceRp, 2400);
+    assert.equal(histA[1]!.quotedAtMs, FIXED_NOW - 86_400_000 * 5);
+
+    // NEG-02: trigger SQLite menolak UPDATE/DELETE langsung pada histori penawaran
+    assert.throws(() => {
+      db.prepare("UPDATE supplier_quotations SET quoted_price_rp = 1000 WHERE id = ?").run(q1.id);
+    }, /immutable/i);
+    assert.throws(() => {
+      db.prepare("DELETE FROM supplier_quotations WHERE id = ?").run(q1.id);
+    }, /immutable/i);
+
+    // Perbandingan hanya pada basis satuan PCS & tanggal asOfMs yang setara (BOX dikecualikan)
+    const cmp = service.compareSupplierQuotations(admin, {
+      productId: 1,
+      unitCode: "PCS",
+      asOfMs: FIXED_NOW,
+    });
+    assert.equal(cmp.isActualCost, false);
+    assert.equal(cmp.costBasis, "QUOTATION");
+    assert.equal(cmp.quotes.length, 2);
+    assert.equal(cmp.quotes[0]!.supplierId, supA.id);
+    assert.equal(cmp.quotes[0]!.quotedPriceRp, 2200);
+    assert.equal(cmp.quotes[0]!.isLowest, true);
+    assert.equal(cmp.quotes[0]!.priceDiffFromLowestRp, 0);
+    assert.equal(cmp.quotes[1]!.supplierId, supB.id);
+    assert.equal(cmp.quotes[1]!.quotedPriceRp, 2300);
+    assert.equal(cmp.quotes[1]!.isLowest, false);
+    assert.equal(cmp.quotes[1]!.priceDiffFromLowestRp, 100);
+
+    // NEG-01: supplier yang dirujuk produk/penawaran gagal dihapus; supplier tak terpakai bisa dihapus
+    assert.throws(() => service.deleteSupplier(admin, supA.id), ConflictError);
+    assert.throws(() => service.deleteSupplier(admin, supB.id), ConflictError);
+    assert.deepEqual(service.deleteSupplier(admin, supUnused.id), { id: supUnused.id, deleted: true });
+
+    // Non-admin ditolak
+    assert.throws(
+      () => service.compareSupplierQuotations(cashier, { productId: 1, unitCode: "PCS" }),
+      ForbiddenError,
+    );
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
