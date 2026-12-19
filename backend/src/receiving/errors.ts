@@ -6,7 +6,8 @@ export type ReceivingErrorCode =
   | "VALIDATION_ERROR"
   | "NOT_FOUND"
   | "CONFLICT"
-  | "IDEMPOTENCY_CONFLICT";
+  | "IDEMPOTENCY_CONFLICT"
+  | "FORBIDDEN";
 
 export class ReceivingError extends Error {
   readonly code: ReceivingErrorCode;
