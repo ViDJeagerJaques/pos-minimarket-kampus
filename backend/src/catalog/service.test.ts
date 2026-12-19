@@ -1682,3 +1682,83 @@ test("V2-WP-019 (V2-TASK-043/045/047/049/051 & NEG-02): markup/margin, pajak ter
     database.cleanup();
   }
 });
+
+test("CodeRabbit PR #83: tolak ruleCodes diskon duplikat dan hitung rasional exact tanpa artefak float saat CEIL", () => {
+  const { database, db, service, admin, cashier } = setup();
+  try {
+    // 1. Duplikat ruleCodes (termasuk beda huruf besar/kecil) ditolak; stacking aturan berbeda tetap boleh
+    service.configureDiscountRule(admin, {
+      code: "STK-A",
+      name: "Stack A",
+      kind: "NOMINAL",
+      value: 500,
+      stackable: true,
+      allowedRoles: ["ADMIN", "CASHIER"],
+      active: true,
+    });
+    service.configureDiscountRule(admin, {
+      code: "STK-B",
+      name: "Stack B",
+      kind: "PERCENT_BPS",
+      value: 1000,
+      stackable: true,
+      allowedRoles: ["ADMIN", "CASHIER"],
+      active: true,
+    });
+    assert.throws(
+      () =>
+        service.evaluateCheckoutDiscounts(cashier, {
+          subtotalRp: 10000,
+          ruleCodes: ["STK-A", " STK-A "],
+        }),
+      ValidationError,
+    );
+    const stacked = service.evaluateCheckoutDiscounts(cashier, {
+      subtotalRp: 10000,
+      ruleCodes: ["STK-A", "STK-B"],
+    });
+    assert.equal(stacked.totalDiscountRp, 1500);
+    assert.equal(stacked.finalTotalRp, 8500);
+
+    // 2. Hitungan rasional exact: cost 2000, MARKUP 20% (2000 bps) -> 2400, EXCLUDED 25% (2500 bps) -> tepat 3000 (bukan 3001/3100 akibat float)
+    const tax25 = service.configureTaxTreatment(admin, {
+      code: "TAX-25",
+      name: "Pajak Uji Exact",
+      taxMode: "EXCLUDED",
+      rateBps: 2500,
+      roundingPolicy: "CEIL",
+      version: 1,
+      effectiveAtMs: FIXED_NOW,
+      active: false,
+    });
+    const exactProposal = service.createPriceProposal(admin, {
+      productId: 1,
+      expectedCurrentPriceRp: 2500,
+      costBasisRp: 2000,
+      taxTreatmentId: tax25.id,
+      mode: "MARKUP",
+      rateBps: 2000,
+      roundingPolicy: "CEIL",
+      roundingStepRp: 100,
+      reason: "uji rasional exact tanpa artefak float",
+    });
+    assert.equal(exactProposal.proposedPriceRp, 3000);
+
+    // Pecahan asli (2001 * 1.2 * 1.25 = 3001.5) tetap dibulatkan ke atas -> 3100 pada CEIL step 100
+    const ceilProposal = service.createPriceProposal(admin, {
+      productId: 1,
+      expectedCurrentPriceRp: 2500,
+      costBasisRp: 2001,
+      taxTreatmentId: tax25.id,
+      mode: "MARKUP",
+      rateBps: 2000,
+      roundingPolicy: "CEIL",
+      roundingStepRp: 100,
+      reason: "uji pecahan asli tetap naik pada CEIL",
+    });
+    assert.equal(ceilProposal.proposedPriceRp, 3100);
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});

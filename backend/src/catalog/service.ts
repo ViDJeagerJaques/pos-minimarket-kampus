@@ -1671,24 +1671,29 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
     return value;
   }
 
-  function applyStepRounding(rawNumber: number, policy: PricingRoundingPolicy, stepRp: number): number {
-    if (!Number.isFinite(rawNumber) || rawNumber < 0) {
+  function applyRationalStepRounding(
+    numerator: bigint,
+    denominator: bigint,
+    policy: PricingRoundingPolicy,
+    stepRp: bigint,
+  ): number {
+    if (denominator <= 0n || stepRp <= 0n || numerator < 0n) {
       throw new ValidationError("Hasil perhitungan harga tidak valid.", "proposedPriceRp");
     }
-    const units = rawNumber / stepRp;
-    let roundedUnits: number;
-    if (policy === "FLOOR") {
-      roundedUnits = Math.floor(units);
-    } else if (policy === "CEIL") {
-      roundedUnits = Math.ceil(units);
-    } else {
-      roundedUnits = Math.round(units);
+    const scaledDenom = denominator * stepRp;
+    const quotient = numerator / scaledDenom;
+    const remainder = numerator % scaledDenom;
+    let roundedUnits = quotient;
+    if (policy === "CEIL") {
+      if (remainder > 0n) roundedUnits += 1n;
+    } else if (policy === "ROUND") {
+      if (remainder * 2n >= scaledDenom) roundedUnits += 1n;
     }
     const result = roundedUnits * stepRp;
-    if (!Number.isSafeInteger(result) || result < 0) {
+    if (result > BigInt(Number.MAX_SAFE_INTEGER) || result < 0n) {
       throw new ValidationError("Harga hasil pembulatan melebihi batas integer aman.", "proposedPriceRp");
     }
-    return result;
+    return Number(result);
   }
 
   function simulateMarkupVsMargin(
@@ -1971,13 +1976,19 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
         taxMode = tax.tax_mode;
         taxRateBps = Number(tax.rate_bps);
       }
-      const baseSell =
-        mode === "MARKUP"
-          ? costBasisRp * (1 + rateBps / 10000)
-          : (costBasisRp * 10000) / (10000 - rateBps);
-      const withTax =
-        taxMode === "EXCLUDED" ? baseSell * (1 + taxRateBps / 10000) : baseSell;
-      const proposedPriceRp = applyStepRounding(withTax, roundingPolicy, roundingStepRp);
+      const baseNum =
+        BigInt(costBasisRp) *
+        (mode === "MARKUP" ? 10000n + BigInt(rateBps) : 10000n);
+      const baseDen = mode === "MARKUP" ? 10000n : 10000n - BigInt(rateBps);
+      const totalNum =
+        taxMode === "EXCLUDED" ? baseNum * (10000n + BigInt(taxRateBps)) : baseNum;
+      const totalDen = taxMode === "EXCLUDED" ? baseDen * 10000n : baseDen;
+      const proposedPriceRp = applyRationalStepRounding(
+        totalNum,
+        totalDen,
+        roundingPolicy,
+        BigInt(roundingStepRp),
+      );
 
       const res = db
         .prepare(
@@ -2275,7 +2286,19 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
     if (!Array.isArray(input?.ruleCodes)) {
       throw new ValidationError("ruleCodes wajib berupa array.", "ruleCodes");
     }
-    const codes = input.ruleCodes.map((c) => normalizeIdentityCode(c));
+    const codes: string[] = [];
+    const seenCodes = new Set<string>();
+    for (const rawCode of input.ruleCodes) {
+      const normalized = normalizeIdentityCode(rawCode);
+      if (seenCodes.has(normalized)) {
+        throw new ValidationError(
+          `Aturan diskon "${normalized}" duplikat tidak diizinkan.`,
+          "ruleCodes",
+        );
+      }
+      seenCodes.add(normalized);
+      codes.push(normalized);
+    }
     let totalDiscountRp = 0;
     let nonStackableCount = 0;
     const appliedCodes: string[] = [];
