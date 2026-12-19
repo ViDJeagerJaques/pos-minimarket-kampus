@@ -46,6 +46,7 @@ export function PricingCandidatePanel({
   const canEvaluateDiscounts = effectiveRole === "ADMIN" || effectiveRole === "CASHIER";
   const baseId = useId();
   const loadGenRef = useRef(0);
+  const loadInFlightRef = useRef(false);
   const [loading, setLoading] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -120,46 +121,67 @@ export function PricingCandidatePanel({
     [onSessionExpired],
   );
 
-  const loadCandidateData = useCallback(async () => {
-    const gen = ++loadGenRef.current;
-    if (!canAdminManage) {
-      setLoading(false);
-      return;
-    }
-    if (
-      typeof dataSource.listTaxTreatments !== "function" &&
-      typeof dataSource.listPriceProposals !== "function" &&
-      typeof dataSource.listDiscountRules !== "function"
-    ) {
-      return;
-    }
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      const [taxes, propsList, rules] = await Promise.all([
-        typeof dataSource.listTaxTreatments === "function"
-          ? dataSource.listTaxTreatments()
-          : Promise.resolve([]),
-        typeof dataSource.listPriceProposals === "function"
-          ? dataSource.listPriceProposals()
-          : Promise.resolve([]),
-        typeof dataSource.listDiscountRules === "function"
-          ? dataSource.listDiscountRules()
-          : Promise.resolve([]),
-      ]);
-      if (loadGenRef.current !== gen) return;
-      setTaxTreatments(taxes);
-      setProposals(propsList);
-      setDiscountRules(rules);
-    } catch (error) {
-      if (loadGenRef.current !== gen) return;
-      handleApiError(error, "Gagal memuat data kandidat harga dan diskon.");
-    } finally {
-      if (loadGenRef.current === gen) {
+  const loadCandidateData = useCallback(
+    async (options: { preserveStatusMessages?: boolean } = {}) => {
+      const gen = ++loadGenRef.current;
+      if (!canAdminManage) {
+        loadInFlightRef.current = false;
         setLoading(false);
+        return;
       }
+      if (
+        typeof dataSource.listTaxTreatments !== "function" &&
+        typeof dataSource.listPriceProposals !== "function" &&
+        typeof dataSource.listDiscountRules !== "function"
+      ) {
+        loadInFlightRef.current = false;
+        setLoading(false);
+        return;
+      }
+      loadInFlightRef.current = true;
+      setLoading(true);
+      if (!options.preserveStatusMessages) {
+        setErrorMsg(null);
+      }
+      try {
+        const [taxes, propsList, rules] = await Promise.all([
+          typeof dataSource.listTaxTreatments === "function"
+            ? dataSource.listTaxTreatments()
+            : Promise.resolve([]),
+          typeof dataSource.listPriceProposals === "function"
+            ? dataSource.listPriceProposals()
+            : Promise.resolve([]),
+          typeof dataSource.listDiscountRules === "function"
+            ? dataSource.listDiscountRules()
+            : Promise.resolve([]),
+        ]);
+        if (loadGenRef.current !== gen) return;
+        setTaxTreatments(taxes);
+        setProposals(propsList);
+        setDiscountRules(rules);
+      } catch (error) {
+        if (loadGenRef.current !== gen) return;
+        handleApiError(error, "Gagal memuat data kandidat harga dan diskon.");
+      } finally {
+        if (loadGenRef.current === gen) {
+          loadInFlightRef.current = false;
+          setLoading(false);
+        }
+      }
+    },
+    [canAdminManage, dataSource, handleApiError],
+  );
+
+  const reconcileAfterMutation = useCallback(() => {
+    const hadInFlightLoad = loadInFlightRef.current;
+    loadGenRef.current += 1;
+    if (hadInFlightLoad) {
+      void loadCandidateData({ preserveStatusMessages: true });
+    } else {
+      loadInFlightRef.current = false;
+      setLoading(false);
     }
-  }, [canAdminManage, dataSource, handleApiError]);
+  }, [loadCandidateData]);
 
   useEffect(() => {
     void loadCandidateData();
@@ -225,7 +247,7 @@ export function PricingCandidatePanel({
         effectiveAtMs,
         active: taxActive,
       });
-      loadGenRef.current += 1;
+      reconcileAfterMutation();
       setTaxTreatments((prev) => [created, ...prev]);
       setTaxCode("");
       setTaxName("");
@@ -272,7 +294,7 @@ export function PricingCandidatePanel({
         roundingStepRp,
         reason: propReason,
       });
-      loadGenRef.current += 1;
+      reconcileAfterMutation();
       setProposals((prev) => [created, ...prev]);
       setSuccessMsg(
         `Usulan #${created.id} dibuat (${formatRupiah(created.beforePriceRp)} -> ${formatRupiah(created.proposedPriceRp)}). Harga aktif belum berubah sebelum persetujuan.`,
@@ -305,7 +327,7 @@ export function PricingCandidatePanel({
     setBusyAction(`approve-${proposal.id}`);
     try {
       const updated = await dataSource.approvePriceProposal(proposal.id, reason);
-      loadGenRef.current += 1;
+      reconcileAfterMutation();
       setProposals((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
       await onReloadProducts();
       setSuccessMsg(
@@ -338,7 +360,7 @@ export function PricingCandidatePanel({
     setBusyAction(`reject-${proposal.id}`);
     try {
       const updated = await dataSource.rejectPriceProposal(proposal.id, reason);
-      loadGenRef.current += 1;
+      reconcileAfterMutation();
       setProposals((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
       setSuccessMsg(`Usulan #${updated.id} ditolak; harga efektif tetap.`);
     } catch (error) {
@@ -377,7 +399,7 @@ export function PricingCandidatePanel({
         allowedRoles,
         active: discActive,
       });
-      loadGenRef.current += 1;
+      reconcileAfterMutation();
       setDiscountRules((prev) => [created, ...prev]);
       setDiscCode("");
       setDiscName("");

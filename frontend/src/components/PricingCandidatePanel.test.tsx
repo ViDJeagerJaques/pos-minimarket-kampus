@@ -316,19 +316,40 @@ describe("PricingCandidatePanel (V2-WP-020)", () => {
     }
   });
 
-  it("GET awal terlambat dan 401 basi tidak menimpa mutasi yang sudah commit atau memanggil onSessionExpired", async () => {
+  it("GET awal terlambat dan 401 basi tidak menimpa mutasi yang sudah commit, memanggil load pengganti otoritatif, dan membersihkan loading", async () => {
     const ds = await makeLoggedInMockDataSource();
     let rejectInitialGet!: (err: unknown) => void;
     const initialGetPromise = new Promise<never>((_resolve, reject) => {
       rejectInitialGet = reject;
     });
     const sessionExpiredSpy = vi.fn();
+    let listCallCount = 0;
 
     render(
       <PricingCandidatePanel
         dataSource={{
           ...ds,
-          listTaxTreatments: () => initialGetPromise,
+          listTaxTreatments: () => {
+            listCallCount += 1;
+            if (listCallCount === 1) return initialGetPromise;
+            return ds.listTaxTreatments!();
+          },
+          listDiscountRules: async () => [
+            {
+              id: 99,
+              code: "EXISTING99",
+              name: "Diskon Existing",
+              kind: "NOMINAL",
+              value: 1000,
+              maxDiscountRp: null,
+              minSubtotalRp: null,
+              stackable: false,
+              allowedRoles: ["ADMIN"],
+              active: true,
+              createdBy: 1,
+              createdAtMs: Date.now(),
+            },
+          ],
         }}
         products={SAMPLE_PRODUCTS}
         isReadOnly={false}
@@ -344,8 +365,13 @@ describe("PricingCandidatePanel (V2-WP-020)", () => {
     fireEvent.change(screen.getByLabelText("Tanggal Efektif"), { target: { value: "2026-12-20" } });
     fireEvent.submit(screen.getByRole("button", { name: "Simpan Perlakuan Pajak" }).closest("form")!);
 
+    // Load pengganti otoritatif melengkapi koleksi lain (EXISTING99) dan mempertahankan TAX-NEW serta melepas loading
     await waitFor(() => {
       expect(screen.getByText("TAX-NEW")).toBeTruthy();
+      expect(screen.getByText("EXISTING99")).toBeTruthy();
+      expect(
+        (screen.getByRole("button", { name: "Muat ulang kandidat" }) as HTMLButtonElement).disabled,
+      ).toBe(false);
     });
 
     // Reject GET awal dengan 401 setelah mutasi -> harus diabaikan
@@ -353,5 +379,6 @@ describe("PricingCandidatePanel (V2-WP-020)", () => {
     await Promise.resolve();
     expect(sessionExpiredSpy).not.toHaveBeenCalled();
     expect(screen.getByText("TAX-NEW")).toBeTruthy();
+    expect(listCallCount).toBe(2);
   });
 });
