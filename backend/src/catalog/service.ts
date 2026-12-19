@@ -2493,12 +2493,13 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
         throw new NotFoundError(`Supplier ${id} tidak ditemukan.`);
       }
       try {
+        db.prepare("DELETE FROM product_suppliers WHERE supplier_id = ?").run(id);
         db.prepare("DELETE FROM suppliers WHERE id = ?").run(id);
       } catch (error) {
         if (errorMessage(error).includes("FOREIGN KEY constraint failed")) {
           throw new ConflictError(
             "VALIDATION_ERROR",
-            `Supplier ${existing.name} masih dirujuk oleh produk, penerimaan, atau histori penawaran.`,
+            `Supplier ${existing.name} masih dirujuk oleh penerimaan atau histori penawaran.`,
             "supplierId",
           );
         }

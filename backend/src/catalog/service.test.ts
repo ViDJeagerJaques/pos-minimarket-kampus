@@ -1858,10 +1858,15 @@ test("V2-WP-021 (V2-TASK-055, NEG-01, NEG-02): perbandingan penawaran supplier i
     assert.equal(cmp.quotes[1]!.isLowest, false);
     assert.equal(cmp.quotes[1]!.priceDiffFromLowestRp, 100);
 
-    // NEG-01: supplier yang dirujuk produk/penawaran gagal dihapus; supplier tak terpakai bisa dihapus
+    // NEG-01: supplier yang dirujuk penawaran gagal dihapus (asosiasi produk di-rollback tetap utuh)
     assert.throws(() => service.deleteSupplier(admin, supA.id), ConflictError);
+    assert.deepEqual(service.getProduct(admin, 1).supplierIds, [supA.id]);
     assert.throws(() => service.deleteSupplier(admin, supB.id), ConflictError);
+
+    // Supplier yang hanya terhubung ke product_suppliers (tanpa penawaran/penerimaan) dapat dihapus beserta asosiasinya
+    service.setProductSuppliers(admin, 1, [supA.id, supUnused.id]);
     assert.deepEqual(service.deleteSupplier(admin, supUnused.id), { id: supUnused.id, deleted: true });
+    assert.deepEqual(service.getProduct(admin, 1).supplierIds, [supA.id]);
 
     // Non-admin ditolak
     assert.throws(

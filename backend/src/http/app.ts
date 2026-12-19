@@ -456,9 +456,12 @@ function createCatalogRoutes(catalog: CatalogService): Route[] {
       method: "DELETE",
       pattern: /^\/suppliers\/(?<id>\d+)$/,
       roles: ["ADMIN"],
-      handler: (ctx) => ({
-        data: catalog.deleteSupplier(actorOf(ctx), Number(ctx.params.id)),
-      }),
+      handler: (ctx) => {
+        assertSupplierPricingGate();
+        return {
+          data: catalog.deleteSupplier(actorOf(ctx), Number(ctx.params.id)),
+        };
+      },
     },
     {
       method: "POST",
