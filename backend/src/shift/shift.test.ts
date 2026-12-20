@@ -581,8 +581,16 @@ test("V2-WP-035 NEG-02: mutasi kas di luar shift aktif ditolak, histori kas & al
       /immutable/,
     );
 
-    // Tutup shift -> mutasi kas baru ditolak
-    service.closeShift(cashier, shift.id, { closeKey: "close-neg2", declaredCashRp: 50000 });
+    // Tutup shift -> deklarasikan sisa Rp40.000 (modal Rp50.000 - pembayaran supplier Rp10.000)
+    const ledgerBeforeClose = service.getCashLedgerSummary(cashier, shift.id);
+    assert.equal(ledgerBeforeClose.netExpectedCashRp, 40000);
+    const closing = service.closeShift(cashier, shift.id, {
+      closeKey: "close-neg2",
+      declaredCashRp: 40000,
+    });
+    assert.equal(closing.expectedCashRp, ledgerBeforeClose.netExpectedCashRp);
+    assert.equal(closing.expectedCashRp, 40000);
+    assert.equal(closing.varianceRp, 0);
     assert.throws(
       () =>
         service.recordCashMovement(cashier, {
@@ -609,6 +617,157 @@ test("V2-WP-035 NEG-02: mutasi kas di luar shift aktif ditolak, histori kas & al
         }),
       ShiftClosedError,
     );
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-WP-035 CodeRabbit: faktur draft tanpa receipt_id ditolak dan pembayaran receipt-only dihitung ke saldo faktur", () => {
+  const { database, db, admin, cashier } = setup();
+  try {
+    const service = createShiftService(db, { now: () => FIXED_NOW });
+    const shift = service.openShift(cashier, { openingCashRp: 100000 });
+    db.prepare("INSERT INTO suppliers (id, name) VALUES (1, 'Supplier Delta')").run();
+    db.prepare(
+      `INSERT INTO goods_receipts (id, receipt_key, request_hash, supplier_id, received_by, committed_at_ms, supplier_ref)
+       VALUES (40, 'rcpt-delta-1', zeroblob(32), 1, 1, ?, 'SJ-040')`,
+    ).run(FIXED_NOW);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS receiving_invoices (
+        id INTEGER PRIMARY KEY,
+        receipt_id INTEGER REFERENCES goods_receipts(id),
+        draft_id INTEGER,
+        supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+        doc_type TEXT NOT NULL CHECK (doc_type IN ('PURCHASE_INVOICE', 'TAX_INVOICE')),
+        invoice_number TEXT NOT NULL,
+        invoice_date_ms INTEGER NOT NULL,
+        amount_rp INTEGER NOT NULL,
+        tax_amount_rp INTEGER,
+        npwp_ref TEXT
+      ) STRICT;
+    `);
+    db.prepare(
+      `INSERT INTO receiving_invoices (id, receipt_id, draft_id, supplier_id, doc_type, invoice_number, invoice_date_ms, amount_rp)
+       VALUES
+         (101, NULL, 999, 1, 'PURCHASE_INVOICE', 'INV-DRAFT', ?, 50000),
+         (102, 40, NULL, 1, 'PURCHASE_INVOICE', 'INV-COMMITTED', ?, 50000)`,
+    ).run(FIXED_NOW, FIXED_NOW);
+
+    // Faktur draft (receipt_id NULL) wajib ditolak
+    assert.throws(
+      () =>
+        service.requestCashExpenseApproval(cashier, {
+          requestKey: "cr-draft-inv",
+          shiftId: shift.id,
+          direction: "CASH_OUT",
+          category: "SUPPLIER_PAYMENT",
+          amountRp: 20000,
+          reason: "Bayar faktur draft",
+          referenceCode: "INV-DRAFT",
+          supplierId: 1,
+          invoiceId: 101,
+        }),
+      ReceivingValidationError,
+    );
+
+    // Pembayaran receipt-only pertama sebesar Rp30.000 pada receiptId 40
+    const r1Req = service.requestCashExpenseApproval(cashier, {
+      requestKey: "cr-rcpt-only",
+      shiftId: shift.id,
+      direction: "CASH_OUT",
+      category: "SUPPLIER_PAYMENT",
+      amountRp: 30000,
+      reason: "DP via receipt",
+      referenceCode: "SJ-040",
+      supplierId: 1,
+      receiptId: 40,
+    });
+    const r1Apr = service.approveCashExpense(admin, r1Req.id, { decision: "APPROVED" });
+    service.recordCashMovement(cashier, {
+      attemptKey: "cr-mv-rcpt",
+      shiftId: shift.id,
+      direction: "CASH_OUT",
+      category: "SUPPLIER_PAYMENT",
+      amountRp: 30000,
+      reason: "DP via receipt",
+      referenceCode: "SJ-040",
+      approvalId: r1Apr.id,
+      supplierId: 1,
+      receiptId: 40,
+    });
+
+    // Coba bayar faktur INV-COMMITTED (nilai Rp50.000, receiptId 40) sebesar Rp25.000 -> total Rp55.000 > Rp50.000 ditolak
+    const r2Req = service.requestCashExpenseApproval(cashier, {
+      requestKey: "cr-inv-over",
+      shiftId: shift.id,
+      direction: "CASH_OUT",
+      category: "SUPPLIER_PAYMENT",
+      amountRp: 25000,
+      reason: "Bayar faktur berlebih",
+      referenceCode: "INV-COMMITTED",
+      supplierId: 1,
+      invoiceId: 102,
+    });
+    const r2Apr = service.approveCashExpense(admin, r2Req.id, { decision: "APPROVED" });
+    assert.throws(
+      () =>
+        service.recordCashMovement(cashier, {
+          attemptKey: "cr-mv-inv-over",
+          shiftId: shift.id,
+          direction: "CASH_OUT",
+          category: "SUPPLIER_PAYMENT",
+          amountRp: 25000,
+          reason: "Bayar faktur berlebih",
+          referenceCode: "INV-COMMITTED",
+          approvalId: r2Apr.id,
+          supplierId: 1,
+          invoiceId: 102,
+        }),
+      ValidationError,
+    );
+
+    // Pembayaran parsial sah Rp20.000 (total Rp30.000 + Rp20.000 = Rp50.000) berhasil & retry idempoten
+    const r3Req = service.requestCashExpenseApproval(cashier, {
+      requestKey: "cr-inv-ok",
+      shiftId: shift.id,
+      direction: "CASH_OUT",
+      category: "SUPPLIER_PAYMENT",
+      amountRp: 20000,
+      reason: "Pelunasan sisa faktur",
+      referenceCode: "INV-COMMITTED",
+      supplierId: 1,
+      invoiceId: 102,
+    });
+    const r3Apr = service.approveCashExpense(admin, r3Req.id, { decision: "APPROVED" });
+    const mvOk = service.recordCashMovement(cashier, {
+      attemptKey: "cr-mv-inv-ok",
+      shiftId: shift.id,
+      direction: "CASH_OUT",
+      category: "SUPPLIER_PAYMENT",
+      amountRp: 20000,
+      reason: "Pelunasan sisa faktur",
+      referenceCode: "INV-COMMITTED",
+      approvalId: r3Apr.id,
+      supplierId: 1,
+      invoiceId: 102,
+    });
+    const mvRetry = service.recordCashMovement(cashier, {
+      attemptKey: "cr-mv-inv-ok",
+      shiftId: shift.id,
+      direction: "CASH_OUT",
+      category: "SUPPLIER_PAYMENT",
+      amountRp: 20000,
+      reason: "Pelunasan sisa faktur",
+      referenceCode: "INV-COMMITTED",
+      approvalId: r3Apr.id,
+      supplierId: 1,
+      invoiceId: 102,
+    });
+    assert.equal(mvOk.duplicate, false);
+    assert.equal(mvRetry.duplicate, true);
+    assert.equal(mvRetry.id, mvOk.id);
+    assert.equal(service.getCashLedgerSummary(cashier, shift.id).supplierPaymentOutRp, 50000);
   } finally {
     db.close();
     database.cleanup();

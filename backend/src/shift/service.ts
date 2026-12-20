@@ -558,6 +558,16 @@ export function createShiftService(db: DatabaseSync, deps: { now?: () => number 
     return { cashRp, qrisManualRp, totalSalesRp: cashRp + qrisManualRp, saleCount };
   }
 
+  function calculateCashLedgerDelta(shiftId: number): number {
+    const row = db
+      .prepare(
+        `SELECT COALESCE(SUM(CASE WHEN direction = 'CASH_IN' THEN amount_rp ELSE -amount_rp END), 0) AS delta
+         FROM cash_movements WHERE shift_id = ?`,
+      )
+      .get(shiftId) as { delta: number };
+    return Number(row.delta);
+  }
+
   function readSnapshot<T>(read: () => T): T {
     db.exec("BEGIN");
     try {
@@ -627,7 +637,7 @@ export function createShiftService(db: DatabaseSync, deps: { now?: () => number 
       closedAtMs: Number(shift.closed_at_ms),
       closedBy: Number(closing.closed_by),
       openingCashRp,
-      expectedCashRp: (openingCashRp ?? 0) + cashRp,
+      expectedCashRp: (openingCashRp ?? 0) + cashRp + calculateCashLedgerDelta(shiftId),
       declaredCashRp:
         closing.declared_cash_rp === null ? null : Number(closing.declared_cash_rp),
       varianceRp: closing.variance_rp === null ? null : Number(closing.variance_rp),
@@ -768,7 +778,7 @@ export function createShiftService(db: DatabaseSync, deps: { now?: () => number 
         const { cashRp, qrisManualRp, saleCount } = calculateTotals(shiftId);
         const openingCashRp =
           shift.opening_cash_rp === null ? null : Number(shift.opening_cash_rp);
-        const expectedCashRp = (openingCashRp ?? 0) + cashRp;
+        const expectedCashRp = (openingCashRp ?? 0) + cashRp + calculateCashLedgerDelta(shiftId);
         const varianceRp = declaredCashRp === null ? null : declaredCashRp - expectedCashRp;
         if (varianceRp !== null && varianceRp !== 0 && varianceNote === null) {
           throw new ValidationError(
@@ -842,7 +852,7 @@ export function createShiftService(db: DatabaseSync, deps: { now?: () => number 
         return {
           shiftId: Number(shift.id), openingCashRp,
           cashTotalRp: totals.cashRp, qrisTotalRp: totals.qrisManualRp,
-          expectedCashRp: (openingCashRp ?? 0) + totals.cashRp,
+          expectedCashRp: (openingCashRp ?? 0) + totals.cashRp + calculateCashLedgerDelta(Number(shift.id)),
           saleCount: totals.saleCount,
         };
       });
@@ -1155,6 +1165,7 @@ export function createShiftService(db: DatabaseSync, deps: { now?: () => number 
         }
 
         let invoiceAmountRp: number | null = null;
+        let resolvedAllocationReceiptId: number | null = receiptId;
         if (category === "SUPPLIER_PAYMENT") {
           const ref = verifySupplierPayableReference(db, {
             supplierId: supplierId as number,
@@ -1162,26 +1173,31 @@ export function createShiftService(db: DatabaseSync, deps: { now?: () => number 
             invoiceId,
           });
           invoiceAmountRp = ref.invoiceAmountRp;
+          resolvedAllocationReceiptId = ref.receiptId;
 
-          // Pencegahan pembayaran ganda pada faktur/penerimaan yang sama (V2-TASK-133)
+          // Pencegahan pembayaran ganda pada identitas payable yang sama (receipt/invoice)
           if (invoiceId !== null) {
             const paidRow = db
               .prepare(
-                "SELECT COALESCE(SUM(amount_rp), 0) AS total FROM supplier_payment_allocations WHERE invoice_id = ?",
+                `SELECT COALESCE(SUM(amount_rp), 0) AS total
+                 FROM supplier_payment_allocations
+                 WHERE invoice_id = ? OR (? IS NOT NULL AND receipt_id = ?)`,
               )
-              .get(invoiceId) as { total: number };
+              .get(invoiceId, resolvedAllocationReceiptId, resolvedAllocationReceiptId) as {
+              total: number;
+            };
             if (invoiceAmountRp !== null && Number(paidRow.total) + amountRp > invoiceAmountRp) {
               throw new ValidationError(
                 "Total pembayaran supplier melebihi nilai faktur pembelian.",
                 "amountRp",
               );
             }
-          } else if (receiptId !== null) {
+          } else if (resolvedAllocationReceiptId !== null) {
             const existingAlloc = db
               .prepare(
                 "SELECT id FROM supplier_payment_allocations WHERE receipt_id = ? LIMIT 1",
               )
-              .get(receiptId) as { id: number } | undefined;
+              .get(resolvedAllocationReceiptId) as { id: number } | undefined;
             if (existingAlloc) {
               throw new ValidationError(
                 "Penerimaan ini sudah memiliki pembayaran supplier yang tercatat.",
@@ -1222,7 +1238,7 @@ export function createShiftService(db: DatabaseSync, deps: { now?: () => number 
             `INSERT INTO supplier_payment_allocations (
                cash_movement_id, supplier_id, receipt_id, invoice_id, amount_rp, allocated_at_ms
              ) VALUES (?, ?, ?, ?, ?, ?)`,
-          ).run(movementId, supplierId, receiptId, invoiceId, amountRp, recordedAtMs);
+          ).run(movementId, supplierId, resolvedAllocationReceiptId, invoiceId, amountRp, recordedAtMs);
         }
 
         if (approvalId !== null) {

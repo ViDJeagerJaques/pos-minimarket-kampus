@@ -2262,6 +2262,7 @@ export function verifySupplierPayableReference(
       );
     }
   }
+  let resolvedReceiptId = receiptId;
   let invoiceAmountRp: number | null = null;
   if (invoiceId !== null) {
     const hasInvoicesTable = db
@@ -2304,13 +2305,21 @@ export function verifySupplierPayableReference(
         "invoiceId",
       );
     }
-    if (receiptId !== null && invoice.receipt_id !== null && Number(invoice.receipt_id) !== receiptId) {
+    if (invoice.receipt_id === null) {
+      throw new ValidationError(
+        "Faktur pembelian draft belum tercommit ke penerimaan barang dan tidak boleh direferensikan untuk pembayaran.",
+        "invoiceId",
+      );
+    }
+    const invoiceReceiptId = Number(invoice.receipt_id);
+    if (receiptId !== null && invoiceReceiptId !== receiptId) {
       throw new ValidationError(
         "Referensi faktur tidak terhubung dengan penerimaan yang dipilih.",
         "invoiceId",
       );
     }
+    resolvedReceiptId = invoiceReceiptId;
     invoiceAmountRp = Number(invoice.amount_rp);
   }
-  return { supplierId, receiptId, invoiceId, invoiceAmountRp };
+  return { supplierId, receiptId: resolvedReceiptId, invoiceId, invoiceAmountRp };
 }
