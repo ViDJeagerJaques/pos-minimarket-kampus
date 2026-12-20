@@ -4,7 +4,7 @@ import { AuthRequiredError, ForbiddenError } from "../auth/errors.ts";
 import type { SessionUser } from "../auth/session.ts";
 import { PrintError, PrintValidationError, PrinterUnavailableError, SaleNotFoundError } from "./errors.ts";
 import { createVirtualPrinterAdapter } from "./printer.ts";
-import { formatReceiptText } from "./receipt.ts";
+import { formatReceiptText, validateStoreIdentity, type StoreIdentity } from "./receipt.ts";
 import type { PrintResult, PrinterAdapter, Receipt, ReceiptView } from "./types.ts";
 
 export type RecentSale = { saleId: number; saleNo: string; committedAtMs: number; totalRp: number; method: CheckoutPaymentMethod };
@@ -18,6 +18,10 @@ export type PrintService = {
   getReceipt(actor: SessionUser, saleId: unknown): ReceiptView;
   /** Mencetak/cetak ulang. Hanya CASHIER pemilik sale. Tidak menulis DB. */
   print(actor: SessionUser, saleId: unknown, body?: unknown): PrintResult;
+  /** Membaca identitas toko tervalidasi (null bila belum dikonfigurasi). */
+  getStoreIdentity(actor: SessionUser): StoreIdentity | null;
+  /** Menyimpan identitas toko tervalidasi (khusus ADMIN). Tidak mengubah transaksi lama. */
+  setStoreIdentity(actor: SessionUser, input: unknown): StoreIdentity;
 };
 
 type SaleRow = {
@@ -74,11 +78,54 @@ export function createPrintService(
 ): PrintService {
   const printer = deps.printer ?? createVirtualPrinterAdapter({ now: deps.now });
 
+  // Pastikan tabel konfigurasi identitas tersedia saat inisialisasi service,
+  // sehingga jalur baca (readStoredIdentity/getReceipt/print) tetap murni read-only.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS store_identity_config (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      store_name TEXT NOT NULL CHECK (length(trim(store_name)) > 0),
+      tagline TEXT,
+      address TEXT,
+      phone TEXT,
+      logo_path TEXT,
+      approved INTEGER NOT NULL CHECK (approved IN (0, 1)),
+      updated_by INTEGER NOT NULL REFERENCES users(id),
+      updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms >= 0)
+    ) STRICT;
+  `);
+
+  function readStoredIdentity(): StoreIdentity | null {
+    const row = db
+      .prepare(
+        `SELECT store_name, tagline, address, phone, logo_path, approved
+         FROM store_identity_config WHERE id = 1`,
+      )
+      .get() as
+      | {
+          store_name: string;
+          tagline: string | null;
+          address: string | null;
+          phone: string | null;
+          logo_path: string | null;
+          approved: number;
+        }
+      | undefined;
+    if (!row || Number(row.approved) !== 1) return null;
+    return validateStoreIdentity({
+      storeName: String(row.store_name),
+      tagline: row.tagline === null ? null : String(row.tagline),
+      address: row.address === null ? null : String(row.address),
+      phone: row.phone === null ? null : String(row.phone),
+      logoPath: row.logo_path === null ? null : String(row.logo_path),
+      approved: true,
+    });
+  }
+
   function assertActiveActor(actor: SessionUser): void {
     const row = db
       .prepare("SELECT role, active FROM users WHERE id = ?")
       .get(actor.userId) as { role: string; active: number } | undefined;
-    if (!row || Number(row.active) !== 1) {
+    if (!row || Number(row.active) !== 1 || String(row.role) !== actor.role) {
       throw new AuthRequiredError("Sesi pengguna tidak lagi valid.");
     }
   }
@@ -210,7 +257,52 @@ export function createPrintService(
     },
     getReceipt(actor, saleIdInput) {
       const receipt = loadCommittedReceipt(actor, saleIdInput);
-      return { receipt, text: formatReceiptText(receipt), demo: true };
+      const identity = readStoredIdentity();
+      return {
+        receipt,
+        text: formatReceiptText(receipt, identity ?? undefined),
+        demo: true,
+      };
+    },
+
+    getStoreIdentity(actor) {
+      assertActiveActor(actor);
+      if (actor.role !== "ADMIN" && actor.role !== "CASHIER") {
+        throw new ForbiddenError("Akses identitas toko ditolak.");
+      }
+      return readStoredIdentity();
+    },
+
+    setStoreIdentity(actor, input) {
+      assertActiveActor(actor);
+      if (actor.role !== "ADMIN") {
+        throw new ForbiddenError("Hanya ADMIN yang boleh mengubah identitas toko.");
+      }
+      const valid = validateStoreIdentity(input);
+      const updatedAtMs = (deps.now ?? (() => Date.now()))();
+      db.prepare(
+        `INSERT INTO store_identity_config
+           (id, store_name, tagline, address, phone, logo_path, approved, updated_by, updated_at_ms)
+         VALUES (1, ?, ?, ?, ?, ?, 1, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           store_name = excluded.store_name,
+           tagline = excluded.tagline,
+           address = excluded.address,
+           phone = excluded.phone,
+           logo_path = excluded.logo_path,
+           approved = 1,
+           updated_by = excluded.updated_by,
+           updated_at_ms = excluded.updated_at_ms`,
+      ).run(
+        valid.storeName,
+        valid.tagline,
+        valid.address,
+        valid.phone,
+        valid.logoPath,
+        actor.userId,
+        updatedAtMs,
+      );
+      return valid;
     },
 
     print(actor, saleIdInput, body) {
@@ -222,7 +314,8 @@ export function createPrintService(
         throw new PrintValidationError("Body cetak belum sesuai.");
       }
       const receipt = loadCommittedReceipt(actor, saleIdInput);
-      const attempt = printer.print(receipt);
+      const identity = readStoredIdentity();
+      const attempt = printer.print(receipt, identity ?? undefined);
       if (!attempt.ok) {
         // Tidak ada write sama sekali: sale/payment/stok mengikuti commit awal.
         throw new PrinterUnavailableError(attempt.reason);

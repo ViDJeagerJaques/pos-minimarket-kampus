@@ -109,7 +109,7 @@ export function ReceiptPanel({ dataSource, saleId, onSessionExpired, autoLoad = 
   return (
     <section className="receipt-panel" aria-label="Struk transaksi tersimpan">
       <p className="muted" style={{ fontSize: "12.5px", margin: "0 0 10px" }}>
-        Struk virtual DEMO dari transaksi tersimpan. Printer fisik belum diuji; ini
+        Struk virtual DEMO dari transaksi tersimpan. Printer thermal fisik belum diuji (VAL-04 / V2-WP-045); ini
         bukan bukti pembayaran.
       </p>
       {collapsiblePreview && <Button variant="secondary" aria-expanded={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>{previewOpen ? "Tutup pratinjau struk" : "Lihat pratinjau struk"}</Button>}
