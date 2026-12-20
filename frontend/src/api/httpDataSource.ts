@@ -21,6 +21,7 @@ import type {
   CatalogProduct,
   RecordCashMovementInput,
   RequestCashApprovalInput,
+  ShiftClosingReceiptDto,
   CatalogQuery,
   CategorySummary,
   CheckoutPaymentMethod,
@@ -1245,6 +1246,10 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     if (!isPositiveInt(shiftId)) throw new ApiError(422, "VALIDATION_ERROR", "Shift tidak valid.");
     return toShiftClosing(await request("GET", `/shifts/${shiftId}/close`, undefined, requireToken()));
   }
+  async function getShiftClosingReceipt(shiftId: number): Promise<ShiftClosingReceiptDto> {
+    if (!isPositiveInt(shiftId)) throw new ApiError(422, "VALIDATION_ERROR", "Shift tidak valid.");
+    return (await request("GET", `/shifts/${shiftId}/close/receipt`, undefined, requireToken())) as ShiftClosingReceiptDto;
+  }
   async function closeShift(shiftId: number, input: { closeKey: string; declaredCashRp: number; varianceNote?: string | null }): Promise<ShiftClosing> {
     if (!isPositiveInt(shiftId) || !input.closeKey || !isNonNegativeInt(input.declaredCashRp) || input.declaredCashRp > 1_000_000_000)
       throw new ApiError(422, "VALIDATION_ERROR", "Data penutupan tidak valid.");
@@ -1544,6 +1549,7 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     openShift,
     getShiftClosePreview,
     getShiftClosing,
+    getShiftClosingReceipt,
     closeShift,
     getCashLedgerSummary,
     requestCashExpenseApproval,

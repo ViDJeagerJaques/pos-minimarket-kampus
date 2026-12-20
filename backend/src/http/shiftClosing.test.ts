@@ -309,5 +309,39 @@ test("GET preview dan hasil penutupan: owner, 403, 404 dan read-only", async () 
     assert.equal((await call(base, previewPath, { token })).status, 409);
     assert.equal((await call(base, closePath, { token: other })).status, 403);
     assert.equal((await call(base, closePath, { token: admin })).status, 403);
+
+    // V2-WP-038: struk tutup shift via HTTP minimal
+    const receiptPath = `/shifts/${id}/close/receipt`;
+    assert.equal((await call(base, receiptPath, { token: other })).status, 403);
+    assert.equal((await call(base, receiptPath, { token: admin })).status, 403);
+    assert.equal((await call(base, receiptPath)).status, 401);
+    const receiptRes = await call(base, receiptPath, { token });
+    assert.equal(receiptRes.status, 200);
+    const receiptData = receiptRes.json.data as {
+      shiftId: number;
+      closeKey: string;
+      formulaStatus: string;
+      demo: boolean;
+      text: string;
+    };
+    assert.equal(receiptData.shiftId, id);
+    assert.equal(receiptData.closeKey, "http-read-close");
+    assert.equal(receiptData.formulaStatus, "CANDIDATE_PENDING_BIZ17_VAL05");
+    assert.equal(receiptData.demo, true);
+    assert.match(receiptData.text, /STRUK TUTUP SHIFT \(KANDIDAT\)/);
+
+    // Gate operasional BIZ-17/VAL-05 fail-closed
+    const prevProfile = process.env.POS_DB_PROFILE;
+    const prevBiz17 = process.env.POS_BIZ_17_APPROVED;
+    try {
+      process.env.POS_DB_PROFILE = "operational";
+      delete process.env.POS_BIZ_17_APPROVED;
+      assert.equal((await call(base, receiptPath, { token })).status, 403);
+    } finally {
+      if (prevProfile === undefined) delete process.env.POS_DB_PROFILE;
+      else process.env.POS_DB_PROFILE = prevProfile;
+      if (prevBiz17 === undefined) delete process.env.POS_BIZ_17_APPROVED;
+      else process.env.POS_BIZ_17_APPROVED = prevBiz17;
+    }
   } finally { await running.close(); db.close(); database.cleanup(); }
 });
