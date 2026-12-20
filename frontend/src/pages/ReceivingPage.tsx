@@ -100,6 +100,8 @@ export function ReceivingPage({
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyKey, setHistoryKey] = useState(0);
   const [pricingProducts, setPricingProducts] = useState<CatalogProduct[]>([]);
+  const [pricingProductsError, setPricingProductsError] = useState<string | null>(null);
+  const [pricingProductsRetryKey, setPricingProductsRetryKey] = useState(0);
   const pricingProductsLoadedRef = useRef(false);
 
   useEffect(() => {
@@ -107,7 +109,7 @@ export function ReceivingPage({
       return;
     }
     let cancelled = false;
-    pricingProductsLoadedRef.current = true;
+    setPricingProductsError(null);
     (async () => {
       const collected: CatalogProduct[] = [];
       const pageSize = 100;
@@ -121,18 +123,27 @@ export function ReceivingPage({
         collected.push(...page);
         if (page.length < pageSize) break;
       }
-      if (!cancelled) setPricingProducts(collected);
+      if (!cancelled) {
+        pricingProductsLoadedRef.current = true;
+        setPricingProducts(collected);
+        setPricingProductsError(null);
+      }
     })().catch((err) => {
       if (cancelled) return;
-      pricingProductsLoadedRef.current = false;
       if (err instanceof ApiError && err.isSessionExpired) {
         onSessionExpired();
+        return;
       }
+      setPricingProductsError(
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : "Gagal memuat daftar produk untuk riwayat & penawaran harga.",
+      );
     });
     return () => {
       cancelled = true;
     };
-  }, [activeTab, _currentUser.role, dataSource, onSessionExpired]);
+  }, [activeTab, _currentUser.role, dataSource, onSessionExpired, pricingProductsRetryKey]);
 
   const supplierSelectId = useId();
   const supplierRefId = useId();
@@ -798,13 +809,29 @@ export function ReceivingPage({
       )}
 
       {activeTab === "pricing" && (
-        <SupplierPricingPanel
-          dataSource={dataSource}
-          suppliers={suppliers ?? []}
-          products={pricingProducts}
-          currentRole={_currentUser.role}
-          onSessionExpired={onSessionExpired}
-        />
+        <>
+          {pricingProductsError && (
+            <div className="admin-card account-load-error" style={{ marginBottom: "12px" }}>
+              <p className="field-error" role="alert" style={{ margin: 0 }}>
+                {pricingProductsError}
+              </p>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setPricingProductsRetryKey((k) => k + 1)}
+              >
+                Muat ulang daftar produk pricing
+              </Button>
+            </div>
+          )}
+          <SupplierPricingPanel
+            dataSource={dataSource}
+            suppliers={suppliers ?? []}
+            products={pricingProducts}
+            currentRole={_currentUser.role}
+            onSessionExpired={onSessionExpired}
+          />
+        </>
       )}
 
       {showConfirm && (

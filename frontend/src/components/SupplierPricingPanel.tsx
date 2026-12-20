@@ -172,10 +172,20 @@ export function SupplierPricingPanel({
   const [histLoading, setHistLoading] = useState(false);
   const [priceHistory, setPriceHistory] = useState<PurchasePriceHistoryEntryDto[]>([]);
 
-  const cmpSelectionRef = useRef({ productId: cmpProductId, unitCode: cmpUnitCode });
+  const cmpSelectionRef = useRef({
+    productId: cmpProductId,
+    unitCode: cmpUnitCode,
+    asOfDate: cmpAsOfDate,
+    fromDate: cmpFromDate,
+  });
   useEffect(() => {
-    cmpSelectionRef.current = { productId: cmpProductId, unitCode: cmpUnitCode };
-  }, [cmpProductId, cmpUnitCode]);
+    cmpSelectionRef.current = {
+      productId: cmpProductId,
+      unitCode: cmpUnitCode,
+      asOfDate: cmpAsOfDate,
+      fromDate: cmpFromDate,
+    };
+  }, [cmpProductId, cmpUnitCode, cmpAsOfDate, cmpFromDate]);
 
   function invalidateComparison() {
     compareGenRef.current += 1;
@@ -381,6 +391,8 @@ export function SupplierPricingPanel({
         void runComparison({
           productId: activeCmp.productId,
           unitCode: activeCmp.unitCode,
+          asOfDate: activeCmp.asOfDate,
+          fromDate: activeCmp.fromDate,
         });
       }
     } catch (error) {
