@@ -1,4 +1,5 @@
 import type { CheckoutPaymentMethod } from "../../../shared/checkoutHash.ts";
+import type { StoreIdentity } from "./receipt.ts";
 
 /**
  * DTO struk TASK-021 (POS-04.03 / AC-04.03).
@@ -66,5 +67,5 @@ export type PrintAttempt =
  */
 export type PrinterAdapter = {
   readonly channel: string;
-  print(receipt: Receipt): PrintAttempt;
+  print(receipt: Receipt, identity?: StoreIdentity): PrintAttempt;
 };

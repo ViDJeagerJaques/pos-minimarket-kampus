@@ -11,8 +11,8 @@ export function createVirtualPrinterAdapter(
   const now = deps.now ?? (() => Date.now());
   return {
     channel: "VIRTUAL",
-    print(receipt) {
-      return { ok: true, printedAtMs: now(), text: formatReceiptText(receipt) };
+    print(receipt, identity) {
+      return { ok: true, printedAtMs: now(), text: formatReceiptText(receipt, identity) };
     },
   };
 }

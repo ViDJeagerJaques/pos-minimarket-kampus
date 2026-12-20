@@ -129,7 +129,7 @@ export function createPrintService(
     const row = db
       .prepare("SELECT role, active FROM users WHERE id = ?")
       .get(actor.userId) as { role: string; active: number } | undefined;
-    if (!row || Number(row.active) !== 1) {
+    if (!row || Number(row.active) !== 1 || String(row.role) !== actor.role) {
       throw new AuthRequiredError("Sesi pengguna tidak lagi valid.");
     }
   }
@@ -319,7 +319,8 @@ export function createPrintService(
         throw new PrintValidationError("Body cetak belum sesuai.");
       }
       const receipt = loadCommittedReceipt(actor, saleIdInput);
-      const attempt = printer.print(receipt);
+      const identity = readStoredIdentity();
+      const attempt = printer.print(receipt, identity ?? undefined);
       if (!attempt.ok) {
         // Tidak ada write sama sekali: sale/payment/stok mengikuti commit awal.
         throw new PrinterUnavailableError(attempt.reason);
