@@ -400,3 +400,87 @@ it("V2-WP-036 ADMIN: hanya melihat panel persetujuan, tanpa kontrol mutasi laci 
   expect(approveCashExpense).toHaveBeenCalledWith(11, { decision: "APPROVED" });
   expect(await screen.findByText(/tidak langsung mencatat uang/i)).toBeTruthy();
 });
+
+it("V2-WP-036 CodeRabbit: retry admin loadShift, reuse attemptKey pada retry mutasi kas, dan invalidasi preview lama bila refresh gagal", async () => {
+  const getCurrentShiftAdmin = vi
+    .fn<PosDataSource["getCurrentShift"]>()
+    .mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR", "Koneksi terputus"))
+    .mockResolvedValueOnce({ id: 7, cashierId: 2, openedAtMs: 1, openingCashRp: 100000 });
+  const getCashLedgerSummary = vi.fn(async () => ({
+    shiftId: 7,
+    openingCashRp: 100000,
+    cashSalesRp: 0,
+    qrisManualRp: 0,
+    cashInRp: 0,
+    cashOutOperationalRp: 0,
+    supplierPaymentOutRp: 0,
+    netExpectedCashRp: 100000,
+    movements: [],
+  }));
+  const u = userEvent.setup();
+  const { unmount } = render(
+    <ShiftDemoPage
+      dataSource={source({ getCurrentShift: getCurrentShiftAdmin, getCashLedgerSummary })}
+      currentUser={{ userId: 1, username: "admin", displayName: "Admin", role: "ADMIN" }}
+      onSessionExpired={vi.fn()}
+      onPendingChange={vi.fn()}
+    />,
+  );
+  expect(await screen.findByText(/Shift aktif gagal dimuat/i)).toBeTruthy();
+  await u.click(screen.getByRole("button", { name: "Coba lagi muat shift" }));
+  expect(await screen.findByRole("row", { name: /Kas bersih harapan/i })).toBeTruthy();
+  expect(getCurrentShiftAdmin).toHaveBeenCalledTimes(2);
+  unmount();
+
+  const keys: string[] = [];
+  const recordCashMovement = vi
+    .fn<NonNullable<PosDataSource["recordCashMovement"]>>()
+    .mockImplementationOnce(async (input) => {
+      keys.push(input.attemptKey);
+      throw new ApiError(0, "NETWORK_ERROR", "Timeout sementara");
+    })
+    .mockImplementationOnce(async (input) => {
+      keys.push(input.attemptKey);
+      return {
+        id: 1,
+        attemptKey: input.attemptKey,
+        shiftId: 7,
+        direction: input.direction,
+        category: input.category,
+        amountRp: input.amountRp,
+        reason: input.reason,
+        referenceCode: input.referenceCode,
+        approvalId: null,
+        supplierId: null,
+        receiptId: null,
+        invoiceId: null,
+        recordedBy: 2,
+        approvedBy: null,
+        recordedAtMs: 2000,
+        duplicate: false,
+      };
+    });
+  const getShiftClosePreview = vi
+    .fn<PosDataSource["getShiftClosePreview"]>()
+    .mockResolvedValueOnce(preview)
+    .mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR", "Preview gagal"));
+  const cashierApi = source({
+    getCashLedgerSummary,
+    recordCashMovement,
+    getShiftClosePreview,
+  });
+  show(cashierApi);
+  expect(await screen.findByRole("heading", { name: "Pratinjau shift #7" })).toBeTruthy();
+
+  await u.type(screen.getByLabelText("Nominal kas (Rp)"), "10000");
+  await u.type(screen.getByLabelText("Alasan mutasi kas"), "Beli plastik");
+  await u.type(screen.getByLabelText("Referensi mutasi kas"), "NOTA-1");
+  await u.click(screen.getByRole("button", { name: "Catat mutasi kas" }));
+  expect(await screen.findByText(/Timeout sementara/i)).toBeTruthy();
+
+  await u.click(screen.getByRole("button", { name: "Catat mutasi kas" }));
+  expect(await screen.findByText(/Pratinjau penutupan gagal dimuat ulang/i)).toBeTruthy();
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).toBe(keys[1]);
+  expect(screen.queryByRole("heading", { name: "Pratinjau shift #7" })).toBeNull();
+});

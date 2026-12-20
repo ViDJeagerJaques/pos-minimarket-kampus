@@ -68,7 +68,13 @@ export function ShiftDemoPage({
   const [decisionApprovalId, setDecisionApprovalId] = useState("");
   const [decisionNote, setDecisionNote] = useState("");
   const [adminShiftId, setAdminShiftId] = useState<number | null>(null);
+  const [adminShiftError, setAdminShiftError] = useState("");
   const mountedRef = useRef(true);
+  const ledgerReqGenRef = useRef(0);
+  const activeLedgerShiftIdRef = useRef<number | null>(null);
+  const adminShiftGenRef = useRef(0);
+  const pendingCashAttemptRef = useRef<{ signature: string; key: string } | null>(null);
+  const pendingApprovalReqRef = useRef<{ signature: string; key: string } | null>(null);
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
@@ -82,6 +88,7 @@ export function ShiftDemoPage({
   const owner = currentUser.role === "CASHIER" && dataSource.authMode !== "DEMO";
   const isCashAdmin = currentUser.role === "ADMIN" && dataSource.authMode !== "DEMO";
   const activeLedgerShiftId = owner ? (shift?.id ?? null) : isCashAdmin ? adminShiftId : null;
+  activeLedgerShiftIdRef.current = activeLedgerShiftId;
   const hasCashLedgerApi =
     typeof dataSource.getCashLedgerSummary === "function" &&
     dataSource.authMode !== "DEMO" &&
@@ -89,14 +96,25 @@ export function ShiftDemoPage({
 
   async function refreshCashLedger(targetShiftId: number) {
     if (!dataSource.getCashLedgerSummary) return;
+    const reqId = ++ledgerReqGenRef.current;
     try {
       const summary = await dataSource.getCashLedgerSummary(targetShiftId);
-      if (mountedRef.current) {
+      if (
+        mountedRef.current &&
+        reqId === ledgerReqGenRef.current &&
+        activeLedgerShiftIdRef.current === targetShiftId
+      ) {
         setCashLedger(summary);
         setCashLedgerError("");
       }
     } catch (error) {
-      if (!mountedRef.current) return;
+      if (
+        !mountedRef.current ||
+        reqId !== ledgerReqGenRef.current ||
+        activeLedgerShiftIdRef.current !== targetShiftId
+      ) {
+        return;
+      }
       if (error instanceof ApiError && error.isSessionExpired) {
         onSessionExpired();
         return;
@@ -105,23 +123,29 @@ export function ShiftDemoPage({
     }
   }
 
+  async function loadAdminShift() {
+    if (!isCashAdmin || !dataSource.getCashLedgerSummary) return;
+    const reqId = ++adminShiftGenRef.current;
+    try {
+      const current = await dataSource.getCurrentShift();
+      if (!mountedRef.current || reqId !== adminShiftGenRef.current) return;
+      setAdminShiftId(current?.id ?? null);
+      setAdminShiftError("");
+    } catch (error) {
+      if (!mountedRef.current || reqId !== adminShiftGenRef.current) return;
+      if (error instanceof ApiError && error.isSessionExpired) {
+        onSessionExpired();
+        return;
+      }
+      setAdminShiftError("Shift aktif gagal dimuat. Coba muat ulang.");
+    }
+  }
+
   useEffect(() => {
     if (!isCashAdmin || !dataSource.getCashLedgerSummary) return;
-    let active = true;
-    dataSource
-      .getCurrentShift()
-      .then((current) => {
-        if (!active) return;
-        setAdminShiftId(current?.id ?? null);
-      })
-      .catch((error) => {
-        if (!active) return;
-        if (error instanceof ApiError && error.isSessionExpired) onSessionExpired();
-      });
-    return () => {
-      active = false;
-    };
-  }, [dataSource, isCashAdmin, onSessionExpired]);
+    void loadAdminShift();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dataSource, isCashAdmin]);
 
   useEffect(() => {
     if (!hasCashLedgerApi || activeLedgerShiftId === null) return;
@@ -175,8 +199,25 @@ export function ShiftDemoPage({
           setCashOpsMsg("Layanan pengajuan persetujuan kas tidak tersedia.");
           return;
         }
+        const signature = JSON.stringify({
+          mode: "REQUEST_APPROVAL",
+          shiftId: shift.id,
+          direction: cashDir,
+          category: cashCat,
+          amountRp,
+          reason,
+          referenceCode,
+          supplierId,
+          receiptId,
+          invoiceId,
+        });
+        const requestKey =
+          pendingApprovalReqRef.current?.signature === signature
+            ? pendingApprovalReqRef.current.key
+            : `apr_${crypto.randomUUID()}`;
+        pendingApprovalReqRef.current = { signature, key: requestKey };
         const created = await dataSource.requestCashExpenseApproval({
-          requestKey: `apr_${crypto.randomUUID()}`,
+          requestKey,
           shiftId: shift.id,
           direction: cashDir,
           category: cashCat,
@@ -187,6 +228,7 @@ export function ShiftDemoPage({
           ...(receiptId !== null ? { receiptId } : {}),
           ...(invoiceId !== null ? { invoiceId } : {}),
         });
+        pendingApprovalReqRef.current = null;
         setCashOpsMsg(
           `Pengajuan #${created.id} tersimpan (${created.status}). Persetujuan belum mencatat mutasi uang.`,
         );
@@ -195,8 +237,26 @@ export function ShiftDemoPage({
           setCashOpsMsg("Layanan pencatatan mutasi kas tidak tersedia.");
           return;
         }
+        const signature = JSON.stringify({
+          mode: "RECORD",
+          shiftId: shift.id,
+          direction: cashDir,
+          category: cashCat,
+          amountRp,
+          reason,
+          referenceCode,
+          approvalId,
+          supplierId,
+          receiptId,
+          invoiceId,
+        });
+        const attemptKey =
+          pendingCashAttemptRef.current?.signature === signature
+            ? pendingCashAttemptRef.current.key
+            : `cm_${crypto.randomUUID()}`;
+        pendingCashAttemptRef.current = { signature, key: attemptKey };
         const recorded = await dataSource.recordCashMovement({
-          attemptKey: `cm_${crypto.randomUUID()}`,
+          attemptKey,
           shiftId: shift.id,
           direction: cashDir,
           category: cashCat,
@@ -208,16 +268,38 @@ export function ShiftDemoPage({
           ...(receiptId !== null ? { receiptId } : {}),
           ...(invoiceId !== null ? { invoiceId } : {}),
         });
-        setCashOpsMsg(
-          recorded.duplicate
-            ? `Mutasi kas #${recorded.id} sudah tercatat sebelumnya (idempoten).`
-            : `Mutasi kas #${recorded.id} tersimpan.`,
-        );
+        pendingCashAttemptRef.current = null;
         setCashAmount("");
         setCashReason("");
         setCashRefCode("");
         setCashApprovalId("");
         await refreshCashLedger(shift.id);
+        let previewWarning = "";
+        try {
+          const freshPreview = await dataSource.getShiftClosePreview(shift.id);
+          if (mountedRef.current) {
+            if (freshPreview.shiftId === shift.id) {
+              setPreview(freshPreview);
+            } else {
+              setPreview(null);
+              previewWarning = " Pratinjau penutupan tidak cocok; muat ulang sebelum menutup shift.";
+            }
+          }
+        } catch (previewError) {
+          if (previewError instanceof ApiError && previewError.isSessionExpired) {
+            onSessionExpired();
+            return;
+          }
+          if (mountedRef.current) {
+            setPreview(null);
+            previewWarning = " Pratinjau penutupan gagal dimuat ulang; jangan gunakan angka lama.";
+          }
+        }
+        setCashOpsMsg(
+          (recorded.duplicate
+            ? `Mutasi kas #${recorded.id} sudah tercatat sebelumnya (idempoten).`
+            : `Mutasi kas #${recorded.id} tersimpan.`) + previewWarning,
+        );
       }
     } catch (error) {
       if (error instanceof ApiError && error.isSessionExpired) {
@@ -748,6 +830,14 @@ export function ShiftDemoPage({
           </div>
 
           {cashLedgerError && <p className="field-error" role="alert" style={{ margin: 0 }}>{cashLedgerError}</p>}
+          {isCashAdmin && adminShiftError && (
+            <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+              <p className="field-error" role="alert" style={{ margin: 0 }}>{adminShiftError}</p>
+              <Button variant="secondary" disabled={cashOpsBusy} onClick={() => void loadAdminShift()}>
+                Coba lagi muat shift
+              </Button>
+            </div>
+          )}
           {cashOpsMsg && <p role="alert" className="muted" style={{ margin: 0 }}>{cashOpsMsg}</p>}
 
           {cashLedger && (
