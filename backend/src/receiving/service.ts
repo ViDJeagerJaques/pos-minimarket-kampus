@@ -2218,3 +2218,108 @@ function loadAttachmentById(db: DatabaseSync, attachmentId: number): ReceivingAt
     uploadedAtMs: Number(row.uploaded_at_ms),
   };
 }
+
+export type SupplierPayableReference = {
+  supplierId: number;
+  receiptId: number | null;
+  invoiceId: number | null;
+  invoiceAmountRp: number | null;
+};
+
+/**
+ * Verifikasi read-only bahwa referensi pembayaran supplier merujuk pemasok,
+ * penerimaan (`goods_receipts`), dan/atau faktur pembelian (`receiving_invoices`)
+ * yang sah dan konsisten (V2-WP-035 / V2-TASK-133).
+ */
+export function verifySupplierPayableReference(
+  db: DatabaseSync,
+  input: { supplierId: number; receiptId: number | null; invoiceId: number | null },
+): SupplierPayableReference {
+  const { supplierId, receiptId, invoiceId } = input;
+  if (receiptId === null && invoiceId === null) {
+    throw new ValidationError(
+      "Pembayaran supplier wajib merujuk penerimaan (receiptId) atau faktur pembelian (invoiceId).",
+      "receiptId",
+    );
+  }
+  const supplier = db
+    .prepare("SELECT id FROM suppliers WHERE id = ?")
+    .get(supplierId) as { id: number } | undefined;
+  if (!supplier) {
+    throw new ValidationError("Supplier tidak ditemukan.", "supplierId");
+  }
+  if (receiptId !== null) {
+    const receipt = db
+      .prepare("SELECT id, supplier_id FROM goods_receipts WHERE id = ?")
+      .get(receiptId) as { id: number; supplier_id: number } | undefined;
+    if (!receipt) {
+      throw new ValidationError("Referensi penerimaan (receiptId) tidak ditemukan.", "receiptId");
+    }
+    if (Number(receipt.supplier_id) !== supplierId) {
+      throw new ValidationError(
+        "Referensi penerimaan tidak cocok dengan supplier yang dipilih.",
+        "receiptId",
+      );
+    }
+  }
+  let resolvedReceiptId = receiptId;
+  let invoiceAmountRp: number | null = null;
+  if (invoiceId !== null) {
+    const hasInvoicesTable = db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'receiving_invoices'",
+      )
+      .get() as { name: string } | undefined;
+    if (!hasInvoicesTable) {
+      throw new ValidationError(
+        "Tabel faktur pembelian belum tersedia pada database ini.",
+        "invoiceId",
+      );
+    }
+    const invoice = db
+      .prepare(
+        `SELECT id, supplier_id, receipt_id, doc_type, amount_rp
+         FROM receiving_invoices WHERE id = ?`,
+      )
+      .get(invoiceId) as
+      | {
+          id: number;
+          supplier_id: number;
+          receipt_id: number | null;
+          doc_type: string;
+          amount_rp: number;
+        }
+      | undefined;
+    if (!invoice) {
+      throw new ValidationError("Referensi faktur (invoiceId) tidak ditemukan.", "invoiceId");
+    }
+    if (String(invoice.doc_type) !== "PURCHASE_INVOICE") {
+      throw new ValidationError(
+        "Pembayaran supplier hanya boleh merujuk faktur pembelian (PURCHASE_INVOICE).",
+        "invoiceId",
+      );
+    }
+    if (Number(invoice.supplier_id) !== supplierId) {
+      throw new ValidationError(
+        "Referensi faktur tidak cocok dengan supplier yang dipilih.",
+        "invoiceId",
+      );
+    }
+    if (invoice.receipt_id === null) {
+      throw new ValidationError(
+        "Faktur pembelian draft belum tercommit ke penerimaan barang dan tidak boleh direferensikan untuk pembayaran.",
+        "invoiceId",
+      );
+    }
+    const invoiceReceiptId = Number(invoice.receipt_id);
+    if (receiptId !== null && invoiceReceiptId !== receiptId) {
+      throw new ValidationError(
+        "Referensi faktur tidak terhubung dengan penerimaan yang dipilih.",
+        "invoiceId",
+      );
+    }
+    resolvedReceiptId = invoiceReceiptId;
+    invoiceAmountRp = Number(invoice.amount_rp);
+  }
+  return { supplierId, receiptId: resolvedReceiptId, invoiceId, invoiceAmountRp };
+}
