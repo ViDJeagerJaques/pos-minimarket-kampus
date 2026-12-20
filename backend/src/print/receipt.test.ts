@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatReceiptText } from "./receipt.ts";
+import { formatReceiptText, validateStoreIdentity } from "./receipt.ts";
+import { PrintValidationError } from "./errors.ts";
 import type { Receipt } from "./types.ts";
 
 const RECEIPT: Receipt = {
@@ -52,4 +53,49 @@ test("TASK-021: format struk deterministik (reprint identik) dan QRIS tidak masu
   assert.match(text, /Referensi    : ref-123/);
   assert.match(text, /tidak masuk kas fisik/);
   assert.doesNotMatch(text, /Uang diterima/);
+});
+
+test("V2-WP-029 NEG-02: identitas toko tervalidasi tampil tanpa placeholder; path berbahaya & teks placeholder ditolak", () => {
+  const valid = validateStoreIdentity({
+    storeName: "SAM Mart UMRI",
+    tagline: "Minimarket Kampus Terpercaya",
+    address: "Jl. Tuanku Tambusai, Pekanbaru",
+    phone: "0761-000111",
+    logoPath: "assets/sam-mart-logo.png",
+    approved: true,
+  });
+  const text = formatReceiptText(RECEIPT, valid);
+  assert.match(text, /SAM Mart UMRI/);
+  assert.match(text, /Minimarket Kampus Terpercaya/);
+  assert.match(text, /Logo lokal: assets\/sam-mart-logo\.png/);
+  assert.doesNotMatch(text, /STRUK DEMO/);
+  assert.doesNotMatch(text, /DATA SINTETIS/);
+  assert.doesNotMatch(text, /belum dikonfigurasi/);
+
+  // Tolak approved !== true
+  assert.throws(
+    () => validateStoreIdentity({ storeName: "SAM Mart UMRI", approved: false }),
+    PrintValidationError,
+  );
+  // Tolak placeholder
+  for (const badName of ["Minimarket (DATA SINTETIS)", "STRUK DEMO", "TODO Nama Toko", "Placeholder Mart"]) {
+    assert.throws(
+      () => validateStoreIdentity({ storeName: badName, approved: true }),
+      PrintValidationError,
+    );
+  }
+  // Tolak path logo berbahaya / URL / traversal / ekstensi salah
+  for (const badLogo of [
+    "../secret.png",
+    "assets/../../evil.png",
+    "http://evil.example/logo.png",
+    "C:\\windows\\logo.png",
+    "/etc/passwd.png",
+    "assets/evil.exe",
+  ]) {
+    assert.throws(
+      () => validateStoreIdentity({ storeName: "SAM Mart UMRI", logoPath: badLogo, approved: true }),
+      PrintValidationError,
+    );
+  }
 });

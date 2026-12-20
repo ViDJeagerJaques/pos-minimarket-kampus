@@ -202,3 +202,71 @@ test("BUG-140: pembayaran ganda tetap menghasilkan 20 penjualan unik dengan meto
     assert.deepEqual(counts(ctx.db), before);
   } finally { ctx.cleanup(); }
 });
+
+test("V2-WP-029 (V2-TASK-171/098/095/096, NEG-01, NEG-02): identitas toko tervalidasi, izin 403, transaksi lama tetap, dan cetak ulang pasca gagal printer", () => {
+  const ctx = setup();
+  try {
+    const before = counts(ctx.db);
+
+    // Awal belum dikonfigurasi -> null & demo: true
+    assert.equal(ctx.print.getStoreIdentity(admin), null);
+    assert.equal(ctx.print.getReceipt(cashier, 20).demo, true);
+
+    // Non-ADMIN ditolak 403 tanpa mutasi
+    assert.throws(
+      () =>
+        ctx.print.setStoreIdentity(cashier, {
+          storeName: "SAM Mart UMRI",
+          approved: true,
+        }),
+      ForbiddenError,
+    );
+    assert.equal(ctx.print.getStoreIdentity(admin), null);
+
+    // NEG-02: placeholder/traversal ditolak tanpa mutasi
+    assert.throws(
+      () =>
+        ctx.print.setStoreIdentity(admin, {
+          storeName: "Minimarket (DATA SINTETIS)",
+          approved: true,
+        }),
+      PrintValidationError,
+    );
+    assert.throws(
+      () =>
+        ctx.print.setStoreIdentity(admin, {
+          storeName: "SAM Mart UMRI",
+          logoPath: "../evil.png",
+          approved: true,
+        }),
+      PrintValidationError,
+    );
+    assert.equal(ctx.print.getStoreIdentity(admin), null);
+
+    // ADMIN menyimpan identitas tervalidasi -> struk memakai identitas baru tanpa mengubah tabel transaksi lama
+    const saved = ctx.print.setStoreIdentity(admin, {
+      storeName: "SAM Mart UMRI",
+      tagline: "Belanja Harian Kampus",
+      address: "Jl. Tuanku Tambusai",
+      phone: "0761-000111",
+      logoPath: "assets/sam-mart.png",
+      approved: true,
+    });
+    assert.equal(saved.storeName, "SAM Mart UMRI");
+    const updatedReceipt = ctx.print.getReceipt(cashier, 20);
+    assert.equal(updatedReceipt.demo, true);
+    assert.equal(updatedReceipt.receipt.saleNo, "SALE-FX-0001");
+    assert.equal(updatedReceipt.receipt.totalRp, 5000);
+    assert.match(updatedReceipt.text, /SAM Mart UMRI/);
+    assert.doesNotMatch(updatedReceipt.text, /STRUK DEMO/);
+    assert.deepEqual(counts(ctx.db), before);
+
+    // NEG-01: cetak ulang sesudah gagal printer mempertahankan saleNo dan tidak memutasi uang/stok
+    const r1 = ctx.print.print(cashier, 20);
+    const r2 = ctx.print.print(cashier, 20);
+    assert.equal(r1.saleNo, r2.saleNo);
+    assert.deepEqual(counts(ctx.db), before);
+  } finally {
+    ctx.cleanup();
+  }
+});
