@@ -441,6 +441,10 @@ it("V2-WP-036 CodeRabbit: retry admin loadShift, reuse attemptKey pada retry mut
     })
     .mockImplementationOnce(async (input) => {
       keys.push(input.attemptKey);
+      throw new ApiError(0, "NETWORK_ERROR", "Timeout B");
+    })
+    .mockImplementationOnce(async (input) => {
+      keys.push(input.attemptKey);
       return {
         id: 1,
         attemptKey: input.attemptKey,
@@ -463,7 +467,8 @@ it("V2-WP-036 CodeRabbit: retry admin loadShift, reuse attemptKey pada retry mut
   const getShiftClosePreview = vi
     .fn<PosDataSource["getShiftClosePreview"]>()
     .mockResolvedValueOnce(preview)
-    .mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR", "Preview gagal"));
+    .mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR", "Preview gagal"))
+    .mockResolvedValueOnce({ ...preview, expectedCashRp: 590000 });
   const cashierApi = source({
     getCashLedgerSummary,
     recordCashMovement,
@@ -478,9 +483,23 @@ it("V2-WP-036 CodeRabbit: retry admin loadShift, reuse attemptKey pada retry mut
   await u.click(screen.getByRole("button", { name: "Catat mutasi kas" }));
   expect(await screen.findByText(/Timeout sementara/i)).toBeTruthy();
 
+  // A -> B -> A: submit B yang gagal, lalu kembalikan nilai form ke A -> A memakai key asli
+  await u.clear(screen.getByLabelText("Alasan mutasi kas"));
+  await u.type(screen.getByLabelText("Alasan mutasi kas"), "Beli map");
   await u.click(screen.getByRole("button", { name: "Catat mutasi kas" }));
-  expect(await screen.findByText(/Pratinjau penutupan gagal dimuat ulang/i)).toBeTruthy();
-  expect(keys).toHaveLength(2);
-  expect(keys[0]).toBe(keys[1]);
+  expect(await screen.findByText(/Timeout B/i)).toBeTruthy();
+
+  await u.clear(screen.getByLabelText("Alasan mutasi kas"));
+  await u.type(screen.getByLabelText("Alasan mutasi kas"), "Beli plastik");
+  await u.click(screen.getByRole("button", { name: "Catat mutasi kas" }));
+  expect((await screen.findAllByText(/Pratinjau penutupan gagal dimuat ulang/i)).length).toBeGreaterThan(0);
+  expect(keys).toHaveLength(3);
+  expect(keys[0]).toBe(keys[2]);
+  expect(keys[0]).not.toBe(keys[1]);
   expect(screen.queryByRole("heading", { name: "Pratinjau shift #7" })).toBeNull();
+
+  // Tombol retry tetap tersedia di luar kondisi preview & mengembalikan preview + kontrol tutup
+  await u.click(screen.getByRole("button", { name: "Muat ulang pratinjau" }));
+  expect(await screen.findByRole("heading", { name: "Pratinjau shift #7" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Tutup shift" })).toBeTruthy();
 });

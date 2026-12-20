@@ -69,12 +69,13 @@ export function ShiftDemoPage({
   const [decisionNote, setDecisionNote] = useState("");
   const [adminShiftId, setAdminShiftId] = useState<number | null>(null);
   const [adminShiftError, setAdminShiftError] = useState("");
+  const [previewRefreshError, setPreviewRefreshError] = useState("");
   const mountedRef = useRef(true);
   const ledgerReqGenRef = useRef(0);
   const activeLedgerShiftIdRef = useRef<number | null>(null);
   const adminShiftGenRef = useRef(0);
-  const pendingCashAttemptRef = useRef<{ signature: string; key: string } | null>(null);
-  const pendingApprovalReqRef = useRef<{ signature: string; key: string } | null>(null);
+  const pendingCashAttemptRef = useRef<Map<string, string>>(new Map());
+  const pendingApprovalReqRef = useRef<Map<string, string>>(new Map());
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
@@ -211,11 +212,9 @@ export function ShiftDemoPage({
           receiptId,
           invoiceId,
         });
-        const requestKey =
-          pendingApprovalReqRef.current?.signature === signature
-            ? pendingApprovalReqRef.current.key
-            : `apr_${crypto.randomUUID()}`;
-        pendingApprovalReqRef.current = { signature, key: requestKey };
+        const existingReqKey = pendingApprovalReqRef.current.get(signature);
+        const requestKey = existingReqKey ?? `apr_${crypto.randomUUID()}`;
+        pendingApprovalReqRef.current.set(signature, requestKey);
         const created = await dataSource.requestCashExpenseApproval({
           requestKey,
           shiftId: shift.id,
@@ -228,7 +227,7 @@ export function ShiftDemoPage({
           ...(receiptId !== null ? { receiptId } : {}),
           ...(invoiceId !== null ? { invoiceId } : {}),
         });
-        pendingApprovalReqRef.current = null;
+        pendingApprovalReqRef.current.delete(signature);
         setCashOpsMsg(
           `Pengajuan #${created.id} tersimpan (${created.status}). Persetujuan belum mencatat mutasi uang.`,
         );
@@ -250,11 +249,9 @@ export function ShiftDemoPage({
           receiptId,
           invoiceId,
         });
-        const attemptKey =
-          pendingCashAttemptRef.current?.signature === signature
-            ? pendingCashAttemptRef.current.key
-            : `cm_${crypto.randomUUID()}`;
-        pendingCashAttemptRef.current = { signature, key: attemptKey };
+        const existingAttemptKey = pendingCashAttemptRef.current.get(signature);
+        const attemptKey = existingAttemptKey ?? `cm_${crypto.randomUUID()}`;
+        pendingCashAttemptRef.current.set(signature, attemptKey);
         const recorded = await dataSource.recordCashMovement({
           attemptKey,
           shiftId: shift.id,
@@ -268,7 +265,7 @@ export function ShiftDemoPage({
           ...(receiptId !== null ? { receiptId } : {}),
           ...(invoiceId !== null ? { invoiceId } : {}),
         });
-        pendingCashAttemptRef.current = null;
+        pendingCashAttemptRef.current.delete(signature);
         setCashAmount("");
         setCashReason("");
         setCashRefCode("");
@@ -280,9 +277,11 @@ export function ShiftDemoPage({
           if (mountedRef.current) {
             if (freshPreview.shiftId === shift.id) {
               setPreview(freshPreview);
+              setPreviewRefreshError("");
             } else {
               setPreview(null);
               previewWarning = " Pratinjau penutupan tidak cocok; muat ulang sebelum menutup shift.";
+              setPreviewRefreshError("Pratinjau penutupan tidak cocok; muat ulang sebelum menutup shift.");
             }
           }
         } catch (previewError) {
@@ -293,6 +292,7 @@ export function ShiftDemoPage({
           if (mountedRef.current) {
             setPreview(null);
             previewWarning = " Pratinjau penutupan gagal dimuat ulang; jangan gunakan angka lama.";
+            setPreviewRefreshError("Pratinjau penutupan gagal dimuat ulang; jangan gunakan angka lama.");
           }
         }
         setCashOpsMsg(
@@ -496,6 +496,34 @@ export function ShiftDemoPage({
     return () => { active = false; };
   }, [dataSource, currentUser.userId, currentUser.role, onSessionExpired]);
 
+  async function retryRefreshPreview() {
+    if (!shift || pending || closing || lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    try {
+      const freshPreview = await dataSource.getShiftClosePreview(shift.id);
+      if (!mountedRef.current) return;
+      if (freshPreview.shiftId === shift.id) {
+        setPreview(freshPreview);
+        setPreviewRefreshError("");
+        setCashOpsMsg("");
+      } else {
+        setPreview(null);
+        setPreviewRefreshError("Pratinjau penutupan tidak cocok; muat ulang sebelum menutup shift.");
+      }
+    } catch (error) {
+      if (!mountedRef.current) return;
+      if (error instanceof ApiError && error.isSessionExpired) {
+        onSessionExpired();
+        return;
+      }
+      setPreview(null);
+      setPreviewRefreshError("Pratinjau penutupan gagal dimuat ulang; jangan gunakan angka lama.");
+    } finally {
+      lock.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
+  }
   async function reloadPreview() {
     if (!shift || pending || closing || lock.current) return;
     lock.current = true; setBusy(true); setMessage("");
@@ -579,6 +607,14 @@ export function ShiftDemoPage({
           <div>
             <Button variant="secondary" disabled={busy} onClick={() => void retryRecovery()}>
               Coba lagi muat shift
+            </Button>
+          </div>
+        )}
+        {previewRefreshError && shift && !preview && !pending && !closing && (
+          <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+            <p className="field-error" role="alert" style={{ margin: 0 }}>{previewRefreshError}</p>
+            <Button variant="secondary" disabled={busy} onClick={() => void retryRefreshPreview()}>
+              Muat ulang pratinjau
             </Button>
           </div>
         )}
