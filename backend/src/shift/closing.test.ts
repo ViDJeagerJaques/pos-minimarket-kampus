@@ -364,3 +364,71 @@ test("BUG-232: selisih kas wajib catatan selisih dan tersimpan di hasil penutupa
     database.cleanup();
   }
 });
+
+test("V2-WP-037 (V2-TASK-135/137/139/141/143): struk tutup shift deterministik dari snapshot, pisah nonkas, catat selisih & tolak kasir lain", () => {
+  const { database, db, cashier, other, shifts, checkout, shift } = setup();
+  try {
+    commitCash(checkout, cashier, shift.id, "wp37-cash", 200);
+    commitQris(checkout, cashier, shift.id, "wp37-qris", 120);
+
+    // Mutasi kas keluar operasional Rp15.000
+    shifts.recordCashMovement(cashier, {
+      attemptKey: "wp37-cm-out",
+      shiftId: shift.id,
+      direction: "CASH_OUT",
+      category: "OPERATIONAL",
+      amountRp: 15_000,
+      reason: "Beli lakban",
+      referenceCode: "NOTA-37",
+    });
+
+    // Sebelum tutup shift -> struk closing belum tersedia
+    assert.throws(() => shifts.getClosingReceipt(cashier, shift.id), ShiftNotFoundError);
+
+    // Non-owner cashier dilarang menutup shift
+    assert.throws(
+      () => shifts.closeShift(other, shift.id, { closeKey: "wp37-other", declaredCashRp: 0 }),
+      ForbiddenError,
+    );
+
+    const expected = OPENING_CASH_RP + CASH_SALES_RP - 15_000;
+    const declared = expected - 5_000;
+    const closing = shifts.closeShift(cashier, shift.id, {
+      closeKey: "wp37-close-1",
+      declaredCashRp: declared,
+      varianceNote: "Kurang Rp5.000 untuk eskalasi",
+    });
+    // NEG-02: retry dengan closeKey sama mengembalikan hasil asli tanpa menutup dua kali
+    const retry = shifts.closeShift(cashier, shift.id, {
+      closeKey: "wp37-close-1",
+      declaredCashRp: declared,
+      varianceNote: "Kurang Rp5.000 untuk eskalasi",
+    });
+    assert.deepEqual(retry, closing);
+
+    const before = snapshot(db);
+    const receipt = shifts.getClosingReceipt(cashier, shift.id);
+    assert.deepEqual(snapshot(db), before, "struk tutup shift harus murni read-only");
+    assert.equal(receipt.shiftId, shift.id);
+    assert.equal(receipt.closeKey, "wp37-close-1");
+    assert.equal(receipt.cashSalesRp, CASH_SALES_RP);
+    assert.equal(receipt.qrisManualRp, QRIS_SALES_RP);
+    assert.equal(receipt.cashOutOperationalRp, 15_000);
+    assert.equal(receipt.expectedCashRp, expected);
+    assert.equal(receipt.declaredCashRp, declared);
+    assert.equal(receipt.varianceRp, -5_000);
+    assert.equal(receipt.varianceNote, "Kurang Rp5.000 untuk eskalasi");
+    assert.equal(receipt.formulaStatus, "CANDIDATE_PENDING_BIZ17_VAL05");
+    assert.equal(receipt.demo, true);
+    assert.match(receipt.text, /STRUK TUTUP SHIFT \(KANDIDAT\)/);
+    assert.match(receipt.text, /BIZ-17\/VAL-05 PENDING/);
+    assert.match(receipt.text, /nonkas/);
+    assert.equal(receipt.text, shifts.getClosingReceipt(cashier, shift.id).text);
+
+    // Kasir lain ditolak membaca struk tutup shift
+    assert.throws(() => shifts.getClosingReceipt(other, shift.id), ForbiddenError);
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
