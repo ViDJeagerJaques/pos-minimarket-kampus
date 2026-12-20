@@ -74,6 +74,7 @@ export function ShiftDemoPage({
   const ledgerReqGenRef = useRef(0);
   const activeLedgerShiftIdRef = useRef<number | null>(null);
   const adminShiftGenRef = useRef(0);
+  const previewReqGenRef = useRef(0);
   const pendingCashAttemptRef = useRef<Map<string, string>>(new Map());
   const pendingApprovalReqRef = useRef<Map<string, string>>(new Map());
   useEffect(() => {
@@ -162,7 +163,7 @@ export function ShiftDemoPage({
   }
 
   async function submitCashMovement(mode: "RECORD" | "REQUEST_APPROVAL") {
-    if (!owner || !shift || cashOpsBusy) return;
+    if (!owner || !shift || cashOpsBusy || lock.current) return;
     setCashOpsMsg("");
     const amountRp = parsePositiveIntField(cashAmount);
     const reason = cashReason.trim();
@@ -193,6 +194,7 @@ export function ShiftDemoPage({
         return;
       }
     }
+    lock.current = true;
     setCashOpsBusy(true);
     try {
       if (mode === "REQUEST_APPROVAL") {
@@ -272,9 +274,10 @@ export function ShiftDemoPage({
         setCashApprovalId("");
         await refreshCashLedger(shift.id);
         let previewWarning = "";
+        const previewReqId = ++previewReqGenRef.current;
         try {
           const freshPreview = await dataSource.getShiftClosePreview(shift.id);
-          if (mountedRef.current) {
+          if (mountedRef.current && previewReqId === previewReqGenRef.current) {
             if (freshPreview.shiftId === shift.id) {
               setPreview(freshPreview);
               setPreviewRefreshError("");
@@ -289,7 +292,7 @@ export function ShiftDemoPage({
             onSessionExpired();
             return;
           }
-          if (mountedRef.current) {
+          if (mountedRef.current && previewReqId === previewReqGenRef.current) {
             setPreview(null);
             previewWarning = " Pratinjau penutupan gagal dimuat ulang; jangan gunakan angka lama.";
             setPreviewRefreshError("Pratinjau penutupan gagal dimuat ulang; jangan gunakan angka lama.");
@@ -308,6 +311,7 @@ export function ShiftDemoPage({
       }
       setCashOpsMsg(error instanceof Error ? error.message : "Operasi kas gagal disimpan.");
     } finally {
+      lock.current = false;
       if (mountedRef.current) setCashOpsBusy(false);
     }
   }
@@ -497,12 +501,13 @@ export function ShiftDemoPage({
   }, [dataSource, currentUser.userId, currentUser.role, onSessionExpired]);
 
   async function retryRefreshPreview() {
-    if (!shift || pending || closing || lock.current) return;
+    if (!shift || pending || closing || lock.current || cashOpsBusy) return;
     lock.current = true;
     setBusy(true);
+    const previewReqId = ++previewReqGenRef.current;
     try {
       const freshPreview = await dataSource.getShiftClosePreview(shift.id);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || previewReqId !== previewReqGenRef.current) return;
       if (freshPreview.shiftId === shift.id) {
         setPreview(freshPreview);
         setPreviewRefreshError("");
@@ -512,7 +517,7 @@ export function ShiftDemoPage({
         setPreviewRefreshError("Pratinjau penutupan tidak cocok; muat ulang sebelum menutup shift.");
       }
     } catch (error) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || previewReqId !== previewReqGenRef.current) return;
       if (error instanceof ApiError && error.isSessionExpired) {
         onSessionExpired();
         return;
@@ -525,13 +530,16 @@ export function ShiftDemoPage({
     }
   }
   async function reloadPreview() {
-    if (!shift || pending || closing || lock.current) return;
+    if (!shift || pending || closing || lock.current || cashOpsBusy) return;
     lock.current = true; setBusy(true); setMessage("");
+    const previewReqId = ++previewReqGenRef.current;
     try {
       const result = await dataSource.getShiftClosePreview(shift.id);
+      if (!mountedRef.current || previewReqId !== previewReqGenRef.current) return;
       if (result.shiftId !== shift.id) throw new Error("Shift tidak cocok");
       setPreview(result);
     } catch (error) {
+      if (!mountedRef.current || previewReqId !== previewReqGenRef.current) return;
       if (error instanceof ApiError && error.isSessionExpired) onSessionExpired();
       else setMessage("Pratinjau gagal dimuat ulang. Angka sebelumnya masih ditampilkan.");
     } finally { lock.current = false; setBusy(false); }
@@ -613,7 +621,7 @@ export function ShiftDemoPage({
         {previewRefreshError && shift && !preview && !pending && !closing && (
           <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
             <p className="field-error" role="alert" style={{ margin: 0 }}>{previewRefreshError}</p>
-            <Button variant="secondary" disabled={busy} onClick={() => void retryRefreshPreview()}>
+            <Button variant="secondary" disabled={busy || cashOpsBusy} onClick={() => void retryRefreshPreview()}>
               Muat ulang pratinjau
             </Button>
           </div>
@@ -949,10 +957,10 @@ export function ShiftDemoPage({
                 </div>
               )}
               <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                <Button variant="secondary" disabled={cashOpsBusy} onClick={() => void submitCashMovement("REQUEST_APPROVAL")}>
+                <Button variant="secondary" disabled={cashOpsBusy || busy} onClick={() => void submitCashMovement("REQUEST_APPROVAL")}>
                   Ajukan persetujuan kas
                 </Button>
-                <Button variant="primary" disabled={cashOpsBusy} onClick={() => void submitCashMovement("RECORD")}>
+                <Button variant="primary" disabled={cashOpsBusy || busy} onClick={() => void submitCashMovement("RECORD")}>
                   Catat mutasi kas
                 </Button>
               </div>
