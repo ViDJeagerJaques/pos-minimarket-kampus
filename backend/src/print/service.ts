@@ -77,28 +77,24 @@ export function createPrintService(
   deps: { printer?: PrinterAdapter; now?: () => number } = {},
 ): PrintService {
   const printer = deps.printer ?? createVirtualPrinterAdapter({ now: deps.now });
-  let identityTableReady = false;
 
-  function ensureStoreIdentityTable(): void {
-    if (identityTableReady) return;
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS store_identity_config (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        store_name TEXT NOT NULL CHECK (length(trim(store_name)) > 0),
-        tagline TEXT,
-        address TEXT,
-        phone TEXT,
-        logo_path TEXT,
-        approved INTEGER NOT NULL CHECK (approved IN (0, 1)),
-        updated_by INTEGER NOT NULL REFERENCES users(id),
-        updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms >= 0)
-      ) STRICT;
-    `);
-    identityTableReady = true;
-  }
+  // Pastikan tabel konfigurasi identitas tersedia saat inisialisasi service,
+  // sehingga jalur baca (readStoredIdentity/getReceipt/print) tetap murni read-only.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS store_identity_config (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      store_name TEXT NOT NULL CHECK (length(trim(store_name)) > 0),
+      tagline TEXT,
+      address TEXT,
+      phone TEXT,
+      logo_path TEXT,
+      approved INTEGER NOT NULL CHECK (approved IN (0, 1)),
+      updated_by INTEGER NOT NULL REFERENCES users(id),
+      updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms >= 0)
+    ) STRICT;
+  `);
 
   function readStoredIdentity(): StoreIdentity | null {
-    ensureStoreIdentityTable();
     const row = db
       .prepare(
         `SELECT store_name, tagline, address, phone, logo_path, approved
@@ -283,7 +279,6 @@ export function createPrintService(
         throw new ForbiddenError("Hanya ADMIN yang boleh mengubah identitas toko.");
       }
       const valid = validateStoreIdentity(input);
-      ensureStoreIdentityTable();
       const updatedAtMs = (deps.now ?? (() => Date.now()))();
       db.prepare(
         `INSERT INTO store_identity_config

@@ -208,9 +208,15 @@ test("V2-WP-029 (V2-TASK-171/098/095/096, NEG-01, NEG-02): identitas toko terval
   try {
     const before = counts(ctx.db);
 
-    // Awal belum dikonfigurasi -> null & demo: true
+    // Awal belum dikonfigurasi -> tabel sudah ada sejak inisialisasi, baca mengembalikan null & header DEMO
+    const identityTable = ctx.db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'store_identity_config'")
+      .get() as { name: string } | undefined;
+    assert.equal(identityTable?.name, "store_identity_config");
     assert.equal(ctx.print.getStoreIdentity(admin), null);
-    assert.equal(ctx.print.getReceipt(cashier, 20).demo, true);
+    const initialReceipt = ctx.print.getReceipt(cashier, 20);
+    assert.equal(initialReceipt.demo, true);
+    assert.match(initialReceipt.text, /STRUK DEMO/);
 
     // Non-ADMIN ditolak 403 tanpa mutasi
     assert.throws(

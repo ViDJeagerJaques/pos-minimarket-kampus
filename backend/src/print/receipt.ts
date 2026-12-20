@@ -115,9 +115,10 @@ function transactionTime(committedAtMs: number): string {
 
 /**
  * Struk virtual (TEKS) untuk DEMO atau dengan identitas toko tervalidasi.
- * Nomor penjualan dan seluruh harga berasal dari snapshot penjualan tersimpan,
- * sehingga reprint dari saleId lama menghasilkan nomor dan isi yang sama
- * walaupun harga katalog atau identitas toko sudah berubah.
+ * Nomor penjualan, item, dan harga berasal dari snapshot penjualan tersimpan,
+ * sehingga reprint dari saleId lama mempertahankan nomor penjualan, item, dan
+ * harga walaupun harga katalog berubah. Header struk memakai identitas toko
+ * yang disetujui saat ini (atau fallback DEMO bila belum dikonfigurasi).
  */
 export function formatReceiptText(receipt: Receipt, identity?: StoreIdentity): string {
   const rule = "----------------------------------------";
