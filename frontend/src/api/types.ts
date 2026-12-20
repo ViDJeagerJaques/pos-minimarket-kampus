@@ -559,6 +559,28 @@ export interface RecordCashMovementInput {
   invoiceId?: number | null;
 }
 
+export interface ShiftClosingReceiptDto {
+  shiftId: number;
+  closeKey: string;
+  closedBy: number;
+  closedAtMs: number;
+  openingCashRp: number | null;
+  cashSalesRp: number;
+  qrisManualRp: number;
+  cashInRp: number;
+  cashOutOperationalRp: number;
+  supplierPaymentOutRp: number;
+  totalSalesRp: number;
+  saleCount: number;
+  expectedCashRp: number;
+  declaredCashRp: number | null;
+  varianceRp: number | null;
+  varianceNote: string | null;
+  formulaStatus: "CANDIDATE_PENDING_BIZ17_VAL05";
+  demo: true;
+  text: string;
+}
+
 export interface PosDataSource {
   getExcelSync?: () => Promise<{ file: string | null; lastSync: number | null }>;
   configureExcelSync?: (file: string) => Promise<{ file: string | null; lastSync: number | null }>;
@@ -607,6 +629,8 @@ export interface PosDataSource {
   getShiftClosePreview(shiftId: number): Promise<ShiftClosePreview>;
   getShiftClosing(shiftId: number): Promise<ShiftClosing>;
   closeShift(shiftId: number, input: { closeKey: string; declaredCashRp: number; varianceNote?: string | null }): Promise<ShiftClosing>;
+  /** Kandidat V2-WP-038 / V2-WP-037: struk tutup shift read-only dari snapshot closing. */
+  getShiftClosingReceipt?(shiftId: number): Promise<ShiftClosingReceiptDto>;
   /** Kandidat V2-WP-036 / V2-WP-035: operasional kas & persetujuan (opsional). */
   getCashLedgerSummary?(shiftId: number): Promise<CashLedgerSummaryDto>;
   requestCashExpenseApproval?(input: RequestCashApprovalInput): Promise<CashExpenseApprovalDto>;

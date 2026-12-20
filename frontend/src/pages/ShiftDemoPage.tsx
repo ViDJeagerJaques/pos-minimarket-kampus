@@ -9,6 +9,7 @@ import type {
   SessionUser,
   ShiftClosePreview,
   ShiftClosing,
+  ShiftClosingReceiptDto,
   ShiftSummary,
 } from "../api/types";
 import {
@@ -70,6 +71,9 @@ export function ShiftDemoPage({
   const [adminShiftId, setAdminShiftId] = useState<number | null>(null);
   const [adminShiftError, setAdminShiftError] = useState("");
   const [previewRefreshError, setPreviewRefreshError] = useState("");
+  const [closingReceipt, setClosingReceipt] = useState<ShiftClosingReceiptDto | null>(null);
+  const [closingReceiptError, setClosingReceiptError] = useState("");
+  const [closingReceiptBusy, setClosingReceiptBusy] = useState(false);
   const mountedRef = useRef(true);
   const ledgerReqGenRef = useRef(0);
   const activeLedgerShiftIdRef = useRef<number | null>(null);
@@ -154,6 +158,36 @@ export function ShiftDemoPage({
     void refreshCashLedger(activeLedgerShiftId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasCashLedgerApi, activeLedgerShiftId, dataSource]);
+
+  async function loadClosingReceipt(targetShiftId: number) {
+    if (!dataSource.getShiftClosingReceipt) return;
+    setClosingReceiptBusy(true);
+    setClosingReceiptError("");
+    try {
+      const receipt = await dataSource.getShiftClosingReceipt(targetShiftId);
+      if (mountedRef.current) {
+        setClosingReceipt(receipt);
+        setClosingReceiptError("");
+      }
+    } catch (error) {
+      if (!mountedRef.current) return;
+      if (error instanceof ApiError && error.isSessionExpired) {
+        onSessionExpired();
+        return;
+      }
+      setClosingReceiptError(
+        "Struk setoran gagal dimuat atau dicetak. Shift tetap tertutup; gunakan tombol cetak ulang.",
+      );
+    } finally {
+      if (mountedRef.current) setClosingReceiptBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!closing || typeof dataSource.getShiftClosingReceipt !== "function") return;
+    void loadClosingReceipt(closing.shiftId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [closing?.shiftId, dataSource]);
 
   function parsePositiveIntField(raw: string): number | null {
     const trimmed = raw.trim();
@@ -796,6 +830,41 @@ export function ShiftDemoPage({
             <p className="muted" role="note" style={{ margin: 0 }}>
               Petunjuk rekonsiliasi: selisih kas sama persis dengan total QRIS (<MoneyText amountRp={closing.totals.qrisManualRp} />). Periksa kemungkinan salah klasifikasi Tunai/QRIS.
             </p>
+          )}
+          {typeof dataSource.getShiftClosingReceipt === "function" && (
+            <div style={{ marginTop: "8px", display: "flex", flexDirection: "column", gap: "8px" }}>
+              <p className="muted" role="note" style={{ margin: 0, fontSize: "12.5px" }}>
+                Struk setoran kandidat (BIZ-17/VAL-05 pending). Printer thermal fisik belum diuji (VAL-04).
+              </p>
+              {closingReceiptError && (
+                <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                  <p className="field-error" role="alert" style={{ margin: 0 }}>{closingReceiptError}</p>
+                  <Button
+                    variant="secondary"
+                    disabled={closingReceiptBusy}
+                    onClick={() => void loadClosingReceipt(closing.shiftId)}
+                  >
+                    Coba lagi muat struk setoran
+                  </Button>
+                </div>
+              )}
+              {closingReceipt && (
+                <>
+                  <pre aria-label="Struk tutup shift" style={{ margin: 0, padding: "10px", background: "var(--color-surface-alt, #f6f7f8)", borderRadius: "6px", overflowX: "auto", fontSize: "12px" }}>
+                    {closingReceipt.text}
+                  </pre>
+                  <div>
+                    <Button
+                      variant="secondary"
+                      disabled={closingReceiptBusy}
+                      onClick={() => void loadClosingReceipt(closing.shiftId)}
+                    >
+                      Cetak ulang struk setoran
+                    </Button>
+                  </div>
+                </>
+              )}
+            </div>
           )}
         </div>
       )}

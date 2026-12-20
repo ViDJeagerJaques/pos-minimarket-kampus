@@ -503,3 +503,45 @@ it("V2-WP-036 CodeRabbit: retry admin loadShift, reuse attemptKey pada retry mut
   expect(await screen.findByRole("heading", { name: "Pratinjau shift #7" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Tutup shift" })).toBeTruthy();
 });
+
+it("V2-WP-038 NEG-02: gagal muat struk setoran menampilkan error & retry cetak ulang tanpa membuka kembali shift", async () => {
+  const getShiftClosingReceipt = vi
+    .fn<NonNullable<PosDataSource["getShiftClosingReceipt"]>>()
+    .mockRejectedValueOnce(new ApiError(503, "PRINTER_UNAVAILABLE", "Printer mati"))
+    .mockResolvedValueOnce({
+      shiftId: 7,
+      closeKey: "close_wp38",
+      closedBy: 2,
+      closedAtMs: 2000,
+      openingCashRp: 100000,
+      cashSalesRp: 500000,
+      qrisManualRp: 300000,
+      cashInRp: 0,
+      cashOutOperationalRp: 0,
+      supplierPaymentOutRp: 0,
+      totalSalesRp: 800000,
+      saleCount: 2,
+      expectedCashRp: 600000,
+      declaredCashRp: 600000,
+      varianceRp: 0,
+      varianceNote: null,
+      formulaStatus: "CANDIDATE_PENDING_BIZ17_VAL05",
+      demo: true,
+      text: "=== STRUK TUTUP SHIFT (KANDIDAT) ===\nRUMUS KANDIDAT — BIZ-17/VAL-05 PENDING\nShift : #7\n",
+    });
+  const api = source({ getShiftClosingReceipt });
+  const { u } = show(api);
+
+  await u.type(await screen.findByLabelText("Uang dihitung (Rp)"), "600000");
+  await u.click(screen.getByRole("button", { name: "Tutup shift" }));
+  await u.click(screen.getByRole("button", { name: "Ya, tutup shift" }));
+
+  // NEG-02: shift tetap tersimpan tertutup, error cetak struk setoran muncul dengan tombol retry
+  expect(await screen.findByRole("heading", { name: "Penutupan tersimpan" })).toBeTruthy();
+  expect(await screen.findByText(/Struk setoran gagal dimuat atau dicetak/i)).toBeTruthy();
+  await u.click(screen.getByRole("button", { name: "Coba lagi muat struk setoran" }));
+
+  // Retry berhasil menampilkan struk deterministik & tombol cetak ulang
+  expect((await screen.findByLabelText("Struk tutup shift")).textContent).toContain("BIZ-17/VAL-05 PENDING");
+  expect(screen.getByRole("button", { name: "Cetak ulang struk setoran" })).toBeTruthy();
+});

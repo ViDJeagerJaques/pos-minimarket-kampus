@@ -723,6 +723,12 @@ function createShiftRoutes(shift: ShiftService): Route[] {
       handler: (ctx) => ({ data: shift.getClosing(actorOf(ctx), Number(ctx.params.id)) }),
     },
     {
+      method: "GET",
+      pattern: /^\/shifts\/(?<id>\d+)\/close\/receipt$/,
+      roles: ["CASHIER"],
+      handler: (ctx) => ({ data: shift.getClosingReceipt(actorOf(ctx), Number(ctx.params.id)) }),
+    },
+    {
       method: "POST",
       pattern: /^\/shifts\/(?<id>\d+)\/close$/,
       roles: ["CASHIER"],
