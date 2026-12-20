@@ -477,6 +477,88 @@ export interface SaleIdentityLookupDto extends SaleIdentityDto {
   priceRp: number | null;
   priceEffectiveAtMs: number | null;
 }
+export type CashDirection = "CASH_IN" | "CASH_OUT";
+export type CashCategory = "OPERATIONAL" | "SUPPLIER_PAYMENT";
+export type CashApprovalStatus = "PENDING" | "APPROVED" | "REJECTED" | "EXECUTED";
+
+export interface CashExpenseApprovalDto {
+  id: number;
+  requestKey: string;
+  shiftId: number;
+  direction: CashDirection;
+  category: CashCategory;
+  amountRp: number;
+  reason: string;
+  referenceCode: string;
+  supplierId: number | null;
+  receiptId: number | null;
+  invoiceId: number | null;
+  status: CashApprovalStatus;
+  requestedBy: number;
+  requestedAtMs: number;
+  decidedBy: number | null;
+  decidedAtMs: number | null;
+  decisionNote: string | null;
+  duplicate: boolean;
+}
+
+export interface CashMovementDto {
+  id: number;
+  attemptKey: string;
+  shiftId: number;
+  direction: CashDirection;
+  category: CashCategory;
+  amountRp: number;
+  reason: string;
+  referenceCode: string;
+  approvalId: number | null;
+  supplierId: number | null;
+  receiptId: number | null;
+  invoiceId: number | null;
+  recordedBy: number;
+  approvedBy: number | null;
+  recordedAtMs: number;
+}
+
+export interface CashLedgerSummaryDto {
+  shiftId: number;
+  openingCashRp: number | null;
+  cashSalesRp: number;
+  qrisManualRp: number;
+  cashInRp: number;
+  cashOutOperationalRp: number;
+  supplierPaymentOutRp: number;
+  netExpectedCashRp: number;
+  movements: CashMovementDto[];
+}
+
+export interface RequestCashApprovalInput {
+  requestKey: string;
+  shiftId: number;
+  direction: CashDirection;
+  category: CashCategory;
+  amountRp: number;
+  reason: string;
+  referenceCode: string;
+  supplierId?: number | null;
+  receiptId?: number | null;
+  invoiceId?: number | null;
+}
+
+export interface RecordCashMovementInput {
+  attemptKey: string;
+  shiftId: number;
+  direction: CashDirection;
+  category: CashCategory;
+  amountRp: number;
+  reason: string;
+  referenceCode: string;
+  approvalId?: number | null;
+  supplierId?: number | null;
+  receiptId?: number | null;
+  invoiceId?: number | null;
+}
+
 export interface PosDataSource {
   getExcelSync?: () => Promise<{ file: string | null; lastSync: number | null }>;
   configureExcelSync?: (file: string) => Promise<{ file: string | null; lastSync: number | null }>;
@@ -525,6 +607,11 @@ export interface PosDataSource {
   getShiftClosePreview(shiftId: number): Promise<ShiftClosePreview>;
   getShiftClosing(shiftId: number): Promise<ShiftClosing>;
   closeShift(shiftId: number, input: { closeKey: string; declaredCashRp: number; varianceNote?: string | null }): Promise<ShiftClosing>;
+  /** Kandidat V2-WP-036 / V2-WP-035: operasional kas & persetujuan (opsional). */
+  getCashLedgerSummary?(shiftId: number): Promise<CashLedgerSummaryDto>;
+  requestCashExpenseApproval?(input: RequestCashApprovalInput): Promise<CashExpenseApprovalDto>;
+  approveCashExpense?(approvalId: number, input: { decision: "APPROVED" | "REJECTED"; note?: string | null }): Promise<CashExpenseApprovalDto>;
+  recordCashMovement?(input: RecordCashMovementInput): Promise<CashMovementDto & { duplicate: boolean }>;
   /** Checkout dua fase TASK-016, dengan CASH dan QRIS_MANUAL (TASK-037). */
   prepareCheckout(input: PrepareCheckoutInput): Promise<PrepareCheckoutResult>;
   commitCheckout(input: CommitCheckoutInput): Promise<CommitCheckoutResult>;

@@ -730,6 +730,51 @@ function createShiftRoutes(shift: ShiftService): Route[] {
         data: shift.closeShift(actorOf(ctx), Number(ctx.params.id), asObject(ctx.body)),
       }),
     },
+    // Wiring HTTP minimal V2-WP-036 untuk domain V2-WP-035.
+    // Gate operasional BIZ-09 fail-closed & pemisahan tugas ditegakkan di ShiftService.
+    // Tidak ada route PUT/PATCH/DELETE karena histori kas bersifat immutable.
+    {
+      method: "GET",
+      pattern: /^\/shifts\/(?<id>\d+)\/cash-ledger$/,
+      roles: ["ADMIN", "CASHIER"],
+      handler: (ctx) => ({
+        data: shift.getCashLedgerSummary(actorOf(ctx), Number(ctx.params.id)),
+      }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/shifts\/(?<id>\d+)\/cash-approvals$/,
+      roles: ["ADMIN", "CASHIER"],
+      handler: (ctx) => ({
+        data: shift.requestCashExpenseApproval(actorOf(ctx), {
+          ...asObject(ctx.body),
+          shiftId: Number(ctx.params.id),
+        }),
+      }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/shifts\/cash-approvals\/(?<approvalId>\d+)\/decision$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => ({
+        data: shift.approveCashExpense(
+          actorOf(ctx),
+          Number(ctx.params.approvalId),
+          asObject(ctx.body),
+        ),
+      }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/shifts\/(?<id>\d+)\/cash-movements$/,
+      roles: ["CASHIER"],
+      handler: (ctx) => ({
+        data: shift.recordCashMovement(actorOf(ctx), {
+          ...asObject(ctx.body),
+          shiftId: Number(ctx.params.id),
+        }),
+      }),
+    },
   ];
 }
 

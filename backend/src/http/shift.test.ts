@@ -229,3 +229,167 @@ test("AC-05.02: logout + restart backend, pemilik login ulang dengan shift ID da
     database.cleanup();
   }
 });
+
+test("V2-WP-036 HTTP: kas masuk/keluar, approval terpisah pemohon/approver, pembayaran supplier idempoten, NEG-01/NEG-02 & tanpa PUT/DELETE", async () => {
+  const { database, db } = createDatabase();
+  const handle = await startHandle(db);
+  try {
+    const base = handle.running.url;
+    const adminToken = await login(base, "admin.shift", ADMIN_PASSWORD);
+    const cashierToken = await login(base, "kasir.shift", CASHIER_PASSWORD);
+    const otherToken = await login(base, "kasir.lain", OTHER_PASSWORD);
+
+    const opened = await call(base, "/shifts/open", {
+      method: "POST",
+      token: cashierToken,
+      payload: JSON.stringify({ openingCashRp: 100000 }),
+    });
+    const shiftId = (opened.json as { data: { id: number } }).data.id;
+
+    db.prepare("INSERT INTO suppliers (id, name) VALUES (1, 'Supplier HTTP')").run();
+    db.prepare(
+      `INSERT INTO goods_receipts (id, receipt_key, request_hash, supplier_id, received_by, committed_at_ms, supplier_ref)
+       VALUES (50, 'rcpt-http-1', zeroblob(32), 1, 1, ?, 'SJ-HTTP-50')`,
+    ).run(FIXED_NOW);
+
+    // NEG-01: tanpa alasan/referensi atau nominal <= 0 ditolak 422 tanpa mutasi
+    const badAmount = await call(base, `/shifts/${shiftId}/cash-movements`, {
+      method: "POST",
+      token: cashierToken,
+      payload: JSON.stringify({
+        attemptKey: "http-bad-amt",
+        direction: "CASH_OUT",
+        category: "OPERATIONAL",
+        amountRp: 0,
+        reason: "Invalid",
+        referenceCode: "REF-0",
+      }),
+    });
+    assert.equal(badAmount.status, 422);
+
+    // Kasir lain & ADMIN ditolak mencatat mutasi laci
+    const adminMutate = await call(base, `/shifts/${shiftId}/cash-movements`, {
+      method: "POST",
+      token: adminToken,
+      payload: JSON.stringify({
+        attemptKey: "http-admin-mv",
+        direction: "CASH_IN",
+        category: "OPERATIONAL",
+        amountRp: 5000,
+        reason: "Admin denied",
+        referenceCode: "REF-A",
+      }),
+    });
+    assert.equal(adminMutate.status, 403);
+    const otherMutate = await call(base, `/shifts/${shiftId}/cash-movements`, {
+      method: "POST",
+      token: otherToken,
+      payload: JSON.stringify({
+        attemptKey: "http-other-mv",
+        direction: "CASH_IN",
+        category: "OPERATIONAL",
+        amountRp: 5000,
+        reason: "Other denied",
+        referenceCode: "REF-O",
+      }),
+    });
+    assert.equal(otherMutate.status, 403);
+
+    // Pengajuan pembayaran supplier oleh CASHIER
+    const reqRes = await call(base, `/shifts/${shiftId}/cash-approvals`, {
+      method: "POST",
+      token: cashierToken,
+      payload: JSON.stringify({
+        requestKey: "http-apr-1",
+        direction: "CASH_OUT",
+        category: "SUPPLIER_PAYMENT",
+        amountRp: 25000,
+        reason: "Bayar SJ-HTTP-50",
+        referenceCode: "SJ-HTTP-50",
+        supplierId: 1,
+        receiptId: 50,
+      }),
+    });
+    assert.equal(reqRes.status, 200);
+    const approvalId = (reqRes.json as { data: { id: number; status: string } }).data.id;
+    assert.equal((reqRes.json as { data: { status: string } }).data.status, "PENDING");
+
+    // NEG-02: CASHIER tidak boleh menyetujui pengajuannya sendiri (403)
+    const cashierApprove = await call(base, `/shifts/cash-approvals/${approvalId}/decision`, {
+      method: "POST",
+      token: cashierToken,
+      payload: JSON.stringify({ decision: "APPROVED" }),
+    });
+    assert.equal(cashierApprove.status, 403);
+
+    // ADMIN menyetujui -> status APPROVED, belum mencatat uang
+    const adminApprove = await call(base, `/shifts/cash-approvals/${approvalId}/decision`, {
+      method: "POST",
+      token: adminToken,
+      payload: JSON.stringify({ decision: "APPROVED", note: "OK" }),
+    });
+    assert.equal(adminApprove.status, 200);
+    assert.equal((adminApprove.json as { data: { status: string } }).data.status, "APPROVED");
+
+    const ledgerBeforePay = await call(base, `/shifts/${shiftId}/cash-ledger`, {
+      token: cashierToken,
+    });
+    assert.equal(ledgerBeforePay.status, 200);
+    assert.equal(
+      (ledgerBeforePay.json as { data: { supplierPaymentOutRp: number } }).data
+        .supplierPaymentOutRp,
+      0,
+    );
+
+    // Eksekusi pembayaran supplier + retry idempoten
+    const payPayload = JSON.stringify({
+      attemptKey: "http-pay-1",
+      direction: "CASH_OUT",
+      category: "SUPPLIER_PAYMENT",
+      amountRp: 25000,
+      reason: "Bayar SJ-HTTP-50",
+      referenceCode: "SJ-HTTP-50",
+      approvalId,
+      supplierId: 1,
+      receiptId: 50,
+    });
+    const pay1 = await call(base, `/shifts/${shiftId}/cash-movements`, {
+      method: "POST",
+      token: cashierToken,
+      payload: payPayload,
+    });
+    const pay2 = await call(base, `/shifts/${shiftId}/cash-movements`, {
+      method: "POST",
+      token: cashierToken,
+      payload: payPayload,
+    });
+    assert.equal(pay1.status, 200);
+    assert.equal(pay2.status, 200);
+    assert.equal((pay1.json as { data: { duplicate: boolean } }).data.duplicate, false);
+    assert.equal((pay2.json as { data: { duplicate: boolean } }).data.duplicate, true);
+
+    const ledgerAfter = await call(base, `/shifts/${shiftId}/cash-ledger`, {
+      token: adminToken,
+    });
+    assert.equal(ledgerAfter.status, 200);
+    const data = (
+      ledgerAfter.json as {
+        data: { supplierPaymentOutRp: number; netExpectedCashRp: number; movements: unknown[] };
+      }
+    ).data;
+    assert.equal(data.supplierPaymentOutRp, 25000);
+    assert.equal(data.netExpectedCashRp, 75000);
+    assert.equal(data.movements.length, 1);
+
+    // Tidak ada route edit/hapus mutasi kas
+    const delAttempt = await call(base, `/shifts/${shiftId}/cash-movements`, {
+      method: "DELETE",
+      token: adminToken,
+    });
+    assert.ok(delAttempt.status === 404 || delAttempt.status === 405);
+  } finally {
+    await handle.running.close();
+    db.close();
+    database.cleanup();
+  }
+});
