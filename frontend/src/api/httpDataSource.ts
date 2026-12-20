@@ -19,6 +19,7 @@ import type {
   CatalogQuery,
   CategorySummary,
   CheckoutPaymentMethod,
+  CompareSupplierQuotationsInput,
   ConfigureDiscountRuleInput,
   ConfigureTaxTreatmentInput,
   CreatePriceProposalInput,
@@ -46,14 +47,20 @@ import type {
   PrintResult,
   ProductSummary,
   ProductStockReport,
+  PurchasePriceHistoryEntryDto,
+  PurchasePriceHistoryFilter,
   Receipt,
   ReceiptResult,
   ReceiptResultItem,
   ReceiptView,
   ReceiveGoodsInput,
+  RecordSupplierQuotationInput,
   Role,
   SessionUser,
   SimulateMarkupMarginInput,
+  SupplierQuotationComparisonResult,
+  SupplierQuotationDto,
+  SupplierQuotationFilter,
   TaxTreatmentDto,
   VerifiedQrisVerification,
   ShiftSummary,
@@ -1601,6 +1608,82 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
         throw invalidResponse("Hasil evaluasi diskon tidak valid.");
       }
       return data as unknown as DiscountEvaluationResult;
+    },
+    async recordSupplierQuotation(input: RecordSupplierQuotationInput): Promise<SupplierQuotationDto> {
+      const data = await request("POST", "/suppliers/quotations", input, requireToken());
+      if (
+        !isRecord(data) ||
+        !isPositiveInt(data.id) ||
+        !isPositiveInt(data.supplierId) ||
+        !isPositiveInt(data.productId) ||
+        data.isActualCost !== false ||
+        data.costBasis !== "QUOTATION"
+      ) {
+        throw invalidResponse("Respons pencatatan penawaran supplier tidak valid.");
+      }
+      return data as unknown as SupplierQuotationDto;
+    },
+    async listSupplierQuotationHistory(filter: SupplierQuotationFilter = {}): Promise<SupplierQuotationDto[]> {
+      const params = new URLSearchParams();
+      if (filter.supplierId !== undefined) params.set("supplierId", String(filter.supplierId));
+      if (filter.productId !== undefined) params.set("productId", String(filter.productId));
+      if (filter.unitCode !== undefined && filter.unitCode.trim() !== "") params.set("unitCode", filter.unitCode.trim());
+      if (filter.fromMs !== undefined) params.set("fromMs", String(filter.fromMs));
+      if (filter.toMs !== undefined) params.set("toMs", String(filter.toMs));
+      const qs = params.toString();
+      const data = await request(
+        "GET",
+        `/suppliers/quotations${qs ? `?${qs}` : ""}`,
+        undefined,
+        requireToken(),
+      );
+      if (!Array.isArray(data)) throw invalidResponse("Daftar histori penawaran supplier tidak valid.");
+      return data as SupplierQuotationDto[];
+    },
+    async compareSupplierQuotations(
+      input: CompareSupplierQuotationsInput,
+    ): Promise<SupplierQuotationComparisonResult> {
+      const params = new URLSearchParams();
+      params.set("productId", String(input.productId));
+      params.set("unitCode", input.unitCode.trim());
+      if (input.asOfMs !== undefined) params.set("asOfMs", String(input.asOfMs));
+      if (input.fromMs !== undefined) params.set("fromMs", String(input.fromMs));
+      const data = await request(
+        "GET",
+        `/suppliers/quotations/compare?${params.toString()}`,
+        undefined,
+        requireToken(),
+      );
+      if (
+        !isRecord(data) ||
+        !isPositiveInt(data.productId) ||
+        data.isActualCost !== false ||
+        data.costBasis !== "QUOTATION" ||
+        !Array.isArray(data.quotes)
+      ) {
+        throw invalidResponse("Hasil perbandingan penawaran supplier tidak valid.");
+      }
+      return data as unknown as SupplierQuotationComparisonResult;
+    },
+    async listPurchasePriceHistory(
+      filter: PurchasePriceHistoryFilter = {},
+    ): Promise<PurchasePriceHistoryEntryDto[]> {
+      const params = new URLSearchParams();
+      if (filter.supplierId !== undefined) params.set("supplierId", String(filter.supplierId));
+      if (filter.productId !== undefined) params.set("productId", String(filter.productId));
+      if (filter.unitCode !== undefined && filter.unitCode.trim() !== "") params.set("unitCode", filter.unitCode.trim());
+      if (filter.fromMs !== undefined) params.set("fromMs", String(filter.fromMs));
+      if (filter.toMs !== undefined) params.set("toMs", String(filter.toMs));
+      if (filter.limit !== undefined) params.set("limit", String(filter.limit));
+      const qs = params.toString();
+      const data = await request(
+        "GET",
+        `/receiving/price-history${qs ? `?${qs}` : ""}`,
+        undefined,
+        requireToken(),
+      );
+      if (!Array.isArray(data)) throw invalidResponse("Daftar riwayat harga beli tidak valid.");
+      return data as PurchasePriceHistoryEntryDto[];
     },
   };
 }

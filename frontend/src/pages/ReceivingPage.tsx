@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ApiError } from "../api/errors";
 import type {
+  CatalogProduct,
   PosDataSource,
   ProductSummary,
   ReceiveGoodsInput,
@@ -22,6 +23,7 @@ import {
 import { Button } from "../components/Button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { StatusMessage, type StatusTone } from "../components/StatusMessage";
+import { SupplierPricingPanel } from "../components/SupplierPricingPanel";
 import {
   isUnresolvedReceipt,
   newReceiptKey,
@@ -40,7 +42,7 @@ interface ReceivingPageProps {
 }
 
 type Status = { tone: StatusTone; text: string };
-type ReceivingTab = "new" | "history";
+type ReceivingTab = "new" | "history" | "pricing";
 type DraftItem = { key: string; productId: number; sku: string; name: string; quantity: number };
 type HistoryRow = StockMovementEntry & { productName: string; sku: string };
 
@@ -97,6 +99,51 @@ export function ReceivingPage({
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyKey, setHistoryKey] = useState(0);
+  const [pricingProducts, setPricingProducts] = useState<CatalogProduct[]>([]);
+  const [pricingProductsError, setPricingProductsError] = useState<string | null>(null);
+  const [pricingProductsRetryKey, setPricingProductsRetryKey] = useState(0);
+  const pricingProductsLoadedRef = useRef(false);
+
+  useEffect(() => {
+    if (activeTab !== "pricing" || _currentUser.role !== "ADMIN" || pricingProductsLoadedRef.current) {
+      return;
+    }
+    let cancelled = false;
+    setPricingProductsError(null);
+    (async () => {
+      const collected: CatalogProduct[] = [];
+      const pageSize = 100;
+      for (let offset = 0; offset < 2000; offset += pageSize) {
+        const page = await dataSource.listCatalogProducts({
+          includeInactive: false,
+          limit: pageSize,
+          offset,
+        });
+        if (cancelled) return;
+        collected.push(...page);
+        if (page.length < pageSize) break;
+      }
+      if (!cancelled) {
+        pricingProductsLoadedRef.current = true;
+        setPricingProducts(collected);
+        setPricingProductsError(null);
+      }
+    })().catch((err) => {
+      if (cancelled) return;
+      if (err instanceof ApiError && err.isSessionExpired) {
+        onSessionExpired();
+        return;
+      }
+      setPricingProductsError(
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : "Gagal memuat daftar produk untuk riwayat & penawaran harga.",
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, _currentUser.role, dataSource, onSessionExpired, pricingProductsRetryKey]);
 
   const supplierSelectId = useId();
   const supplierRefId = useId();
@@ -344,6 +391,16 @@ export function ReceivingPage({
         >
           <IconHistory size={18} />
           <span>Riwayat Penerimaan ({history.length})</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "pricing"}
+          className={activeTab === "pricing" ? "admin-tab admin-tab--active" : "admin-tab"}
+          onClick={() => setActiveTab("pricing")}
+        >
+          <IconPackage size={18} />
+          <span>Riwayat Harga &amp; Penawaran (Kandidat)</span>
         </button>
       </div>
 
@@ -749,6 +806,32 @@ export function ReceivingPage({
             </div>
           )}
         </div>
+      )}
+
+      {activeTab === "pricing" && (
+        <>
+          {pricingProductsError && (
+            <div className="admin-card account-load-error" style={{ marginBottom: "12px" }}>
+              <p className="field-error" role="alert" style={{ margin: 0 }}>
+                {pricingProductsError}
+              </p>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setPricingProductsRetryKey((k) => k + 1)}
+              >
+                Muat ulang daftar produk pricing
+              </Button>
+            </div>
+          )}
+          <SupplierPricingPanel
+            dataSource={dataSource}
+            suppliers={suppliers ?? []}
+            products={pricingProducts}
+            currentRole={_currentUser.role}
+            onSessionExpired={onSessionExpired}
+          />
+        </>
       )}
 
       {showConfirm && (
