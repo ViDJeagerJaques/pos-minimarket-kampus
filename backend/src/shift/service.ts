@@ -630,6 +630,15 @@ export function createShiftService(db: DatabaseSync, deps: { now?: () => number 
     );
     const openingCashRp =
       shift.opening_cash_rp === null ? null : Number(shift.opening_cash_rp);
+    const declaredCashRp =
+      closing.declared_cash_rp === null ? null : Number(closing.declared_cash_rp);
+    const varianceRp = closing.variance_rp === null ? null : Number(closing.variance_rp);
+    // Jaga konsistensi expectedCashRp dengan varianceRp tersimpan untuk closing lama
+    // (sebelum calculateCashLedgerDelta) maupun closing baru.
+    const expectedCashRp =
+      declaredCashRp !== null && varianceRp !== null
+        ? declaredCashRp - varianceRp
+        : (openingCashRp ?? 0) + cashRp + calculateCashLedgerDelta(shiftId);
     return {
       shiftId,
       closeKey,
@@ -637,10 +646,9 @@ export function createShiftService(db: DatabaseSync, deps: { now?: () => number 
       closedAtMs: Number(shift.closed_at_ms),
       closedBy: Number(closing.closed_by),
       openingCashRp,
-      expectedCashRp: (openingCashRp ?? 0) + cashRp + calculateCashLedgerDelta(shiftId),
-      declaredCashRp:
-        closing.declared_cash_rp === null ? null : Number(closing.declared_cash_rp),
-      varianceRp: closing.variance_rp === null ? null : Number(closing.variance_rp),
+      expectedCashRp,
+      declaredCashRp,
+      varianceRp,
       varianceNote: closing.variance_note === null ? null : String(closing.variance_note),
       totals: {
         cashRp,
