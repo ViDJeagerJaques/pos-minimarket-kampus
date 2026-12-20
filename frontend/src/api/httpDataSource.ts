@@ -15,7 +15,12 @@ import type {
   AccountSummary,
   BootstrapAdminInput,
   BootstrapStatus,
+  CashExpenseApprovalDto,
+  CashLedgerSummaryDto,
+  CashMovementDto,
   CatalogProduct,
+  RecordCashMovementInput,
+  RequestCashApprovalInput,
   CatalogQuery,
   CategorySummary,
   CheckoutPaymentMethod,
@@ -1246,6 +1251,41 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     return toShiftClosing(await request("POST", `/shifts/${shiftId}/close`, input, requireToken()));
   }
 
+  async function getCashLedgerSummary(shiftId: number): Promise<CashLedgerSummaryDto> {
+    if (!isPositiveInt(shiftId)) throw new ApiError(422, "VALIDATION_ERROR", "Shift tidak valid.");
+    return (await request("GET", `/shifts/${shiftId}/cash-ledger`, undefined, requireToken())) as CashLedgerSummaryDto;
+  }
+
+  async function requestCashExpenseApproval(input: RequestCashApprovalInput): Promise<CashExpenseApprovalDto> {
+    if (!isPositiveInt(input.shiftId)) throw new ApiError(422, "VALIDATION_ERROR", "Shift tidak valid.");
+    return (await request("POST", `/shifts/${input.shiftId}/cash-approvals`, input, requireToken())) as CashExpenseApprovalDto;
+  }
+
+  async function approveCashExpense(
+    approvalId: number,
+    input: { decision: "APPROVED" | "REJECTED"; note?: string | null },
+  ): Promise<CashExpenseApprovalDto> {
+    if (!isPositiveInt(approvalId)) throw new ApiError(422, "VALIDATION_ERROR", "ID persetujuan tidak valid.");
+    return (await request(
+      "POST",
+      `/shifts/cash-approvals/${approvalId}/decision`,
+      input,
+      requireToken(),
+    )) as CashExpenseApprovalDto;
+  }
+
+  async function recordCashMovement(
+    input: RecordCashMovementInput,
+  ): Promise<CashMovementDto & { duplicate: boolean }> {
+    if (!isPositiveInt(input.shiftId)) throw new ApiError(422, "VALIDATION_ERROR", "Shift tidak valid.");
+    return (await request(
+      "POST",
+      `/shifts/${input.shiftId}/cash-movements`,
+      input,
+      requireToken(),
+    )) as CashMovementDto & { duplicate: boolean };
+  }
+
   async function prepareCheckout(input: PrepareCheckoutInput): Promise<PrepareCheckoutResult> {
     const activeToken = requireToken();
     if (
@@ -1505,6 +1545,10 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     getShiftClosePreview,
     getShiftClosing,
     closeShift,
+    getCashLedgerSummary,
+    requestCashExpenseApproval,
+    approveCashExpense,
+    recordCashMovement,
     prepareCheckout,
     commitCheckout,
     getCheckoutStatus,

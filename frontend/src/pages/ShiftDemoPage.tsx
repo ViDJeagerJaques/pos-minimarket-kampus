@@ -1,6 +1,16 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ApiError } from "../api/errors";
-import type { PaymentReport, PosDataSource, SessionUser, ShiftClosePreview, ShiftClosing, ShiftSummary } from "../api/types";
+import type {
+  CashCategory,
+  CashDirection,
+  CashLedgerSummaryDto,
+  PaymentReport,
+  PosDataSource,
+  SessionUser,
+  ShiftClosePreview,
+  ShiftClosing,
+  ShiftSummary,
+} from "../api/types";
 import {
   IconCheckCircle,
   IconChevronDown,
@@ -41,6 +51,23 @@ export function ShiftDemoPage({
   const [message, setMessage] = useState("");
   const [recoveryFailedShiftId, setRecoveryFailedShiftId] = useState<number | null>(null);
   const [recoveryReason, setRecoveryReason] = useState("");
+  // Kandidat V2-WP-036: state operasional kas & persetujuan (tidak mengedit/menghapus histori)
+  const [cashLedger, setCashLedger] = useState<CashLedgerSummaryDto | null>(null);
+  const [cashLedgerError, setCashLedgerError] = useState("");
+  const [cashOpsMsg, setCashOpsMsg] = useState("");
+  const [cashOpsBusy, setCashOpsBusy] = useState(false);
+  const [cashDir, setCashDir] = useState<CashDirection>("CASH_OUT");
+  const [cashCat, setCashCat] = useState<CashCategory>("OPERATIONAL");
+  const [cashAmount, setCashAmount] = useState("");
+  const [cashReason, setCashReason] = useState("");
+  const [cashRefCode, setCashRefCode] = useState("");
+  const [cashSupplierId, setCashSupplierId] = useState("");
+  const [cashReceiptId, setCashReceiptId] = useState("");
+  const [cashInvoiceId, setCashInvoiceId] = useState("");
+  const [cashApprovalId, setCashApprovalId] = useState("");
+  const [decisionApprovalId, setDecisionApprovalId] = useState("");
+  const [decisionNote, setDecisionNote] = useState("");
+  const [adminShiftId, setAdminShiftId] = useState<number | null>(null);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -49,7 +76,193 @@ export function ShiftDemoPage({
   const lock = useRef(false);
   const cashId = useId();
   const noteId = useId();
+  const cashOpsAmountId = useId();
+  const cashOpsReasonId = useId();
+  const cashOpsRefId = useId();
   const owner = currentUser.role === "CASHIER" && dataSource.authMode !== "DEMO";
+  const isCashAdmin = currentUser.role === "ADMIN" && dataSource.authMode !== "DEMO";
+  const activeLedgerShiftId = owner ? (shift?.id ?? null) : isCashAdmin ? adminShiftId : null;
+  const hasCashLedgerApi =
+    typeof dataSource.getCashLedgerSummary === "function" &&
+    dataSource.authMode !== "DEMO" &&
+    (currentUser.role === "CASHIER" || currentUser.role === "ADMIN");
+
+  async function refreshCashLedger(targetShiftId: number) {
+    if (!dataSource.getCashLedgerSummary) return;
+    try {
+      const summary = await dataSource.getCashLedgerSummary(targetShiftId);
+      if (mountedRef.current) {
+        setCashLedger(summary);
+        setCashLedgerError("");
+      }
+    } catch (error) {
+      if (!mountedRef.current) return;
+      if (error instanceof ApiError && error.isSessionExpired) {
+        onSessionExpired();
+        return;
+      }
+      setCashLedgerError("Ringkasan buku kas gagal dimuat.");
+    }
+  }
+
+  useEffect(() => {
+    if (!isCashAdmin || !dataSource.getCashLedgerSummary) return;
+    let active = true;
+    dataSource
+      .getCurrentShift()
+      .then((current) => {
+        if (!active) return;
+        setAdminShiftId(current?.id ?? null);
+      })
+      .catch((error) => {
+        if (!active) return;
+        if (error instanceof ApiError && error.isSessionExpired) onSessionExpired();
+      });
+    return () => {
+      active = false;
+    };
+  }, [dataSource, isCashAdmin, onSessionExpired]);
+
+  useEffect(() => {
+    if (!hasCashLedgerApi || activeLedgerShiftId === null) return;
+    void refreshCashLedger(activeLedgerShiftId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasCashLedgerApi, activeLedgerShiftId, dataSource]);
+
+  function parsePositiveIntField(raw: string): number | null {
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const num = Number(trimmed);
+    return Number.isSafeInteger(num) && num > 0 ? num : null;
+  }
+
+  async function submitCashMovement(mode: "RECORD" | "REQUEST_APPROVAL") {
+    if (!owner || !shift || cashOpsBusy) return;
+    setCashOpsMsg("");
+    const amountRp = parsePositiveIntField(cashAmount);
+    const reason = cashReason.trim();
+    const referenceCode = cashRefCode.trim();
+    if (amountRp === null || amountRp > 1_000_000_000) {
+      setCashOpsMsg("Nominal kas harus bilangan bulat lebih dari 0 (maks 1.000.000.000).");
+      return;
+    }
+    if (reason.length === 0 || referenceCode.length === 0) {
+      setCashOpsMsg("Alasan dan kode referensi wajib diisi sebelum mengirim.");
+      return;
+    }
+    const supplierId = cashCat === "SUPPLIER_PAYMENT" ? parsePositiveIntField(cashSupplierId) : null;
+    const receiptId = cashCat === "SUPPLIER_PAYMENT" ? parsePositiveIntField(cashReceiptId) : null;
+    const invoiceId = cashCat === "SUPPLIER_PAYMENT" ? parsePositiveIntField(cashInvoiceId) : null;
+    const approvalId = cashApprovalId.trim().length > 0 ? parsePositiveIntField(cashApprovalId) : null;
+    if (cashCat === "SUPPLIER_PAYMENT") {
+      if (cashDir !== "CASH_OUT") {
+        setCashOpsMsg("Pembayaran supplier harus berarah kas keluar (CASH_OUT).");
+        return;
+      }
+      if (supplierId === null || (receiptId === null && invoiceId === null)) {
+        setCashOpsMsg("Pembayaran supplier wajib menyertakan ID supplier serta ID penerimaan atau faktur.");
+        return;
+      }
+      if (mode === "RECORD" && approvalId === null) {
+        setCashOpsMsg("Pembayaran supplier dari laci wajib memiliki ID persetujuan yang sudah APPROVED.");
+        return;
+      }
+    }
+    setCashOpsBusy(true);
+    try {
+      if (mode === "REQUEST_APPROVAL") {
+        if (!dataSource.requestCashExpenseApproval) {
+          setCashOpsMsg("Layanan pengajuan persetujuan kas tidak tersedia.");
+          return;
+        }
+        const created = await dataSource.requestCashExpenseApproval({
+          requestKey: `apr_${crypto.randomUUID()}`,
+          shiftId: shift.id,
+          direction: cashDir,
+          category: cashCat,
+          amountRp,
+          reason,
+          referenceCode,
+          ...(supplierId !== null ? { supplierId } : {}),
+          ...(receiptId !== null ? { receiptId } : {}),
+          ...(invoiceId !== null ? { invoiceId } : {}),
+        });
+        setCashOpsMsg(
+          `Pengajuan #${created.id} tersimpan (${created.status}). Persetujuan belum mencatat mutasi uang.`,
+        );
+      } else {
+        if (!dataSource.recordCashMovement) {
+          setCashOpsMsg("Layanan pencatatan mutasi kas tidak tersedia.");
+          return;
+        }
+        const recorded = await dataSource.recordCashMovement({
+          attemptKey: `cm_${crypto.randomUUID()}`,
+          shiftId: shift.id,
+          direction: cashDir,
+          category: cashCat,
+          amountRp,
+          reason,
+          referenceCode,
+          ...(approvalId !== null ? { approvalId } : {}),
+          ...(supplierId !== null ? { supplierId } : {}),
+          ...(receiptId !== null ? { receiptId } : {}),
+          ...(invoiceId !== null ? { invoiceId } : {}),
+        });
+        setCashOpsMsg(
+          recorded.duplicate
+            ? `Mutasi kas #${recorded.id} sudah tercatat sebelumnya (idempoten).`
+            : `Mutasi kas #${recorded.id} tersimpan.`,
+        );
+        setCashAmount("");
+        setCashReason("");
+        setCashRefCode("");
+        setCashApprovalId("");
+        await refreshCashLedger(shift.id);
+      }
+    } catch (error) {
+      if (error instanceof ApiError && error.isSessionExpired) {
+        onSessionExpired();
+        return;
+      }
+      setCashOpsMsg(error instanceof Error ? error.message : "Operasi kas gagal disimpan.");
+    } finally {
+      if (mountedRef.current) setCashOpsBusy(false);
+    }
+  }
+
+  async function submitApprovalDecision(decision: "APPROVED" | "REJECTED") {
+    if (!isCashAdmin || cashOpsBusy) return;
+    setCashOpsMsg("");
+    const approvalId = parsePositiveIntField(decisionApprovalId);
+    if (approvalId === null) {
+      setCashOpsMsg("ID pengajuan persetujuan harus bilangan bulat positif.");
+      return;
+    }
+    if (!dataSource.approveCashExpense) {
+      setCashOpsMsg("Layanan persetujuan pengeluaran tidak tersedia.");
+      return;
+    }
+    setCashOpsBusy(true);
+    try {
+      const updated = await dataSource.approveCashExpense(approvalId, {
+        decision,
+        ...(decisionNote.trim().length > 0 ? { note: decisionNote.trim() } : {}),
+      });
+      setCashOpsMsg(
+        `Pengajuan #${updated.id} diputuskan: ${updated.status}. Persetujuan tidak langsung mencatat uang.`,
+      );
+      setDecisionApprovalId("");
+      setDecisionNote("");
+    } catch (error) {
+      if (error instanceof ApiError && error.isSessionExpired) {
+        onSessionExpired();
+        return;
+      }
+      setCashOpsMsg(error instanceof Error ? error.message : "Keputusan persetujuan gagal disimpan.");
+    } finally {
+      if (mountedRef.current) setCashOpsBusy(false);
+    }
+  }
   const value = /^\d+$/.test(cash) ? Number(cash) : null;
   const valid = value !== null && Number.isSafeInteger(value) && value <= 1_000_000_000;
   const estimatedVariance = valid && preview ? value - preview.expectedCashRp : null;
@@ -516,6 +729,158 @@ export function ShiftDemoPage({
             )}
           </div>
         </details>
+      )}
+
+      {hasCashLedgerApi && (
+        <section className="shift-card" aria-labelledby="cash-ops-title">
+          <div className="shift-card__head">
+            <div>
+              <h2 id="cash-ops-title" className="shift-card__title">Operasional kas &amp; persetujuan (kandidat)</h2>
+              <p className="muted" role="note" style={{ margin: "2px 0 0", fontSize: "12.5px" }}>
+                Kandidat V2-WP-036 (BIZ-09/10/17/21 pending). Histori mutasi kas bersifat immutable (tidak dapat diedit atau dihapus).
+              </p>
+            </div>
+            {activeLedgerShiftId !== null && (
+              <Button variant="secondary" disabled={cashOpsBusy} onClick={() => void refreshCashLedger(activeLedgerShiftId)}>
+                <IconRefresh size={14} /> Muat ulang buku kas
+              </Button>
+            )}
+          </div>
+
+          {cashLedgerError && <p className="field-error" role="alert" style={{ margin: 0 }}>{cashLedgerError}</p>}
+          {cashOpsMsg && <p role="alert" className="muted" style={{ margin: 0 }}>{cashOpsMsg}</p>}
+
+          {cashLedger && (
+            <div className="table-wrap" style={{ marginTop: "10px" }}>
+              <table className="cashier-cart-table" aria-label="Ringkasan buku kas">
+                <tbody>
+                  <tr>
+                    <th scope="row">Penjualan kas fisik (CASH)</th>
+                    <td className="cashier-cart-table__num"><MoneyText amountRp={cashLedger.cashSalesRp} /></td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Penjualan nonkas (QRIS_MANUAL — terpisah)</th>
+                    <td className="cashier-cart-table__num"><MoneyText amountRp={cashLedger.qrisManualRp} /></td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Kas masuk operasional</th>
+                    <td className="cashier-cart-table__num"><MoneyText amountRp={cashLedger.cashInRp} /></td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Kas keluar operasional</th>
+                    <td className="cashier-cart-table__num"><MoneyText amountRp={cashLedger.cashOutOperationalRp} /></td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Pembayaran supplier (bukan penjualan negatif)</th>
+                    <td className="cashier-cart-table__num"><MoneyText amountRp={cashLedger.supplierPaymentOutRp} /></td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Kas bersih harapan</th>
+                    <td className="cashier-cart-table__num"><strong><MoneyText amountRp={cashLedger.netExpectedCashRp} /></strong></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {owner && shift && !closing && (
+            <div style={{ marginTop: "12px", display: "flex", flexDirection: "column", gap: "8px" }}>
+              <h3 className="shift-card__title" style={{ fontSize: "14px" }}>Catat / ajukan mutasi kas</h3>
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                <label className="field-label">
+                  Arah
+                  <select className="input" aria-label="Arah mutasi kas" value={cashDir} onChange={(e) => setCashDir(e.target.value as CashDirection)}>
+                    <option value="CASH_OUT">Kas keluar</option>
+                    <option value="CASH_IN">Kas masuk</option>
+                  </select>
+                </label>
+                <label className="field-label">
+                  Kategori
+                  <select className="input" aria-label="Kategori mutasi kas" value={cashCat} onChange={(e) => setCashCat(e.target.value as CashCategory)}>
+                    <option value="OPERATIONAL">Operasional</option>
+                    <option value="SUPPLIER_PAYMENT">Pembayaran supplier</option>
+                  </select>
+                </label>
+              </div>
+              <div className="cashier-input-group">
+                <label className="field-label" htmlFor={cashOpsAmountId}>Nominal kas (Rp)</label>
+                <input id={cashOpsAmountId} className="input" inputMode="numeric" placeholder="0" value={cashAmount} onChange={(e) => setCashAmount(e.target.value)} />
+              </div>
+              <div className="cashier-input-group">
+                <label className="field-label" htmlFor={cashOpsReasonId}>Alasan mutasi kas</label>
+                <input id={cashOpsReasonId} className="input" type="text" placeholder="Wajib diisi" value={cashReason} onChange={(e) => setCashReason(e.target.value)} />
+              </div>
+              <div className="cashier-input-group">
+                <label className="field-label" htmlFor={cashOpsRefId}>Referensi mutasi kas</label>
+                <input id={cashOpsRefId} className="input" type="text" placeholder="Nomor nota / surat jalan" value={cashRefCode} onChange={(e) => setCashRefCode(e.target.value)} />
+              </div>
+              {cashCat === "SUPPLIER_PAYMENT" && (
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <input className="input" aria-label="ID supplier" placeholder="ID supplier" value={cashSupplierId} onChange={(e) => setCashSupplierId(e.target.value)} />
+                  <input className="input" aria-label="ID penerimaan" placeholder="ID penerimaan" value={cashReceiptId} onChange={(e) => setCashReceiptId(e.target.value)} />
+                  <input className="input" aria-label="ID faktur" placeholder="ID faktur" value={cashInvoiceId} onChange={(e) => setCashInvoiceId(e.target.value)} />
+                  <input className="input" aria-label="ID persetujuan" placeholder="ID approval APPROVED" value={cashApprovalId} onChange={(e) => setCashApprovalId(e.target.value)} />
+                </div>
+              )}
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                <Button variant="secondary" disabled={cashOpsBusy} onClick={() => void submitCashMovement("REQUEST_APPROVAL")}>
+                  Ajukan persetujuan kas
+                </Button>
+                <Button variant="primary" disabled={cashOpsBusy} onClick={() => void submitCashMovement("RECORD")}>
+                  Catat mutasi kas
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {isCashAdmin && (
+            <div style={{ marginTop: "12px", display: "flex", flexDirection: "column", gap: "8px" }}>
+              <h3 className="shift-card__title" style={{ fontSize: "14px" }}>Persetujuan pengeluaran (ADMIN)</h3>
+              <p className="muted" style={{ margin: 0, fontSize: "12.5px" }}>
+                Pemohon dan penyetuju harus berbeda. Persetujuan tidak langsung mencatat mutasi uang.
+              </p>
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                <input className="input" aria-label="ID pengajuan persetujuan" placeholder="ID pengajuan" value={decisionApprovalId} onChange={(e) => setDecisionApprovalId(e.target.value)} />
+                <input className="input" aria-label="Catatan keputusan" placeholder="Catatan (opsional)" value={decisionNote} onChange={(e) => setDecisionNote(e.target.value)} />
+                <Button variant="primary" disabled={cashOpsBusy} onClick={() => void submitApprovalDecision("APPROVED")}>
+                  Setujui pengeluaran
+                </Button>
+                <Button variant="secondary" disabled={cashOpsBusy} onClick={() => void submitApprovalDecision("REJECTED")}>
+                  Tolak pengeluaran
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {cashLedger && cashLedger.movements.length > 0 && (
+            <div className="table-wrap" style={{ marginTop: "12px" }}>
+              <table className="cashier-cart-table" aria-label="Histori mutasi kas">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Arah</th>
+                    <th>Kategori</th>
+                    <th>Referensi</th>
+                    <th>Alasan</th>
+                    <th className="cashier-cart-table__num">Nominal</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cashLedger.movements.map((mv) => (
+                    <tr key={mv.id}>
+                      <td>#{mv.id}</td>
+                      <td>{mv.direction}</td>
+                      <td>{mv.category}</td>
+                      <td>{mv.referenceCode}</td>
+                      <td>{mv.reason}</td>
+                      <td className="cashier-cart-table__num"><MoneyText amountRp={mv.amountRp} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
       )}
 
       {confirming && shift && value !== null && estimatedVariance !== null && (

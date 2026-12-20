@@ -287,3 +287,116 @@ it("AUDIT-01 laporan dua shift diberi batas cakupan yang jelas", async () => {
  expect(await screen.findByText("DUA-SHIFT-1")).toBeTruthy(); expect(screen.getByText("DUA-SHIFT-2")).toBeTruthy();
  expect(screen.getByRole("row", { name: /^Penjualan QRIS/ }).textContent).toContain("Rp300.000");
 });
+
+it("V2-WP-036 NEG-01/NEG-02: validasi form kas, pisah kas fisik vs QRIS, tanpa tombol edit/hapus, dan sembunyi approval untuk CASHIER", async () => {
+  const recordCashMovement = vi.fn(async () => {
+    throw new Error("should not be called");
+  });
+  const getCashLedgerSummary = vi.fn(async () => ({
+    shiftId: 7,
+    openingCashRp: 100000,
+    cashSalesRp: 50000,
+    qrisManualRp: 30000,
+    cashInRp: 10000,
+    cashOutOperationalRp: 5000,
+    supplierPaymentOutRp: 20000,
+    netExpectedCashRp: 135000,
+    movements: [
+      {
+        id: 1,
+        attemptKey: "cm-1",
+        shiftId: 7,
+        direction: "CASH_OUT" as const,
+        category: "SUPPLIER_PAYMENT" as const,
+        amountRp: 20000,
+        reason: "Bayar SJ-01",
+        referenceCode: "SJ-01",
+        approvalId: 11,
+        supplierId: 1,
+        receiptId: 10,
+        invoiceId: null,
+        recordedBy: 2,
+        approvedBy: 1,
+        recordedAtMs: 1000,
+      },
+    ],
+  }));
+  const api = source({ getCashLedgerSummary, recordCashMovement });
+  const { u } = show(api);
+
+  // Ringkasan memisahkan kas fisik vs nonkas
+  expect(await screen.findByRole("heading", { name: /Operasional kas/i })).toBeTruthy();
+  expect((await screen.findByRole("row", { name: /Penjualan nonkas/i })).textContent).toContain("Rp30.000");
+  expect(screen.getByRole("row", { name: /Pembayaran supplier/i }).textContent).toContain("Rp20.000");
+  expect(screen.getByRole("row", { name: /Kas bersih harapan/i }).textContent).toContain("Rp135.000");
+
+  // NEG-02: kasir tidak melihat kontrol keputusan persetujuan ADMIN
+  expect(screen.queryByRole("button", { name: "Setujui pengeluaran" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Tolak pengeluaran" })).toBeNull();
+
+  // Tidak ada tombol edit/hapus histori mutasi kas
+  expect(screen.queryByRole("button", { name: /edit/i })).toBeNull();
+  expect(screen.queryByRole("button", { name: /hapus/i })).toBeNull();
+
+  // NEG-01: submit tanpa nominal > 0 / alasan / referensi ditolak tanpa memanggil backend
+  await u.click(screen.getByRole("button", { name: "Catat mutasi kas" }));
+  expect(await screen.findByText(/bilangan bulat lebih dari 0/i)).toBeTruthy();
+  expect(recordCashMovement).not.toHaveBeenCalled();
+
+  await u.type(screen.getByLabelText("Nominal kas (Rp)"), "10000");
+  await u.click(screen.getByRole("button", { name: "Catat mutasi kas" }));
+  expect(await screen.findByText(/Alasan dan kode referensi wajib diisi/i)).toBeTruthy();
+  expect(recordCashMovement).not.toHaveBeenCalled();
+});
+
+it("V2-WP-036 ADMIN: hanya melihat panel persetujuan, tanpa kontrol mutasi laci kasir", async () => {
+  const approveCashExpense = vi.fn(async () => ({
+    id: 11,
+    requestKey: "apr-11",
+    shiftId: 7,
+    direction: "CASH_OUT" as const,
+    category: "SUPPLIER_PAYMENT" as const,
+    amountRp: 20000,
+    reason: "Bayar SJ-01",
+    referenceCode: "SJ-01",
+    supplierId: 1,
+    receiptId: 10,
+    invoiceId: null,
+    status: "APPROVED" as const,
+    requestedBy: 2,
+    requestedAtMs: 1000,
+    decidedBy: 1,
+    decidedAtMs: 2000,
+    decisionNote: "OK",
+    duplicate: false,
+  }));
+  const api = source({
+    getCashLedgerSummary: vi.fn(async () => ({
+      shiftId: 7,
+      openingCashRp: 100000,
+      cashSalesRp: 0,
+      qrisManualRp: 0,
+      cashInRp: 0,
+      cashOutOperationalRp: 0,
+      supplierPaymentOutRp: 0,
+      netExpectedCashRp: 100000,
+      movements: [],
+    })),
+    approveCashExpense,
+  });
+  const u = userEvent.setup();
+  render(
+    <ShiftDemoPage
+      dataSource={api}
+      currentUser={{ userId: 1, username: "admin", displayName: "Admin", role: "ADMIN" }}
+      onSessionExpired={vi.fn()}
+      onPendingChange={vi.fn()}
+    />,
+  );
+  expect(await screen.findByRole("heading", { name: /Persetujuan pengeluaran \(ADMIN\)/i })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Catat mutasi kas" })).toBeNull();
+  await u.type(screen.getByLabelText("ID pengajuan persetujuan"), "11");
+  await u.click(screen.getByRole("button", { name: "Setujui pengeluaran" }));
+  expect(approveCashExpense).toHaveBeenCalledWith(11, { decision: "APPROVED" });
+  expect(await screen.findByText(/tidak langsung mencatat uang/i)).toBeTruthy();
+});
