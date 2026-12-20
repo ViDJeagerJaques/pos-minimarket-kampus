@@ -695,6 +695,16 @@ function createCatalogRoutes(catalog: CatalogService): Route[] {
  * baseline konservatif AUTHORIZATION.md §3/SECURITY.md §4). `GET
  * /shifts/current` mengembalikan shift aktif milik kasir; kasir lain null.
  */
+function assertClosingReceiptOperationalGate(): void {
+  const isOperational =
+    process.env.POS_DB_PROFILE === "operational" || process.env.NODE_ENV === "production";
+  if (isOperational && process.env.POS_BIZ_17_APPROVED !== "1") {
+    throw new ForbiddenError(
+      "Struk tutup shift kandidat dinonaktifkan pada profil operasional sampai BIZ-17/VAL-05 disahkan tertulis.",
+    );
+  }
+}
+
 function createShiftRoutes(shift: ShiftService): Route[] {
   const actorOf = (ctx: RequestContext): SessionUser => ctx.actor as SessionUser;
   return [
@@ -726,7 +736,10 @@ function createShiftRoutes(shift: ShiftService): Route[] {
       method: "GET",
       pattern: /^\/shifts\/(?<id>\d+)\/close\/receipt$/,
       roles: ["CASHIER"],
-      handler: (ctx) => ({ data: shift.getClosingReceipt(actorOf(ctx), Number(ctx.params.id)) }),
+      handler: (ctx) => {
+        assertClosingReceiptOperationalGate();
+        return { data: shift.getClosingReceipt(actorOf(ctx), Number(ctx.params.id)) };
+      },
     },
     {
       method: "POST",

@@ -81,6 +81,7 @@ export function ShiftDemoPage({
   const previewReqGenRef = useRef(0);
   const closingReceiptReqGenRef = useRef(0);
   const activeClosingShiftIdRef = useRef<number | null>(null);
+  const activeUserIdRef = useRef<number>(currentUser.userId);
   const pendingCashAttemptRef = useRef<Map<string, string>>(new Map());
   const pendingApprovalReqRef = useRef<Map<string, string>>(new Map());
   useEffect(() => {
@@ -96,6 +97,7 @@ export function ShiftDemoPage({
   const owner = currentUser.role === "CASHIER" && dataSource.authMode !== "DEMO";
   const isCashAdmin = currentUser.role === "ADMIN" && dataSource.authMode !== "DEMO";
   activeClosingShiftIdRef.current = closing?.shiftId ?? null;
+  activeUserIdRef.current = currentUser.userId;
   const activeLedgerShiftId = owner ? (shift?.id ?? null) : isCashAdmin ? adminShiftId : null;
   activeLedgerShiftIdRef.current = activeLedgerShiftId;
   const hasCashLedgerApi =
@@ -165,6 +167,7 @@ export function ShiftDemoPage({
   async function loadClosingReceipt(targetShiftId: number) {
     if (!dataSource.getShiftClosingReceipt) return;
     const reqId = ++closingReceiptReqGenRef.current;
+    const ownerUserId = activeUserIdRef.current;
     setClosingReceiptBusy(true);
     setClosingReceiptError("");
     try {
@@ -172,7 +175,8 @@ export function ShiftDemoPage({
       if (
         mountedRef.current &&
         reqId === closingReceiptReqGenRef.current &&
-        activeClosingShiftIdRef.current === targetShiftId
+        activeClosingShiftIdRef.current === targetShiftId &&
+        activeUserIdRef.current === ownerUserId
       ) {
         setClosingReceipt(receipt);
         setClosingReceiptError("");
@@ -181,7 +185,8 @@ export function ShiftDemoPage({
       if (
         !mountedRef.current ||
         reqId !== closingReceiptReqGenRef.current ||
-        activeClosingShiftIdRef.current !== targetShiftId
+        activeClosingShiftIdRef.current !== targetShiftId ||
+        activeUserIdRef.current !== ownerUserId
       ) {
         return;
       }
@@ -196,7 +201,8 @@ export function ShiftDemoPage({
       if (
         mountedRef.current &&
         reqId === closingReceiptReqGenRef.current &&
-        activeClosingShiftIdRef.current === targetShiftId
+        activeClosingShiftIdRef.current === targetShiftId &&
+        activeUserIdRef.current === ownerUserId
       ) {
         setClosingReceiptBusy(false);
       }
@@ -208,10 +214,10 @@ export function ShiftDemoPage({
     setClosingReceipt(null);
     setClosingReceiptError("");
     setClosingReceiptBusy(false);
-    if (!closing || typeof dataSource.getShiftClosingReceipt !== "function") return;
+    if (!closing || closing.closedBy !== currentUser.userId || typeof dataSource.getShiftClosingReceipt !== "function") return;
     void loadClosingReceipt(closing.shiftId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [closing?.shiftId, dataSource]);
+  }, [closing?.shiftId, closing?.closedBy, currentUser.userId, dataSource]);
 
   function parsePositiveIntField(raw: string): number | null {
     const trimmed = raw.trim();
