@@ -79,6 +79,8 @@ export function ShiftDemoPage({
   const activeLedgerShiftIdRef = useRef<number | null>(null);
   const adminShiftGenRef = useRef(0);
   const previewReqGenRef = useRef(0);
+  const closingReceiptReqGenRef = useRef(0);
+  const activeClosingShiftIdRef = useRef<number | null>(null);
   const pendingCashAttemptRef = useRef<Map<string, string>>(new Map());
   const pendingApprovalReqRef = useRef<Map<string, string>>(new Map());
   useEffect(() => {
@@ -93,6 +95,7 @@ export function ShiftDemoPage({
   const cashOpsRefId = useId();
   const owner = currentUser.role === "CASHIER" && dataSource.authMode !== "DEMO";
   const isCashAdmin = currentUser.role === "ADMIN" && dataSource.authMode !== "DEMO";
+  activeClosingShiftIdRef.current = closing?.shiftId ?? null;
   const activeLedgerShiftId = owner ? (shift?.id ?? null) : isCashAdmin ? adminShiftId : null;
   activeLedgerShiftIdRef.current = activeLedgerShiftId;
   const hasCashLedgerApi =
@@ -161,29 +164,50 @@ export function ShiftDemoPage({
 
   async function loadClosingReceipt(targetShiftId: number) {
     if (!dataSource.getShiftClosingReceipt) return;
+    const reqId = ++closingReceiptReqGenRef.current;
     setClosingReceiptBusy(true);
     setClosingReceiptError("");
     try {
       const receipt = await dataSource.getShiftClosingReceipt(targetShiftId);
-      if (mountedRef.current) {
+      if (
+        mountedRef.current &&
+        reqId === closingReceiptReqGenRef.current &&
+        activeClosingShiftIdRef.current === targetShiftId
+      ) {
         setClosingReceipt(receipt);
         setClosingReceiptError("");
       }
     } catch (error) {
-      if (!mountedRef.current) return;
+      if (
+        !mountedRef.current ||
+        reqId !== closingReceiptReqGenRef.current ||
+        activeClosingShiftIdRef.current !== targetShiftId
+      ) {
+        return;
+      }
       if (error instanceof ApiError && error.isSessionExpired) {
         onSessionExpired();
         return;
       }
       setClosingReceiptError(
-        "Struk setoran gagal dimuat atau dicetak. Shift tetap tertutup; gunakan tombol cetak ulang.",
+        "Struk setoran gagal dimuat. Shift tetap tertutup; gunakan tombol muat ulang struk setoran.",
       );
     } finally {
-      if (mountedRef.current) setClosingReceiptBusy(false);
+      if (
+        mountedRef.current &&
+        reqId === closingReceiptReqGenRef.current &&
+        activeClosingShiftIdRef.current === targetShiftId
+      ) {
+        setClosingReceiptBusy(false);
+      }
     }
   }
 
   useEffect(() => {
+    closingReceiptReqGenRef.current += 1;
+    setClosingReceipt(null);
+    setClosingReceiptError("");
+    setClosingReceiptBusy(false);
     if (!closing || typeof dataSource.getShiftClosingReceipt !== "function") return;
     void loadClosingReceipt(closing.shiftId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -836,6 +860,11 @@ export function ShiftDemoPage({
               <p className="muted" role="note" style={{ margin: 0, fontSize: "12.5px" }}>
                 Struk setoran kandidat (BIZ-17/VAL-05 pending). Printer thermal fisik belum diuji (VAL-04).
               </p>
+              {closingReceiptBusy && (
+                <p role="status" className="muted" style={{ margin: 0 }}>
+                  Memuat struk setoran…
+                </p>
+              )}
               {closingReceiptError && (
                 <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
                   <p className="field-error" role="alert" style={{ margin: 0 }}>{closingReceiptError}</p>
@@ -859,7 +888,7 @@ export function ShiftDemoPage({
                       disabled={closingReceiptBusy}
                       onClick={() => void loadClosingReceipt(closing.shiftId)}
                     >
-                      Cetak ulang struk setoran
+                      Muat ulang struk setoran
                     </Button>
                   </div>
                 </>

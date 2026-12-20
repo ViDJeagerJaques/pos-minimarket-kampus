@@ -536,12 +536,12 @@ it("V2-WP-038 NEG-02: gagal muat struk setoran menampilkan error & retry cetak u
   await u.click(screen.getByRole("button", { name: "Tutup shift" }));
   await u.click(screen.getByRole("button", { name: "Ya, tutup shift" }));
 
-  // NEG-02: shift tetap tersimpan tertutup, error cetak struk setoran muncul dengan tombol retry
+  // NEG-02: shift tetap tersimpan tertutup, error muat struk setoran muncul dengan tombol retry
   expect(await screen.findByRole("heading", { name: "Penutupan tersimpan" })).toBeTruthy();
-  expect(await screen.findByText(/Struk setoran gagal dimuat atau dicetak/i)).toBeTruthy();
+  expect(await screen.findByText(/Struk setoran gagal dimuat/i)).toBeTruthy();
   await u.click(screen.getByRole("button", { name: "Coba lagi muat struk setoran" }));
 
-  // Retry berhasil menampilkan struk deterministik & tombol cetak ulang
+  // Retry berhasil menampilkan struk deterministik & tombol muat ulang
   expect((await screen.findByLabelText("Struk tutup shift")).textContent).toContain("BIZ-17/VAL-05 PENDING");
-  expect(screen.getByRole("button", { name: "Cetak ulang struk setoran" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Muat ulang struk setoran" })).toBeTruthy();
 });
