@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { AuthRequiredError, ForbiddenError, ValidationError } from "../auth/errors.ts";
 import type { SessionUser } from "../auth/session.ts";
+import { verifySupplierPayableReference } from "../receiving/service.ts";
 import { writeShiftAudit } from "./audit.ts";
 import { computeShiftCloseHash } from "./closeHash.ts";
 import {
@@ -63,18 +64,173 @@ export type CloseShiftInput = {
   varianceNote?: unknown;
 };
 
+export type CashDirection = "CASH_IN" | "CASH_OUT";
+export type CashCategory = "OPERATIONAL" | "SUPPLIER_PAYMENT";
+export type CashApprovalStatus = "PENDING" | "APPROVED" | "REJECTED" | "EXECUTED";
+
+export type CashExpenseApprovalDto = {
+  id: number;
+  requestKey: string;
+  shiftId: number;
+  direction: CashDirection;
+  category: CashCategory;
+  amountRp: number;
+  reason: string;
+  referenceCode: string;
+  supplierId: number | null;
+  receiptId: number | null;
+  invoiceId: number | null;
+  status: CashApprovalStatus;
+  requestedBy: number;
+  requestedAtMs: number;
+  decidedBy: number | null;
+  decidedAtMs: number | null;
+  decisionNote: string | null;
+  duplicate: boolean;
+};
+
+export type CashMovementDto = {
+  id: number;
+  attemptKey: string;
+  shiftId: number;
+  direction: CashDirection;
+  category: CashCategory;
+  amountRp: number;
+  reason: string;
+  referenceCode: string;
+  approvalId: number | null;
+  supplierId: number | null;
+  receiptId: number | null;
+  invoiceId: number | null;
+  recordedBy: number;
+  approvedBy: number | null;
+  recordedAtMs: number;
+  duplicate: boolean;
+};
+
+export type CashLedgerSummaryDto = {
+  shiftId: number;
+  openingCashRp: number | null;
+  /** Penjualan tunai (CASH) saja; terpisah dari QRIS_MANUAL. */
+  cashSalesRp: number;
+  /** Penjualan nonkas (QRIS_MANUAL); tidak masuk laci kas fisik. */
+  qrisManualRp: number;
+  cashInRp: number;
+  cashOutOperationalRp: number;
+  supplierPaymentOutRp: number;
+  /** modal + cashSales + cashIn - cashOutOperational - supplierPaymentOut */
+  netExpectedCashRp: number;
+  movements: Omit<CashMovementDto, "duplicate">[];
+};
+
+export type RequestCashApprovalInput = {
+  requestKey?: unknown;
+  shiftId?: unknown;
+  direction?: unknown;
+  category?: unknown;
+  amountRp?: unknown;
+  reason?: unknown;
+  referenceCode?: unknown;
+  supplierId?: unknown;
+  receiptId?: unknown;
+  invoiceId?: unknown;
+};
+
+export type ApproveCashExpenseInput = {
+  decision?: unknown;
+  note?: unknown;
+};
+
+export type RecordCashMovementInput = {
+  attemptKey?: unknown;
+  shiftId?: unknown;
+  direction?: unknown;
+  category?: unknown;
+  amountRp?: unknown;
+  reason?: unknown;
+  referenceCode?: unknown;
+  approvalId?: unknown;
+  supplierId?: unknown;
+  receiptId?: unknown;
+  invoiceId?: unknown;
+};
+
 export type ShiftService = {
   openShift(actor: SessionUser, input: { openingCashRp?: unknown }): ShiftDto;
   getCurrentShift(actor: SessionUser): ShiftDto | null;
   closeShift(actor: SessionUser, shiftId: unknown, input: CloseShiftInput): ShiftClosingDto;
   getClosePreview(actor: SessionUser, shiftId: unknown): ShiftClosePreviewDto;
   getClosing(actor: SessionUser, shiftId: unknown): ShiftClosingDto;
+  /** Kandidat V2-WP-035 (V2-TASK-131): ajukan persetujuan kas masuk/keluar; tidak mencatat uang. */
+  requestCashExpenseApproval(actor: SessionUser, input: RequestCashApprovalInput): CashExpenseApprovalDto;
+  /** Kandidat V2-WP-035 (V2-TASK-131): setujui/tolak pengajuan (ADMIN != pemohon); tidak mencatat uang. */
+  approveCashExpense(actor: SessionUser, approvalId: unknown, input: ApproveCashExpenseInput): CashExpenseApprovalDto;
+  /** Kandidat V2-WP-035 (V2-TASK-127/129/133): catat mutasi kas & alokasi faktur secara atomik dan immutable. */
+  recordCashMovement(actor: SessionUser, input: RecordCashMovementInput): CashMovementDto;
+  /** Kandidat V2-WP-035 (V2-TASK-127/133): ringkasan read-only kas fisik terpisah dari nonkas & pengeluaran. */
+  getCashLedgerSummary(actor: SessionUser, shiftId: unknown): CashLedgerSummaryDto;
 };
 
 const MAX_OPENING_CASH_RP = 1_000_000_000;
 const MAX_CLOSE_KEY_LENGTH = 80;
 const MAX_DECLARED_CASH_RP = 1_000_000_000;
 const MAX_VARIANCE_NOTE_LENGTH = 500;
+const MAX_CASH_MOVEMENT_RP = 1_000_000_000;
+const MAX_CASH_KEY_LENGTH = 80;
+const MAX_CASH_TEXT_LENGTH = 240;
+
+function assertSupplierPayoutOperationalGate(): void {
+  const isOperational =
+    process.env.POS_DB_PROFILE === "operational" || process.env.NODE_ENV === "production";
+  if (isOperational && process.env.POS_BIZ_09_APPROVED !== "1") {
+    throw new ForbiddenError(
+      "Pembayaran supplier dari laci kasir dinonaktifkan pada profil operasional sampai BIZ-09 disahkan tertulis.",
+    );
+  }
+}
+
+function normalizeRequiredText(value: unknown, field: string, maxLen: number): string {
+  if (typeof value !== "string") {
+    throw new ValidationError(`${field} wajib berupa teks.`, field);
+  }
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > maxLen) {
+    throw new ValidationError(`${field} wajib 1-${maxLen} karakter.`, field);
+  }
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new ValidationError(`${field} memuat karakter kontrol.`, field);
+  }
+  return trimmed;
+}
+
+function normalizePositiveInt(value: unknown, field: string, max = MAX_CASH_MOVEMENT_RP): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0 || value > max) {
+    throw new ValidationError(`${field} harus bilangan bulat positif 1-${max}.`, field);
+  }
+  return value;
+}
+
+function normalizeOptionalPositiveId(value: unknown, field: string): number | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    throw new ValidationError(`${field} harus ID positif.`, field);
+  }
+  return value;
+}
+
+function normalizeDirection(value: unknown): CashDirection {
+  if (value !== "CASH_IN" && value !== "CASH_OUT") {
+    throw new ValidationError("direction harus CASH_IN atau CASH_OUT.", "direction");
+  }
+  return value;
+}
+
+function normalizeCategory(value: unknown): CashCategory {
+  if (value !== "OPERATIONAL" && value !== "SUPPLIER_PAYMENT") {
+    throw new ValidationError("category harus OPERATIONAL atau SUPPLIER_PAYMENT.", "category");
+  }
+  return value;
+}
 
 function normalizeVarianceNote(value: unknown): string | null {
   if (value === undefined || value === null) {
@@ -173,6 +329,188 @@ function toDto(row: {
 
 export function createShiftService(db: DatabaseSync, deps: { now?: () => number } = {}): ShiftService {
   const now = deps.now ?? (() => Date.now());
+
+  // Kandidat V2-WP-035: inisialisasi tabel ledger kas, approval, dan alokasi
+  // saat pembuatan service agar jalur baca (getCashLedgerSummary) tetap murni read-only.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS cash_expense_approvals (
+      id INTEGER PRIMARY KEY,
+      request_key TEXT NOT NULL UNIQUE CHECK (length(trim(request_key)) > 0),
+      shift_id INTEGER NOT NULL REFERENCES shifts(id),
+      direction TEXT NOT NULL CHECK (direction IN ('CASH_IN', 'CASH_OUT')),
+      category TEXT NOT NULL CHECK (category IN ('OPERATIONAL', 'SUPPLIER_PAYMENT')),
+      amount_rp INTEGER NOT NULL CHECK (amount_rp > 0),
+      reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+      reference_code TEXT NOT NULL CHECK (length(trim(reference_code)) > 0),
+      supplier_id INTEGER REFERENCES suppliers(id),
+      receipt_id INTEGER REFERENCES goods_receipts(id),
+      invoice_id INTEGER,
+      status TEXT NOT NULL CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED', 'EXECUTED')),
+      requested_by INTEGER NOT NULL REFERENCES users(id),
+      requested_at_ms INTEGER NOT NULL CHECK (requested_at_ms >= 0),
+      decided_by INTEGER REFERENCES users(id),
+      decided_at_ms INTEGER CHECK (decided_at_ms IS NULL OR decided_at_ms >= 0),
+      decision_note TEXT,
+      CHECK (decided_by IS NULL OR decided_by != requested_by)
+    ) STRICT;
+
+    CREATE TABLE IF NOT EXISTS cash_movements (
+      id INTEGER PRIMARY KEY,
+      attempt_key TEXT NOT NULL UNIQUE CHECK (length(trim(attempt_key)) > 0),
+      shift_id INTEGER NOT NULL REFERENCES shifts(id),
+      direction TEXT NOT NULL CHECK (direction IN ('CASH_IN', 'CASH_OUT')),
+      category TEXT NOT NULL CHECK (category IN ('OPERATIONAL', 'SUPPLIER_PAYMENT')),
+      amount_rp INTEGER NOT NULL CHECK (amount_rp > 0),
+      reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+      reference_code TEXT NOT NULL CHECK (length(trim(reference_code)) > 0),
+      approval_id INTEGER UNIQUE REFERENCES cash_expense_approvals(id),
+      supplier_id INTEGER REFERENCES suppliers(id),
+      receipt_id INTEGER REFERENCES goods_receipts(id),
+      invoice_id INTEGER,
+      recorded_by INTEGER NOT NULL REFERENCES users(id),
+      approved_by INTEGER REFERENCES users(id),
+      recorded_at_ms INTEGER NOT NULL CHECK (recorded_at_ms >= 0),
+      CHECK (
+        category != 'SUPPLIER_PAYMENT' OR (
+          direction = 'CASH_OUT'
+          AND supplier_id IS NOT NULL
+          AND (receipt_id IS NOT NULL OR invoice_id IS NOT NULL)
+          AND approval_id IS NOT NULL
+          AND approved_by IS NOT NULL
+        )
+      )
+    ) STRICT;
+
+    CREATE TRIGGER IF NOT EXISTS trg_cash_movements_no_update
+    BEFORE UPDATE ON cash_movements
+    BEGIN
+      SELECT RAISE(ABORT, 'Histori kas bersifat immutable dan tidak boleh diubah.');
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_cash_movements_no_delete
+    BEFORE DELETE ON cash_movements
+    BEGIN
+      SELECT RAISE(ABORT, 'Histori kas bersifat immutable dan tidak boleh dihapus.');
+    END;
+
+    CREATE TABLE IF NOT EXISTS supplier_payment_allocations (
+      id INTEGER PRIMARY KEY,
+      cash_movement_id INTEGER NOT NULL UNIQUE REFERENCES cash_movements(id),
+      supplier_id INTEGER NOT NULL REFERENCES suppliers(id),
+      receipt_id INTEGER REFERENCES goods_receipts(id),
+      invoice_id INTEGER,
+      amount_rp INTEGER NOT NULL CHECK (amount_rp > 0),
+      allocated_at_ms INTEGER NOT NULL CHECK (allocated_at_ms >= 0)
+    ) STRICT;
+
+    CREATE TRIGGER IF NOT EXISTS trg_supplier_payment_allocations_no_update
+    BEFORE UPDATE ON supplier_payment_allocations
+    BEGIN
+      SELECT RAISE(ABORT, 'Alokasi pembayaran supplier bersifat immutable dan tidak boleh diubah.');
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_supplier_payment_allocations_no_delete
+    BEFORE DELETE ON supplier_payment_allocations
+    BEGIN
+      SELECT RAISE(ABORT, 'Alokasi pembayaran supplier bersifat immutable dan tidak boleh dihapus.');
+    END;
+  `);
+
+  function assertActiveRole(actor: SessionUser, allowedRoles: readonly string[], forbiddenMsg: string): void {
+    const row = db
+      .prepare("SELECT role, active FROM users WHERE id = ?")
+      .get(actor.userId) as { role: string; active: number } | undefined;
+    if (!row || Number(row.active) !== 1 || String(row.role) !== actor.role) {
+      throw new AuthRequiredError("Sesi pengguna tidak lagi valid.");
+    }
+    if (!allowedRoles.includes(String(row.role))) {
+      throw new ForbiddenError(forbiddenMsg);
+    }
+  }
+
+  function mapApprovalRow(
+    row: {
+      id: number;
+      request_key: string;
+      shift_id: number;
+      direction: string;
+      category: string;
+      amount_rp: number;
+      reason: string;
+      reference_code: string;
+      supplier_id: number | null;
+      receipt_id: number | null;
+      invoice_id: number | null;
+      status: string;
+      requested_by: number;
+      requested_at_ms: number;
+      decided_by: number | null;
+      decided_at_ms: number | null;
+      decision_note: string | null;
+    },
+    duplicate: boolean,
+  ): CashExpenseApprovalDto {
+    return {
+      id: Number(row.id),
+      requestKey: String(row.request_key),
+      shiftId: Number(row.shift_id),
+      direction: row.direction as CashDirection,
+      category: row.category as CashCategory,
+      amountRp: Number(row.amount_rp),
+      reason: String(row.reason),
+      referenceCode: String(row.reference_code),
+      supplierId: row.supplier_id === null ? null : Number(row.supplier_id),
+      receiptId: row.receipt_id === null ? null : Number(row.receipt_id),
+      invoiceId: row.invoice_id === null ? null : Number(row.invoice_id),
+      status: row.status as CashApprovalStatus,
+      requestedBy: Number(row.requested_by),
+      requestedAtMs: Number(row.requested_at_ms),
+      decidedBy: row.decided_by === null ? null : Number(row.decided_by),
+      decidedAtMs: row.decided_at_ms === null ? null : Number(row.decided_at_ms),
+      decisionNote: row.decision_note === null ? null : String(row.decision_note),
+      duplicate,
+    };
+  }
+
+  function mapMovementRow(
+    row: {
+      id: number;
+      attempt_key: string;
+      shift_id: number;
+      direction: string;
+      category: string;
+      amount_rp: number;
+      reason: string;
+      reference_code: string;
+      approval_id: number | null;
+      supplier_id: number | null;
+      receipt_id: number | null;
+      invoice_id: number | null;
+      recorded_by: number;
+      approved_by: number | null;
+      recorded_at_ms: number;
+    },
+    duplicate: boolean,
+  ): CashMovementDto {
+    return {
+      id: Number(row.id),
+      attemptKey: String(row.attempt_key),
+      shiftId: Number(row.shift_id),
+      direction: row.direction as CashDirection,
+      category: row.category as CashCategory,
+      amountRp: Number(row.amount_rp),
+      reason: String(row.reason),
+      referenceCode: String(row.reference_code),
+      approvalId: row.approval_id === null ? null : Number(row.approval_id),
+      supplierId: row.supplier_id === null ? null : Number(row.supplier_id),
+      receiptId: row.receipt_id === null ? null : Number(row.receipt_id),
+      invoiceId: row.invoice_id === null ? null : Number(row.invoice_id),
+      recordedBy: Number(row.recorded_by),
+      approvedBy: row.approved_by === null ? null : Number(row.approved_by),
+      recordedAtMs: Number(row.recorded_at_ms),
+      duplicate,
+    };
+  }
 
   function assertActiveCashier(actor: SessionUser): void {
     const row = db
@@ -543,6 +881,420 @@ export function createShiftService(db: DatabaseSync, deps: { now?: () => number 
         return null;
       }
       return toDto(row);
+    },
+
+    requestCashExpenseApproval(actor, input) {
+      const requestKey = normalizeRequiredText(input?.requestKey, "requestKey", MAX_CASH_KEY_LENGTH);
+      const shiftId = normalizePositiveInt(input?.shiftId, "shiftId", Number.MAX_SAFE_INTEGER);
+      const direction = normalizeDirection(input?.direction);
+      const category = normalizeCategory(input?.category);
+      const amountRp = normalizePositiveInt(input?.amountRp, "amountRp");
+      const reason = normalizeRequiredText(input?.reason, "reason", MAX_CASH_TEXT_LENGTH);
+      const referenceCode = normalizeRequiredText(input?.referenceCode, "referenceCode", MAX_CASH_KEY_LENGTH);
+      const supplierId = normalizeOptionalPositiveId(input?.supplierId, "supplierId");
+      const receiptId = normalizeOptionalPositiveId(input?.receiptId, "receiptId");
+      const invoiceId = normalizeOptionalPositiveId(input?.invoiceId, "invoiceId");
+
+      if (category === "SUPPLIER_PAYMENT") {
+        assertSupplierPayoutOperationalGate();
+        if (direction !== "CASH_OUT") {
+          throw new ValidationError("Pembayaran supplier harus berarah CASH_OUT.", "direction");
+        }
+        if (supplierId === null) {
+          throw new ValidationError("Pembayaran supplier wajib menyertakan supplierId.", "supplierId");
+        }
+      }
+
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        assertActiveRole(
+          actor,
+          ["CASHIER", "ADMIN"],
+          "Hanya CASHIER pemilik shift atau ADMIN yang boleh mengajukan mutasi kas.",
+        );
+        const existing = db
+          .prepare("SELECT * FROM cash_expense_approvals WHERE request_key = ?")
+          .get(requestKey) as Record<string, unknown> | undefined;
+        if (existing) {
+          const samePayload =
+            Number(existing.shift_id) === shiftId &&
+            String(existing.direction) === direction &&
+            String(existing.category) === category &&
+            Number(existing.amount_rp) === amountRp &&
+            String(existing.reason) === reason &&
+            String(existing.reference_code) === referenceCode &&
+            (existing.supplier_id === null ? null : Number(existing.supplier_id)) === supplierId &&
+            (existing.receipt_id === null ? null : Number(existing.receipt_id)) === receiptId &&
+            (existing.invoice_id === null ? null : Number(existing.invoice_id)) === invoiceId &&
+            Number(existing.requested_by) === actor.userId;
+          if (!samePayload) {
+            throw new ValidationError(
+              "requestKey sudah dipakai untuk pengajuan kas yang berbeda.",
+              "requestKey",
+            );
+          }
+          const dto = mapApprovalRow(existing as never, true);
+          db.exec("COMMIT");
+          return dto;
+        }
+
+        const shift = db
+          .prepare("SELECT id, cashier_id, closed_at_ms FROM shifts WHERE id = ?")
+          .get(shiftId) as { id: number; cashier_id: number; closed_at_ms: number | null } | undefined;
+        if (!shift) {
+          throw new ShiftNotFoundError();
+        }
+        if (shift.closed_at_ms !== null) {
+          throw new ShiftClosedError("Mutasi kas hanya dapat diajukan pada shift aktif.");
+        }
+        if (actor.role === "CASHIER" && Number(shift.cashier_id) !== actor.userId) {
+          throw new ForbiddenError("Akses ditolak: shift bukan milik kasir ini.");
+        }
+
+        if (category === "SUPPLIER_PAYMENT") {
+          verifySupplierPayableReference(db, {
+            supplierId: supplierId as number,
+            receiptId,
+            invoiceId,
+          });
+        }
+
+        const requestedAtMs = now();
+        const result = db
+          .prepare(
+            `INSERT INTO cash_expense_approvals (
+               request_key, shift_id, direction, category, amount_rp, reason, reference_code,
+               supplier_id, receipt_id, invoice_id, status, requested_by, requested_at_ms
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)`,
+          )
+          .run(
+            requestKey,
+            shiftId,
+            direction,
+            category,
+            amountRp,
+            reason,
+            referenceCode,
+            supplierId,
+            receiptId,
+            invoiceId,
+            actor.userId,
+            requestedAtMs,
+          );
+        const created = db
+          .prepare("SELECT * FROM cash_expense_approvals WHERE id = ?")
+          .get(Number(result.lastInsertRowid)) as Record<string, unknown>;
+        db.exec("COMMIT");
+        return mapApprovalRow(created as never, false);
+      } catch (error) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          // Error asli tetap dilempar.
+        }
+        throw error;
+      }
+    },
+
+    approveCashExpense(actor, approvalIdInput, input) {
+      const approvalId = normalizePositiveInt(approvalIdInput, "approvalId", Number.MAX_SAFE_INTEGER);
+      const decision = input?.decision;
+      if (decision !== "APPROVED" && decision !== "REJECTED") {
+        throw new ValidationError("decision harus APPROVED atau REJECTED.", "decision");
+      }
+      const note =
+        input?.note === undefined || input?.note === null
+          ? null
+          : normalizeRequiredText(input.note, "note", MAX_VARIANCE_NOTE_LENGTH);
+
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        assertActiveRole(
+          actor,
+          ["ADMIN"],
+          "Hanya ADMIN yang boleh menyetujui atau menolak pengeluaran kas.",
+        );
+        const row = db
+          .prepare("SELECT * FROM cash_expense_approvals WHERE id = ?")
+          .get(approvalId) as Record<string, unknown> | undefined;
+        if (!row) {
+          throw new ValidationError("Pengajuan persetujuan kas tidak ditemukan.", "approvalId");
+        }
+        if (String(row.category) === "SUPPLIER_PAYMENT") {
+          assertSupplierPayoutOperationalGate();
+        }
+        if (Number(row.requested_by) === actor.userId) {
+          throw new ForbiddenError(
+            "Pemisahan tugas: pemohon tidak boleh menyetujui pengajuannya sendiri.",
+          );
+        }
+        if (String(row.status) !== "PENDING") {
+          throw new ValidationError("Pengajuan sudah diputuskan sebelumnya.", "approvalId");
+        }
+        const decidedAtMs = now();
+        db.prepare(
+          `UPDATE cash_expense_approvals
+           SET status = ?, decided_by = ?, decided_at_ms = ?, decision_note = ?
+           WHERE id = ?`,
+        ).run(decision, actor.userId, decidedAtMs, note, approvalId);
+        const updated = db
+          .prepare("SELECT * FROM cash_expense_approvals WHERE id = ?")
+          .get(approvalId) as Record<string, unknown>;
+        db.exec("COMMIT");
+        return mapApprovalRow(updated as never, false);
+      } catch (error) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          // Error asli tetap dilempar.
+        }
+        throw error;
+      }
+    },
+
+    recordCashMovement(actor, input) {
+      const attemptKey = normalizeRequiredText(input?.attemptKey, "attemptKey", MAX_CASH_KEY_LENGTH);
+      const shiftId = normalizePositiveInt(input?.shiftId, "shiftId", Number.MAX_SAFE_INTEGER);
+      const direction = normalizeDirection(input?.direction);
+      const category = normalizeCategory(input?.category);
+      const amountRp = normalizePositiveInt(input?.amountRp, "amountRp");
+      const reason = normalizeRequiredText(input?.reason, "reason", MAX_CASH_TEXT_LENGTH);
+      const referenceCode = normalizeRequiredText(input?.referenceCode, "referenceCode", MAX_CASH_KEY_LENGTH);
+      const approvalId = normalizeOptionalPositiveId(input?.approvalId, "approvalId");
+      const supplierId = normalizeOptionalPositiveId(input?.supplierId, "supplierId");
+      const receiptId = normalizeOptionalPositiveId(input?.receiptId, "receiptId");
+      const invoiceId = normalizeOptionalPositiveId(input?.invoiceId, "invoiceId");
+
+      if (category === "SUPPLIER_PAYMENT") {
+        assertSupplierPayoutOperationalGate();
+        if (direction !== "CASH_OUT") {
+          throw new ValidationError("Pembayaran supplier harus berarah CASH_OUT.", "direction");
+        }
+        if (supplierId === null) {
+          throw new ValidationError("Pembayaran supplier wajib menyertakan supplierId.", "supplierId");
+        }
+        if (approvalId === null) {
+          throw new ForbiddenError(
+            "Pembayaran supplier dari laci wajib memiliki persetujuan (approvalId).",
+          );
+        }
+      }
+
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        assertActiveRole(
+          actor,
+          ["CASHIER"],
+          "Hanya CASHIER pemilik shift aktif yang boleh mencatat mutasi laci kas.",
+        );
+        const existing = db
+          .prepare("SELECT * FROM cash_movements WHERE attempt_key = ?")
+          .get(attemptKey) as Record<string, unknown> | undefined;
+        if (existing) {
+          const samePayload =
+            Number(existing.shift_id) === shiftId &&
+            String(existing.direction) === direction &&
+            String(existing.category) === category &&
+            Number(existing.amount_rp) === amountRp &&
+            String(existing.reason) === reason &&
+            String(existing.reference_code) === referenceCode &&
+            (existing.approval_id === null ? null : Number(existing.approval_id)) === approvalId &&
+            (existing.supplier_id === null ? null : Number(existing.supplier_id)) === supplierId &&
+            (existing.receipt_id === null ? null : Number(existing.receipt_id)) === receiptId &&
+            (existing.invoice_id === null ? null : Number(existing.invoice_id)) === invoiceId &&
+            Number(existing.recorded_by) === actor.userId;
+          if (!samePayload) {
+            throw new ValidationError(
+              "attemptKey sudah dipakai untuk mutasi kas yang berbeda.",
+              "attemptKey",
+            );
+          }
+          const dto = mapMovementRow(existing as never, true);
+          db.exec("COMMIT");
+          return dto;
+        }
+
+        const shift = db
+          .prepare("SELECT id, cashier_id, closed_at_ms FROM shifts WHERE id = ?")
+          .get(shiftId) as { id: number; cashier_id: number; closed_at_ms: number | null } | undefined;
+        if (!shift) {
+          throw new ShiftNotFoundError();
+        }
+        if (Number(shift.cashier_id) !== actor.userId) {
+          throw new ForbiddenError("Akses ditolak: shift bukan milik kasir ini.");
+        }
+        if (shift.closed_at_ms !== null) {
+          throw new ShiftClosedError("Mutasi kas ditolak: shift sudah ditutup (NEG-02).");
+        }
+
+        let approvedBy: number | null = null;
+        if (approvalId !== null) {
+          const approval = db
+            .prepare("SELECT * FROM cash_expense_approvals WHERE id = ?")
+            .get(approvalId) as Record<string, unknown> | undefined;
+          if (!approval) {
+            throw new ForbiddenError("Persetujuan kas tidak ditemukan.");
+          }
+          if (String(approval.status) !== "APPROVED") {
+            throw new ForbiddenError("Persetujuan kas belum berstatus APPROVED atau sudah dipakai.");
+          }
+          const matchesApproval =
+            Number(approval.shift_id) === shiftId &&
+            String(approval.direction) === direction &&
+            String(approval.category) === category &&
+            Number(approval.amount_rp) === amountRp &&
+            (approval.supplier_id === null ? null : Number(approval.supplier_id)) === supplierId &&
+            (approval.receipt_id === null ? null : Number(approval.receipt_id)) === receiptId &&
+            (approval.invoice_id === null ? null : Number(approval.invoice_id)) === invoiceId;
+          if (!matchesApproval) {
+            throw new ForbiddenError(
+              "Mutasi kas melebihi atau tidak cocok dengan persetujuan yang disahkan (NEG-01).",
+            );
+          }
+          approvedBy = Number(approval.decided_by);
+        }
+
+        let invoiceAmountRp: number | null = null;
+        if (category === "SUPPLIER_PAYMENT") {
+          const ref = verifySupplierPayableReference(db, {
+            supplierId: supplierId as number,
+            receiptId,
+            invoiceId,
+          });
+          invoiceAmountRp = ref.invoiceAmountRp;
+
+          // Pencegahan pembayaran ganda pada faktur/penerimaan yang sama (V2-TASK-133)
+          if (invoiceId !== null) {
+            const paidRow = db
+              .prepare(
+                "SELECT COALESCE(SUM(amount_rp), 0) AS total FROM supplier_payment_allocations WHERE invoice_id = ?",
+              )
+              .get(invoiceId) as { total: number };
+            if (invoiceAmountRp !== null && Number(paidRow.total) + amountRp > invoiceAmountRp) {
+              throw new ValidationError(
+                "Total pembayaran supplier melebihi nilai faktur pembelian.",
+                "amountRp",
+              );
+            }
+          } else if (receiptId !== null) {
+            const existingAlloc = db
+              .prepare(
+                "SELECT id FROM supplier_payment_allocations WHERE receipt_id = ? LIMIT 1",
+              )
+              .get(receiptId) as { id: number } | undefined;
+            if (existingAlloc) {
+              throw new ValidationError(
+                "Penerimaan ini sudah memiliki pembayaran supplier yang tercatat.",
+                "receiptId",
+              );
+            }
+          }
+        }
+
+        const recordedAtMs = now();
+        const result = db
+          .prepare(
+            `INSERT INTO cash_movements (
+               attempt_key, shift_id, direction, category, amount_rp, reason, reference_code,
+               approval_id, supplier_id, receipt_id, invoice_id, recorded_by, approved_by, recorded_at_ms
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            attemptKey,
+            shiftId,
+            direction,
+            category,
+            amountRp,
+            reason,
+            referenceCode,
+            approvalId,
+            supplierId,
+            receiptId,
+            invoiceId,
+            actor.userId,
+            approvedBy,
+            recordedAtMs,
+          );
+        const movementId = Number(result.lastInsertRowid);
+
+        if (category === "SUPPLIER_PAYMENT") {
+          db.prepare(
+            `INSERT INTO supplier_payment_allocations (
+               cash_movement_id, supplier_id, receipt_id, invoice_id, amount_rp, allocated_at_ms
+             ) VALUES (?, ?, ?, ?, ?, ?)`,
+          ).run(movementId, supplierId, receiptId, invoiceId, amountRp, recordedAtMs);
+        }
+
+        if (approvalId !== null) {
+          db.prepare(
+            "UPDATE cash_expense_approvals SET status = 'EXECUTED' WHERE id = ?",
+          ).run(approvalId);
+        }
+
+        const created = db
+          .prepare("SELECT * FROM cash_movements WHERE id = ?")
+          .get(movementId) as Record<string, unknown>;
+        db.exec("COMMIT");
+        return mapMovementRow(created as never, false);
+      } catch (error) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          // Error asli tetap dilempar.
+        }
+        throw error;
+      }
+    },
+
+    getCashLedgerSummary(actor, shiftIdInput) {
+      const shiftId = normalizePositiveInt(shiftIdInput, "shiftId", Number.MAX_SAFE_INTEGER);
+      return readSnapshot(() => {
+        assertActiveRole(
+          actor,
+          ["ADMIN", "CASHIER"],
+          "Hanya ADMIN atau CASHIER pemilik shift yang boleh membaca buku kas.",
+        );
+        const shift = db
+          .prepare("SELECT id, cashier_id, opening_cash_rp FROM shifts WHERE id = ?")
+          .get(shiftId) as { id: number; cashier_id: number; opening_cash_rp: number | null } | undefined;
+        if (!shift) {
+          throw new ShiftNotFoundError();
+        }
+        if (actor.role === "CASHIER" && Number(shift.cashier_id) !== actor.userId) {
+          throw new ForbiddenError("Akses ditolak: shift bukan milik kasir ini.");
+        }
+        const totals = calculateTotals(shiftId);
+        const movementRows = db
+          .prepare("SELECT * FROM cash_movements WHERE shift_id = ? ORDER BY id ASC")
+          .all(shiftId) as Record<string, unknown>[];
+
+        let cashInRp = 0;
+        let cashOutOperationalRp = 0;
+        let supplierPaymentOutRp = 0;
+        const movements = movementRows.map((row) => {
+          const dto = mapMovementRow(row as never, false);
+          if (dto.direction === "CASH_IN") cashInRp += dto.amountRp;
+          else if (dto.category === "OPERATIONAL") cashOutOperationalRp += dto.amountRp;
+          else supplierPaymentOutRp += dto.amountRp;
+          const { duplicate: _dup, ...rest } = dto;
+          return rest;
+        });
+
+        const openingCashRp =
+          shift.opening_cash_rp === null ? null : Number(shift.opening_cash_rp);
+        return {
+          shiftId,
+          openingCashRp,
+          cashSalesRp: totals.cashRp,
+          qrisManualRp: totals.qrisManualRp,
+          cashInRp,
+          cashOutOperationalRp,
+          supplierPaymentOutRp,
+          netExpectedCashRp:
+            (openingCashRp ?? 0) + totals.cashRp + cashInRp - cashOutOperationalRp - supplierPaymentOutRp,
+          movements,
+        };
+      });
     },
   };
 }
