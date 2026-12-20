@@ -64,6 +64,61 @@ export type CloseShiftInput = {
   varianceNote?: unknown;
 };
 
+/** Kandidat V2-WP-037 (V2-TASK-143): struk tutup shift virtual dari snapshot closing tersimpan. */
+export type ShiftClosingReceiptDto = {
+  shiftId: number;
+  closeKey: string;
+  closedBy: number;
+  closedAtMs: number;
+  openingCashRp: number | null;
+  cashSalesRp: number;
+  qrisManualRp: number;
+  cashInRp: number;
+  cashOutOperationalRp: number;
+  supplierPaymentOutRp: number;
+  totalSalesRp: number;
+  saleCount: number;
+  expectedCashRp: number;
+  declaredCashRp: number | null;
+  varianceRp: number | null;
+  varianceNote: string | null;
+  formulaStatus: "CANDIDATE_PENDING_BIZ17_VAL05";
+  demo: true;
+  text: string;
+};
+
+export function formatClosingReceiptText(
+  snapshot: Omit<ShiftClosingReceiptDto, "text" | "demo">,
+): string {
+  const rp = (value: number | null) => (value === null ? "tidak dicatat" : `Rp${value}`);
+  const rule = "----------------------------------------";
+  const lines = [
+    "=== STRUK TUTUP SHIFT (KANDIDAT) ===",
+    "RUMUS KANDIDAT — BIZ-17/VAL-05 PENDING",
+    `Shift         : #${snapshot.shiftId}`,
+    `Kunci Tutup   : ${snapshot.closeKey}`,
+    `Kasir Tutup   : #${snapshot.closedBy}`,
+    `Waktu Tutup   : ${new Date(snapshot.closedAtMs).toISOString()}`,
+    rule,
+    `Modal Awal    : ${rp(snapshot.openingCashRp)}`,
+    `Penj. CASH    : ${rp(snapshot.cashSalesRp)}`,
+    `Penj. QRIS    : ${rp(snapshot.qrisManualRp)} (nonkas)`,
+    `Total Penj.   : ${rp(snapshot.totalSalesRp)} (${snapshot.saleCount} transaksi)`,
+    rule,
+    `Kas Masuk Ops : ${rp(snapshot.cashInRp)}`,
+    `Kas Keluar Ops: ${rp(snapshot.cashOutOperationalRp)}`,
+    `Bayar Supplier: ${rp(snapshot.supplierPaymentOutRp)} (bukan penj. negatif)`,
+    rule,
+    `Kas Harapan   : ${rp(snapshot.expectedCashRp)}`,
+    `Kas Dihitung  : ${rp(snapshot.declaredCashRp)}`,
+    `Selisih       : ${rp(snapshot.varianceRp)}`,
+    ...(snapshot.varianceNote ? [`Catatan       : ${snapshot.varianceNote}`] : []),
+    rule,
+    "* Pratinjau virtual kandidat, bukan SOP final.",
+  ];
+  return `${lines.join("\n")}\n`;
+}
+
 export type CashDirection = "CASH_IN" | "CASH_OUT";
 export type CashCategory = "OPERATIONAL" | "SUPPLIER_PAYMENT";
 export type CashApprovalStatus = "PENDING" | "APPROVED" | "REJECTED" | "EXECUTED";
@@ -161,6 +216,8 @@ export type ShiftService = {
   closeShift(actor: SessionUser, shiftId: unknown, input: CloseShiftInput): ShiftClosingDto;
   getClosePreview(actor: SessionUser, shiftId: unknown): ShiftClosePreviewDto;
   getClosing(actor: SessionUser, shiftId: unknown): ShiftClosingDto;
+  /** Kandidat V2-WP-037 (V2-TASK-143): struk tutup shift read-only dari snapshot closing tersimpan. */
+  getClosingReceipt(actor: SessionUser, shiftId: unknown): ShiftClosingReceiptDto;
   /** Kandidat V2-WP-035 (V2-TASK-131): ajukan persetujuan kas masuk/keluar; tidak mencatat uang. */
   requestCashExpenseApproval(actor: SessionUser, input: RequestCashApprovalInput): CashExpenseApprovalDto;
   /** Kandidat V2-WP-035 (V2-TASK-131): setujui/tolak pengajuan (ADMIN != pemohon); tidak mencatat uang. */
@@ -873,6 +930,59 @@ export function createShiftService(db: DatabaseSync, deps: { now?: () => number 
           .get(shift.id) as { close_key: string; request_hash: Uint8Array } | undefined;
         if (!closing || shift.closed_at_ms === null) throw new ShiftNotFoundError("Hasil penutupan shift tidak ditemukan.");
         return loadClosing(Number(shift.id), closing.close_key, Buffer.from(closing.request_hash).toString("hex"));
+      });
+    },
+
+    getClosingReceipt(actor, shiftIdInput) {
+      return readSnapshot(() => {
+        const shift = assertOwnedShift(actor, shiftIdInput);
+        const closingRow = db
+          .prepare("SELECT close_key, request_hash FROM shift_closings WHERE shift_id = ?")
+          .get(shift.id) as { close_key: string; request_hash: Uint8Array } | undefined;
+        if (!closingRow || shift.closed_at_ms === null) {
+          throw new ShiftNotFoundError("Hasil penutupan shift tidak ditemukan.");
+        }
+        const closing = loadClosing(
+          Number(shift.id),
+          closingRow.close_key,
+          Buffer.from(closingRow.request_hash).toString("hex"),
+        );
+        const mvRows = db
+          .prepare("SELECT direction, category, amount_rp FROM cash_movements WHERE shift_id = ?")
+          .all(shift.id) as Array<{ direction: string; category: string; amount_rp: number }>;
+        let cashInRp = 0;
+        let cashOutOperationalRp = 0;
+        let supplierPaymentOutRp = 0;
+        for (const row of mvRows) {
+          const amount = Number(row.amount_rp);
+          if (row.direction === "CASH_IN") cashInRp += amount;
+          else if (row.category === "OPERATIONAL") cashOutOperationalRp += amount;
+          else supplierPaymentOutRp += amount;
+        }
+        const base = {
+          shiftId: closing.shiftId,
+          closeKey: closing.closeKey,
+          closedBy: closing.closedBy,
+          closedAtMs: closing.closedAtMs,
+          openingCashRp: closing.openingCashRp,
+          cashSalesRp: closing.totals.cashRp,
+          qrisManualRp: closing.totals.qrisManualRp,
+          cashInRp,
+          cashOutOperationalRp,
+          supplierPaymentOutRp,
+          totalSalesRp: closing.totals.totalSalesRp,
+          saleCount: closing.totals.saleCount,
+          expectedCashRp: closing.expectedCashRp,
+          declaredCashRp: closing.declaredCashRp,
+          varianceRp: closing.varianceRp,
+          varianceNote: closing.varianceNote,
+          formulaStatus: "CANDIDATE_PENDING_BIZ17_VAL05" as const,
+        };
+        return {
+          ...base,
+          demo: true,
+          text: formatClosingReceiptText(base),
+        };
       });
     },
 
