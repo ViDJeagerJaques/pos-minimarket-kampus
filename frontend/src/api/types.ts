@@ -722,6 +722,17 @@ export interface PosDataSource {
   listPurchasePriceHistory?: (
     filter?: PurchasePriceHistoryFilter,
   ) => Promise<PurchasePriceHistoryEntryDto[]>;
+  // Kandidat V2-WP-026 (terhubung ke domain V2-WP-025; opsional agar mock lama tidak rusak)
+  recordBatch?: (input: RecordBatchInput) => Promise<BatchRecordDto>;
+  listBatches?: (options?: { productId?: number }) => Promise<BatchRecordDto[]>;
+  listExpiringBatches?: (query: ExpiringBatchQuery) => Promise<ExpiringBatchDto[]>;
+  openOpnameSession?: (input: OpenOpnameSessionInput) => Promise<OpnameSessionDto>;
+  recordOpnameCount?: (input: RecordOpnameCountInput) => Promise<OpnameSessionDto>;
+  submitOpnameSession?: (sessionId: number) => Promise<OpnameSessionDto>;
+  approveOpnameSession?: (sessionId: number) => Promise<OpnameSessionDto>;
+  applyOpnameSession?: (input: ApplyOpnameSessionInput) => Promise<ApplyOpnameResultDto>;
+  cancelOpnameSession?: (input: CancelOpnameSessionInput) => Promise<OpnameSessionDto>;
+  getOpnameSession?: (sessionId: number) => Promise<OpnameSessionDto>;
 }
 
 export interface SupplierQuotationDto {
@@ -935,4 +946,135 @@ export interface DiscountEvaluationResult {
   totalDiscountRp: number;
   finalTotalRp: number;
   appliedCodes: string[];
+}
+
+// ============================================================================
+// Kandidat V2-WP-026 (selaras kontrak domain V2-WP-025)
+// Status: SEBAGIAN — BIZ-01/04/08/10/11/21 masih PENDING.
+// ============================================================================
+
+export type BatchAllocationPolicy = "UNDECIDED_PENDING_BIZ11";
+export type OpnameSessionStatus = "DRAFT" | "SUBMITTED" | "APPROVED" | "APPLIED" | "CANCELLED";
+export type ExpiryStatus = "EXPIRED" | "EXPIRING_SOON" | "OK" | "NO_EXPIRY";
+
+export interface RecordBatchInput {
+  batchKey: string;
+  productId: number;
+  hasBatch: boolean;
+  lotCode?: string | null;
+  expiryDate?: string | null;
+  quantity: number;
+  receiptId?: number | null;
+  note?: string | null;
+}
+
+export interface BatchRecordDto {
+  id: number;
+  batchKey: string;
+  productId: number;
+  hasBatch: boolean;
+  lotCode: string | null;
+  expiryDate: string | null;
+  quantity: number;
+  receiptId: number | null;
+  allocationPolicy: BatchAllocationPolicy;
+  note: string | null;
+  actorId: number;
+  createdAtMs: number;
+  duplicate: boolean;
+}
+
+export interface ExpiringBatchQuery {
+  asOfDate: string;
+  withinDays?: number;
+  productId?: number;
+  includeExpired?: boolean;
+}
+
+export interface ExpiringBatchDto {
+  batchId: number;
+  productId: number;
+  sku: string;
+  name: string;
+  hasBatch: boolean;
+  lotCode: string | null;
+  expiryDate: string | null;
+  quantity: number;
+  daysUntilExpiry: number | null;
+  status: ExpiryStatus;
+  allocationPolicy: BatchAllocationPolicy;
+}
+
+export interface OpenOpnameSessionInput {
+  sessionKey: string;
+  sessionNo?: string | null;
+  productIds: number[];
+  note?: string | null;
+}
+
+export interface RecordOpnameCountInput {
+  sessionId: number;
+  productId: number;
+  countedOnHand: number;
+  reason?: string | null;
+}
+
+export interface ApplyOpnameSessionInput {
+  sessionId: number;
+  applyKey: string;
+}
+
+export interface CancelOpnameSessionInput {
+  sessionId: number;
+  reason: string;
+}
+
+export interface OpnameSessionItemDto {
+  productId: number;
+  sku: string;
+  name: string;
+  snapshotOnHand: number;
+  snapshotWatermarkId: number;
+  countedOnHand: number | null;
+  varianceDelta: number | null;
+  reason: string | null;
+  countedBy: number | null;
+  countedAtMs: number | null;
+  movementId: number | null;
+}
+
+export interface OpnameSessionDto {
+  id: number;
+  sessionKey: string;
+  sessionNo: string;
+  status: OpnameSessionStatus;
+  note: string | null;
+  createdBy: number;
+  createdAtMs: number;
+  submittedBy: number | null;
+  submittedAtMs: number | null;
+  approvedBy: number | null;
+  approvedAtMs: number | null;
+  appliedBy: number | null;
+  appliedAtMs: number | null;
+  cancelledBy: number | null;
+  cancelledAtMs: number | null;
+  cancelReason: string | null;
+  items: OpnameSessionItemDto[];
+  duplicate: boolean;
+}
+
+export interface ApplyOpnameResultDto {
+  session: OpnameSessionDto;
+  applyKey: string;
+  appliedMovements: Array<{
+    productId: number;
+    movementId: number;
+    previousOnHand: number;
+    onHand: number;
+    delta: number;
+    reason: string;
+    snapshotWatermarkId: number;
+  }>;
+  duplicate: boolean;
 }

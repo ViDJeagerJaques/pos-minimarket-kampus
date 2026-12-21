@@ -33,7 +33,7 @@ import type { SheetsSyncService } from "../sync/sheetsSync.ts";
 import type { ReportService } from "../reports/service.ts";
 import type { createExcelSync } from "../reports/excelSync.ts";
 import { InventoryError } from "../inventory/errors.ts";
-import type { AdjustmentService } from "../inventory/adjustments.ts";
+import type { AdjustmentService, InventoryCandidateService } from "../inventory/adjustments.ts";
 import { ReceivingError } from "../receiving/errors.ts";
 import type { ReceivingService } from "../receiving/service.ts";
 
@@ -67,6 +67,8 @@ export type HttpAppOptions = {
   receiving?: ReceivingService;
   /** Koreksi stok TASK-039; ADMIN, kunci retry dan audit atomik. */
   adjustments?: AdjustmentService;
+  /** Service kandidat V2-WP-025 (batch, expiry, stock opname); gate BIZ-11 fail-closed. */
+  inventoryCandidate?: InventoryCandidateService;
   /** Sinkronisasi penjualan ke Google Sheets (Ide #10); opsional & tidak menghambat checkout. */
   sheetsSync?: SheetsSyncService;
   sheetsConfig?: ReturnType<typeof createDemoConfigManager>;
@@ -1400,6 +1402,156 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
         data: adjustments.adjustStock(ctx.actor as SessionUser, asObject(ctx.body)),
       }),
     });
+  }
+  if (options.inventoryCandidate) {
+    const candidate = options.inventoryCandidate;
+    const assertBiz11HttpGate = () => {
+      const isOperational =
+        process.env.POS_DB_PROFILE === "operational" || process.env.NODE_ENV === "production";
+      if (isOperational && process.env.POS_BIZ_11_APPROVED !== "1") {
+        throw new ForbiddenError(
+          "Fitur batch/expiry/opname kandidat dinonaktifkan pada profil operasional sampai BIZ-11 disahkan tertulis.",
+        );
+      }
+    };
+    routes.push(
+      {
+        method: "GET",
+        pattern: /^\/inventory\/batches$/,
+        roles: ["ADMIN"],
+        handler: (ctx) => {
+          assertBiz11HttpGate();
+          const productId = parseOptionalIntParam(ctx.searchParams.get("productId"));
+          return {
+            data: candidate.listBatches(ctx.actor as SessionUser, productId === undefined ? {} : { productId }),
+          };
+        },
+      },
+      {
+        method: "POST",
+        pattern: /^\/inventory\/batches$/,
+        roles: ["ADMIN"],
+        handler: (ctx) => {
+          assertBiz11HttpGate();
+          return {
+            status: 201,
+            data: candidate.recordBatch(ctx.actor as SessionUser, asObject(ctx.body)),
+          };
+        },
+      },
+      {
+        method: "GET",
+        pattern: /^\/inventory\/batches\/expiring$/,
+        roles: ["ADMIN"],
+        handler: (ctx) => {
+          assertBiz11HttpGate();
+          const asOfDate = ctx.searchParams.get("asOfDate") ?? undefined;
+          const withinDays = parseOptionalIntParam(ctx.searchParams.get("withinDays"));
+          const productId = parseOptionalIntParam(ctx.searchParams.get("productId"));
+          const rawInclude = ctx.searchParams.get("includeExpired");
+          const includeExpired =
+            rawInclude === null ? undefined : rawInclude === "true" || rawInclude === "1";
+          return {
+            data: candidate.listExpiringBatches(ctx.actor as SessionUser, {
+              asOfDate,
+              withinDays,
+              productId,
+              includeExpired,
+            }),
+          };
+        },
+      },
+      {
+        method: "POST",
+        pattern: /^\/inventory\/opname$/,
+        roles: ["ADMIN"],
+        handler: (ctx) => {
+          assertBiz11HttpGate();
+          return {
+            status: 201,
+            data: candidate.openOpnameSession(ctx.actor as SessionUser, asObject(ctx.body)),
+          };
+        },
+      },
+      {
+        method: "GET",
+        pattern: /^\/inventory\/opname\/(?<id>\d+)$/,
+        roles: ["ADMIN"],
+        handler: (ctx) => {
+          assertBiz11HttpGate();
+          return {
+            data: candidate.getOpnameSession(ctx.actor as SessionUser, Number(ctx.params.id)),
+          };
+        },
+      },
+      {
+        method: "POST",
+        pattern: /^\/inventory\/opname\/(?<id>\d+)\/counts$/,
+        roles: ["ADMIN"],
+        handler: (ctx) => {
+          assertBiz11HttpGate();
+          const body = asObject(ctx.body);
+          return {
+            data: candidate.recordOpnameCount(ctx.actor as SessionUser, {
+              ...body,
+              sessionId: Number(ctx.params.id),
+            }),
+          };
+        },
+      },
+      {
+        method: "POST",
+        pattern: /^\/inventory\/opname\/(?<id>\d+)\/submit$/,
+        roles: ["ADMIN"],
+        handler: (ctx) => {
+          assertBiz11HttpGate();
+          return {
+            data: candidate.submitOpnameSession(ctx.actor as SessionUser, Number(ctx.params.id)),
+          };
+        },
+      },
+      {
+        method: "POST",
+        pattern: /^\/inventory\/opname\/(?<id>\d+)\/approve$/,
+        roles: ["ADMIN"],
+        handler: (ctx) => {
+          assertBiz11HttpGate();
+          return {
+            data: candidate.approveOpnameSession(ctx.actor as SessionUser, Number(ctx.params.id)),
+          };
+        },
+      },
+      {
+        method: "POST",
+        pattern: /^\/inventory\/opname\/(?<id>\d+)\/apply$/,
+        roles: ["ADMIN"],
+        handler: (ctx) => {
+          assertBiz11HttpGate();
+          const body = asObject(ctx.body);
+          return {
+            data: candidate.applyOpnameSession(ctx.actor as SessionUser, {
+              ...body,
+              sessionId: Number(ctx.params.id),
+            }),
+          };
+        },
+      },
+      {
+        method: "POST",
+        pattern: /^\/inventory\/opname\/(?<id>\d+)\/cancel$/,
+        roles: ["ADMIN"],
+        handler: (ctx) => {
+          assertBiz11HttpGate();
+          const body = asObject(ctx.body);
+          return {
+            data: candidate.cancelOpnameSession(ctx.actor as SessionUser, {
+              ...body,
+              sessionId: Number(ctx.params.id),
+            }),
+          };
+        },
+      },
+    );
   }
   if (options.backupDbPath) {
     const dbPath = options.backupDbPath;
