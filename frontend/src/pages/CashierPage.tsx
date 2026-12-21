@@ -209,50 +209,50 @@ export function CashierPage({
         .filter((k): k is string => k !== null && (k === splitStoragePrefix || k.startsWith(`${splitStoragePrefix}.`)))
         .sort();
       if (keys.length === 0) return { attempt: null, corrupt: false };
-      const storageKey = keys[keys.length - 1]!;
-      const raw = localStorage.getItem(storageKey);
-      if (!raw) return { attempt: null, corrupt: false };
-      const parsed: unknown = JSON.parse(raw);
-      if (typeof parsed !== "object" || parsed === null) return { attempt: null, corrupt: true };
-      const rec = parsed as Record<string, unknown>;
-      const payload = rec.payload;
-      if (
-        typeof rec.attemptKey !== "string" ||
-        rec.attemptKey.trim().length === 0 ||
-        typeof payload !== "object" ||
-        payload === null ||
-        !isValidSplitItems(rec.snapshot)
-      ) {
-        return { attempt: null, corrupt: true };
-      }
-      const p = payload as Record<string, unknown>;
-      const validStatus =
-        p.qrisExternalStatus === "UNKNOWN" ||
-        p.qrisExternalStatus === "FAILED" ||
-        p.qrisExternalStatus === "SUCCEEDED";
-      const validEvidenceRef =
-        p.qrisEvidenceRef === null ||
-        p.qrisEvidenceRef === undefined ||
-        typeof p.qrisEvidenceRef === "string";
-      if (
-        !Number.isSafeInteger(p.shiftId) ||
-        (p.shiftId as number) <= 0 ||
-        !isValidSplitItems(p.items) ||
-        !Number.isSafeInteger(p.cashAmountRp) ||
-        (p.cashAmountRp as number) <= 0 ||
-        !Number.isSafeInteger(p.qrisAmountRp) ||
-        (p.qrisAmountRp as number) <= 0 ||
-        !Number.isSafeInteger(p.cashReceivedRp) ||
-        (p.cashReceivedRp as number) < (p.cashAmountRp as number) ||
-        !validStatus ||
-        !validEvidenceRef
-      ) {
-        return { attempt: null, corrupt: true };
-      }
-      // Temuan ronde 2 #2: tiap attempt yang dipulihkan diperlakukan tidak pasti (uncertain: true).
-      return {
-        corrupt: false,
-        attempt: {
+      // Temuan ronde 3 #2: validasi SEMUA catatan matching; bila satu saja rusak, pertahankan dan aktifkan splitCorrupt.
+      let lastValid: StoredSplitAttempt | null = null;
+      for (const storageKey of keys) {
+        const raw = localStorage.getItem(storageKey);
+        if (!raw) return { attempt: null, corrupt: true };
+        const parsed: unknown = JSON.parse(raw);
+        if (typeof parsed !== "object" || parsed === null) return { attempt: null, corrupt: true };
+        const rec = parsed as Record<string, unknown>;
+        const payload = rec.payload;
+        if (
+          typeof rec.attemptKey !== "string" ||
+          rec.attemptKey.trim().length === 0 ||
+          typeof payload !== "object" ||
+          payload === null ||
+          !isValidSplitItems(rec.snapshot)
+        ) {
+          return { attempt: null, corrupt: true };
+        }
+        const p = payload as Record<string, unknown>;
+        const validStatus =
+          p.qrisExternalStatus === "UNKNOWN" ||
+          p.qrisExternalStatus === "FAILED" ||
+          p.qrisExternalStatus === "SUCCEEDED";
+        const validEvidenceRef =
+          p.qrisEvidenceRef === null ||
+          p.qrisEvidenceRef === undefined ||
+          typeof p.qrisEvidenceRef === "string";
+        if (
+          !Number.isSafeInteger(p.shiftId) ||
+          (p.shiftId as number) <= 0 ||
+          !isValidSplitItems(p.items) ||
+          !Number.isSafeInteger(p.cashAmountRp) ||
+          (p.cashAmountRp as number) <= 0 ||
+          !Number.isSafeInteger(p.qrisAmountRp) ||
+          (p.qrisAmountRp as number) <= 0 ||
+          !Number.isSafeInteger(p.cashReceivedRp) ||
+          (p.cashReceivedRp as number) < (p.cashAmountRp as number) ||
+          !validStatus ||
+          !validEvidenceRef
+        ) {
+          return { attempt: null, corrupt: true };
+        }
+        // Temuan ronde 2 #2: tiap attempt yang dipulihkan diperlakukan tidak pasti (uncertain: true).
+        lastValid = {
           storageKey,
           attemptKey: rec.attemptKey,
           payload: {
@@ -266,8 +266,9 @@ export function CashierPage({
           },
           snapshot: rec.snapshot,
           uncertain: true,
-        },
-      };
+        };
+      }
+      return { corrupt: false, attempt: lastValid };
     } catch {
       return { attempt: null, corrupt: true };
     }
@@ -301,12 +302,49 @@ export function CashierPage({
         ? `Memulihkan upaya split belum selesai (${initialSplitAttempt.attemptKey}). Jangan tagih ulang QRIS; ulangi dengan payload & kunci yang sama.`
         : "",
   );
-  const [splitCorrupt] = useState(() => Boolean(initialSplitState.current?.corrupt));
+  const [splitCorrupt, setSplitCorrupt] = useState(() => Boolean(initialSplitState.current?.corrupt));
   const [splitBusy, setSplitBusy] = useState(false);
   const pendingSplitAttemptRef = useRef<StoredSplitAttempt | null>(initialSplitAttempt);
   const [pendingSplitUncertain, setPendingSplitUncertain] = useState(
     () => Boolean(initialSplitAttempt),
   );
+
+  // Temuan ronde 3 #1: sesudah hasil terminal (sukses/4xx definitif), muat ulang catatan pemulihan tersimpan.
+  function reloadNextSplitAttempt(baseMessage: string): void {
+    const next = readStoredSplitAttempt();
+    if (next.corrupt) {
+      pendingSplitAttemptRef.current = null;
+      setPendingSplitUncertain(false);
+      setSplitCorrupt(true);
+      setSplitMessage(
+        `${baseMessage} Namun ditemukan catatan pemulihan split rusak; periksa sebelum membuat transaksi split baru.`,
+      );
+      return;
+    }
+    if (next.attempt) {
+      pendingSplitAttemptRef.current = next.attempt;
+      setPendingSplitUncertain(true);
+      setSplitCorrupt(false);
+      setSplitCashAmt(String(next.attempt.payload.cashAmountRp));
+      setSplitCashReceived(String(next.attempt.payload.cashReceivedRp));
+      setSplitQrisAmt(String(next.attempt.payload.qrisAmountRp));
+      setSplitQrisRef(next.attempt.payload.qrisEvidenceRef ?? "");
+      setSplitQrisStatus(next.attempt.payload.qrisExternalStatus);
+      setSplitMessage(
+        `${baseMessage} Memuat upaya split belum selesai berikutnya (${next.attempt.attemptKey}).`,
+      );
+      return;
+    }
+    pendingSplitAttemptRef.current = null;
+    setPendingSplitUncertain(false);
+    setSplitCorrupt(false);
+    setSplitCashAmt("");
+    setSplitCashReceived("");
+    setSplitQrisAmt("");
+    setSplitQrisRef("");
+    setSplitQrisStatus("UNKNOWN");
+    setSplitMessage(baseMessage);
+  }
 
   const [edcAmt, setEdcAmt] = useState("");
   const [edcRef, setEdcRef] = useState("");
@@ -418,14 +456,9 @@ export function CashierPage({
           })
           .filter((line): line is CartLine => line !== null),
       );
-      setSplitMessage(
+      reloadNextSplitAttempt(
         `Split tersimpan: ${result.saleNo} (Total Rp${result.totalRp}, Kembalian tunai Rp${result.changeRp}).`,
       );
-      setSplitCashAmt("");
-      setSplitCashReceived("");
-      setSplitQrisAmt("");
-      setSplitQrisRef("");
-      setSplitQrisStatus("UNKNOWN");
     } catch (error) {
       if (!candidateMountedRef.current || epoch !== sessionEpochRef.current) return;
       if (error instanceof ApiError && error.isSessionExpired) {
@@ -436,9 +469,7 @@ export function CashierPage({
         } catch {
           // abaikan kegagalan hapus storage pada penolakan definitif
         }
-        pendingSplitAttemptRef.current = null;
-        setPendingSplitUncertain(false);
-        setSplitMessage(error.message);
+        reloadNextSplitAttempt(error.message);
       } else {
         const marked: StoredSplitAttempt = { ...attempt, uncertain: true };
         pendingSplitAttemptRef.current = marked;
