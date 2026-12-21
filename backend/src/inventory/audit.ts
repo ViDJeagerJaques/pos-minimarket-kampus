@@ -6,7 +6,17 @@ import type { DatabaseSync } from "node:sqlite";
  * kontrak** karena DATABASE.md §13 memerintahkan audit "impor stok". Usulan
  * ini dicatat untuk review David/Naazmi, bukan disahkan diam-diam.
  */
-export const INVENTORY_AUDIT_ACTIONS = ["STOCK_OPENING_IMPORTED", "INVENTORY_ADJUSTED"] as const;
+export const INVENTORY_AUDIT_ACTIONS = [
+  "STOCK_OPENING_IMPORTED",
+  "INVENTORY_ADJUSTED",
+  "STOCK_BATCH_RECORDED",
+  "STOCK_OPNAME_SESSION_OPENED",
+  "STOCK_OPNAME_COUNT_RECORDED",
+  "STOCK_OPNAME_SUBMITTED",
+  "STOCK_OPNAME_APPROVED",
+  "STOCK_OPNAME_CANCELLED",
+  "STOCK_OPNAME_APPLIED",
+] as const;
 
 export type InventoryAuditAction = (typeof INVENTORY_AUDIT_ACTIONS)[number];
 export type InventoryAuditValue = string | number | boolean | null;
@@ -39,7 +49,7 @@ function sanitizeDetails(details: InventoryAuditDetails): string {
 export type InventoryAuditEntry = {
   actorId: number;
   action: InventoryAuditAction;
-  entityType: "products";
+  entityType: "products" | "product_batches" | "stock_opname_sessions";
   entityId: number;
   details: InventoryAuditDetails;
   nowMs: number;
