@@ -140,7 +140,7 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
     const signature = JSON.stringify(payload);
     if (pendingBatchUncertain && pendingBatchAttemptRef.current?.signature !== signature) {
       setBatchMessage(
-        "Ada upaya simpan batch yang belum pasti hasilnya. Kembalikan payload asli untuk mengulang dengan kunci yang sama atau muat ulang daftar batch untuk rekonsiliasi.",
+        "Ada upaya simpan batch yang belum pasti hasilnya. Kembalikan payload asli dan klik Simpan Batch untuk mengulang dengan kunci yang sama sebelum membuat batch berbeda.",
       );
       return;
     }
