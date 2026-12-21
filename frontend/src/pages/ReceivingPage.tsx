@@ -969,7 +969,11 @@ function ReceivingCandidateInvoicePanel({
   }, [userId, supplierId, supplierRef, purchaseInvoiceNo, purchaseAmountRp, taxInvoiceNo, npwpRef, draftStatus]);
 
   function markDraftEdited() {
-    if (draftStatus === "APPROVED" || draftStatus === "SUBMITTED") {
+    if (
+      draftStatus === "APPROVED" ||
+      draftStatus === "SUBMITTED" ||
+      draftStatus === "COMMITTED"
+    ) {
       setDraftStatus("DRAFT");
     }
   }
