@@ -291,4 +291,32 @@ describe("TASK-027 ReceivingPage — draft, upaya, riwayat", () => {
     renderPage(source);
     expect(await screen.findByText(/Mode DEMO: penerimaan tidak disimpan/)).toBeTruthy();
   });
+
+  it("V2-WP-024: faktur pembelian vs faktur pajak terpisah, tolak lampiran .exe, dan edit membatalkan persetujuan draft", async () => {
+    const { source } = makeSource();
+    renderPage(source);
+    const user = userEvent.setup({ applyAccept: false });
+
+    await user.type(screen.getByLabelText(/Faktur Pembelian \(PURCHASE_INVOICE\)/), "INV-100");
+    await user.type(screen.getByLabelText(/Faktur Pajak \(TAX_INVOICE/), "FP-200");
+    expect(screen.getByText(/Status draft: DRAFT/)).toBeTruthy();
+
+    // Ajukan -> Setujui (ADMIN) -> Edit membatalkan persetujuan
+    await user.click(screen.getByRole("button", { name: "Ajukan draft penerimaan" }));
+    expect(screen.getByText(/Status draft: SUBMITTED/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Setujui draft (ADMIN)" }));
+    expect(screen.getByText(/Status draft: APPROVED/)).toBeTruthy();
+
+    await user.type(screen.getByLabelText(/Nilai Faktur Pembelian/), "50000");
+    expect(screen.getByText(/Status draft: DRAFT/)).toBeTruthy();
+
+    // Tolak file eksekusi (.exe)
+    const fileInput = screen.getByLabelText(/Lampiran faktur/) as HTMLInputElement;
+    const evilFile = new File(["MZ"], "virus.exe", { type: "application/x-msdownload" });
+    await user.upload(fileInput, evilFile);
+    expect(await screen.findByText(/Lampiran ditolak/i)).toBeTruthy();
+
+    // Bersihkan metadata draft
+    await user.click(screen.getByRole("button", { name: "Reset metadata draft" }));
+  });
 });

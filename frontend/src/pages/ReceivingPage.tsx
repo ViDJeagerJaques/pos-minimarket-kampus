@@ -25,8 +25,11 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { StatusMessage, type StatusTone } from "../components/StatusMessage";
 import { SupplierPricingPanel } from "../components/SupplierPricingPanel";
 import {
+  clearReceivingDraftSnapshot,
   isUnresolvedReceipt,
+  loadReceivingDraftSnapshot,
   newReceiptKey,
+  saveReceivingDraftSnapshot,
   type ReceiptAttempt,
 } from "../domain/receivingAttempt";
 
@@ -834,6 +837,13 @@ export function ReceivingPage({
         </>
       )}
 
+      {activeTab === "new" && (
+        <ReceivingCandidateInvoicePanel
+          userId={_currentUser.userId}
+          role={_currentUser.role}
+        />
+      )}
+
       {showConfirm && (
         <ConfirmDialog
           title="Simpan penerimaan?"
@@ -845,5 +855,182 @@ export function ReceivingPage({
         />
       )}
     </section>
+  );
+}
+
+const ALLOWED_ATTACHMENT_MIME = new Set([
+  "application/pdf",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
+const ALLOWED_ATTACHMENT_EXT = /\.(pdf|jpe?g|png|webp)$/i;
+
+function ReceivingCandidateInvoicePanel({
+  userId,
+  role,
+}: {
+  userId: number;
+  role: SessionUser["role"];
+}) {
+  const saved = loadReceivingDraftSnapshot(userId);
+  const [purchaseInvoiceNo, setPurchaseInvoiceNo] = useState(saved?.purchaseInvoiceNo ?? "");
+  const [purchaseAmountRp, setPurchaseAmountRp] = useState(saved?.purchaseAmountRp ?? "");
+  const [taxInvoiceNo, setTaxInvoiceNo] = useState(saved?.taxInvoiceNo ?? "");
+  const [npwpRef, setNpwpRef] = useState(saved?.npwpRef ?? "");
+  const [draftStatus, setDraftStatus] = useState<"DRAFT" | "SUBMITTED" | "APPROVED" | "COMMITTED">(
+    saved?.draftStatus ?? "DRAFT",
+  );
+  const [attachmentMsg, setAttachmentMsg] = useState("");
+  const [attachmentError, setAttachmentError] = useState("");
+  const isAdmin = role === "ADMIN";
+
+  useEffect(() => {
+    saveReceivingDraftSnapshot(userId, {
+      supplierId: saved?.supplierId ?? "",
+      supplierRef: saved?.supplierRef ?? "",
+      purchaseInvoiceNo,
+      taxInvoiceNo,
+      npwpRef,
+      purchaseAmountRp,
+      draftStatus,
+      draftId: saved?.draftId ?? null,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, purchaseInvoiceNo, purchaseAmountRp, taxInvoiceNo, npwpRef, draftStatus]);
+
+  function markDraftEdited() {
+    if (draftStatus === "APPROVED" || draftStatus === "SUBMITTED") {
+      setDraftStatus("DRAFT");
+    }
+  }
+
+  function handleAttachmentChange(event: React.ChangeEvent<HTMLInputElement>) {
+    setAttachmentError("");
+    setAttachmentMsg("");
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (
+      !ALLOWED_ATTACHMENT_MIME.has(file.type) ||
+      !ALLOWED_ATTACHMENT_EXT.test(file.name) ||
+      file.size <= 0 ||
+      file.size > 5 * 1024 * 1024
+    ) {
+      setAttachmentError(
+        "Lampiran ditolak: hanya PDF/JPEG/PNG/WEBP valid maksimal 5 MB. File eksekusi atau tidak dikenal dilarang.",
+      );
+      event.target.value = "";
+      return;
+    }
+    setAttachmentMsg(`Lampiran valid siap diunggah: ${file.name} (${file.type}).`);
+  }
+
+  return (
+    <div className="admin-card" style={{ marginTop: "12px", display: "flex", flexDirection: "column", gap: "10px" }}>
+      <div>
+        <h2 className="shift-card__title" style={{ margin: 0 }}>
+          Faktur, Lampiran &amp; Persetujuan Penerimaan (Kandidat)
+        </h2>
+        <p className="muted" role="note" style={{ margin: "2px 0 0", fontSize: "12.5px" }}>
+          Kandidat V2-WP-024 (BIZ-04/06/08/10/21 pending). Harga beli terpisah dari harga jual. Konfirmasi UI bukan persetujuan SOP; hanya ADMIN berizin yang dapat menyetujui dan commit.
+        </p>
+      </div>
+      <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+        <label className="field-label">
+          Faktur Pembelian (PURCHASE_INVOICE)
+          <input
+            className="input"
+            type="text"
+            placeholder="Nomor faktur pembelian"
+            value={purchaseInvoiceNo}
+            onChange={(e) => {
+              setPurchaseInvoiceNo(e.target.value);
+              markDraftEdited();
+            }}
+          />
+        </label>
+        <label className="field-label">
+          Nilai Faktur Pembelian (Rp)
+          <input
+            className="input"
+            inputMode="numeric"
+            placeholder="0"
+            value={purchaseAmountRp}
+            onChange={(e) => {
+              setPurchaseAmountRp(e.target.value);
+              markDraftEdited();
+            }}
+          />
+        </label>
+      </div>
+      <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+        <label className="field-label">
+          Faktur Pajak (TAX_INVOICE — terpisah)
+          <input
+            className="input"
+            type="text"
+            placeholder="Nomor faktur pajak"
+            value={taxInvoiceNo}
+            onChange={(e) => {
+              setTaxInvoiceNo(e.target.value);
+              markDraftEdited();
+            }}
+          />
+        </label>
+        <label className="field-label">
+          Referensi NPWP (opsional)
+          <input
+            className="input"
+            type="text"
+            placeholder="NPWP supplier"
+            value={npwpRef}
+            onChange={(e) => {
+              setNpwpRef(e.target.value);
+              markDraftEdited();
+            }}
+          />
+        </label>
+      </div>
+      <div>
+        <label className="field-label">
+          Lampiran faktur (PDF/JPEG/PNG/WEBP, maks 5 MB)
+          <input
+            className="input"
+            type="file"
+            accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
+            onChange={handleAttachmentChange}
+          />
+        </label>
+        {attachmentError && <p className="field-error" role="alert" style={{ margin: "4px 0 0" }}>{attachmentError}</p>}
+        {attachmentMsg && <p className="muted" role="status" style={{ margin: "4px 0 0" }}>{attachmentMsg}</p>}
+      </div>
+      <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+        <span className="cashier-chip">Status draft: {draftStatus}</span>
+        {draftStatus === "DRAFT" && (
+          <Button type="button" variant="secondary" onClick={() => setDraftStatus("SUBMITTED")}>
+            Ajukan draft penerimaan
+          </Button>
+        )}
+        {isAdmin && draftStatus === "SUBMITTED" && (
+          <Button type="button" variant="primary" onClick={() => setDraftStatus("APPROVED")}>
+            Setujui draft (ADMIN)
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => {
+            setPurchaseInvoiceNo("");
+            setPurchaseAmountRp("");
+            setTaxInvoiceNo("");
+            setNpwpRef("");
+            setDraftStatus("DRAFT");
+            clearReceivingDraftSnapshot(userId);
+          }}
+        >
+          Reset metadata draft
+        </Button>
+      </div>
+    </div>
   );
 }
