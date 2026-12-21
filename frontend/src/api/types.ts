@@ -733,6 +733,10 @@ export interface PosDataSource {
   applyOpnameSession?: (input: ApplyOpnameSessionInput) => Promise<ApplyOpnameResultDto>;
   cancelOpnameSession?: (input: CancelOpnameSessionInput) => Promise<OpnameSessionDto>;
   getOpnameSession?: (sessionId: number) => Promise<OpnameSessionDto>;
+  // Kandidat V2-WP-028 (terhubung ke domain V2-WP-027; opsional agar mock lama tidak rusak)
+  candidatePaymentsEnabled?: boolean;
+  commitSplitCheckout?: (input: SplitCheckoutInput) => Promise<SplitCheckoutResult>;
+  validateEdcManualPayment?: (input: EdcManualValidationInput) => Promise<EdcManualValidationResult>;
 }
 
 export interface SupplierQuotationDto {
@@ -1077,4 +1081,42 @@ export interface ApplyOpnameResultDto {
     snapshotWatermarkId: number;
   }>;
   duplicate: boolean;
+}
+
+// ============================================================================
+// Kandidat V2-WP-028 (selaras kontrak domain V2-WP-027)
+// Status: SEBAGIAN — BIZ-01..07, 12..16, 25 masih PENDING.
+// ============================================================================
+
+export type ExternalPaymentStatus = "SUCCEEDED" | "FAILED" | "UNKNOWN";
+
+export interface SplitCheckoutInput {
+  attemptKey: string;
+  shiftId: number;
+  items: Array<{ productId: number; quantity: number }>;
+  cashAmountRp: number;
+  cashReceivedRp: number;
+  qrisAmountRp: number;
+  qrisExternalStatus: ExternalPaymentStatus;
+  qrisEvidenceRef?: string | null;
+}
+
+export interface SplitCheckoutResult extends CommitCheckoutResult {
+  payments: Array<CommitCheckoutResult["payment"]>;
+  cashReceivedRp: number;
+  changeRp: number;
+}
+
+export interface EdcManualValidationInput {
+  amountRp: number;
+  referenceCode: string;
+  externalStatus: ExternalPaymentStatus;
+}
+
+export interface EdcManualValidationResult {
+  method: "EDC_MANUAL";
+  amountRp: number;
+  referenceCode: string;
+  externalStatus: "SUCCEEDED";
+  isExternalManual: true;
 }

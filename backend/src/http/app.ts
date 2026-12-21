@@ -25,7 +25,7 @@ import type { SecurityLogger } from "../security/securityLog.ts";
 import type { ShiftService } from "../shift/service.ts";
 import { ShiftError } from "../shift/errors.ts";
 import { CheckoutError } from "../checkout/errors.ts";
-import type { CheckoutService } from "../checkout/service.ts";
+import type { CheckoutService, createCheckoutCandidateService } from "../checkout/service.ts";
 import { PrintError } from "../print/errors.ts";
 import type { PrintService } from "../print/service.ts";
 import type { createDemoConfigManager } from "../sync/sheetsDemoConfig.ts";
@@ -58,6 +58,8 @@ export type HttpAppOptions = {
   shift?: ShiftService;
   /** Service checkout TASK-016; bila tidak diisi, route checkout tidak aktif. */
   checkout?: CheckoutService;
+  /** Service kandidat V2-WP-027 (split CASH+QRIS & validator EDC manual); gate BIZ-25 fail-closed. */
+  checkoutCandidate?: ReturnType<typeof createCheckoutCandidateService>;
   /** Laporan pembayaran: ADMIN semua, CASHIER transaksi sendiri. */
   reports?: ReportService;
   excelSync?: ReturnType<typeof createExcelSync>;
@@ -1331,6 +1333,50 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
   }
   if (options.checkout) {
     routes.push(...createCheckoutRoutes(options.checkout, options.sheetsSync));
+  }
+  if (options.checkoutCandidate) {
+    const candidate = options.checkoutCandidate;
+    const assertBiz25HttpGate = () => {
+      const isOperational =
+        process.env.POS_DB_PROFILE === "operational" || process.env.NODE_ENV === "production";
+      if (isOperational && process.env.POS_BIZ_25_APPROVED !== "1") {
+        throw new ForbiddenError(
+          "Fitur checkout kandidat (V2-WP-027/028) dinonaktifkan pada profil operasional sampai BIZ-01/BIZ-25 disahkan tertulis.",
+        );
+      }
+    };
+    routes.push(
+      {
+        method: "POST",
+        pattern: /^\/checkouts\/split$/,
+        roles: ["CASHIER"],
+        handler: (ctx) => {
+          assertBiz25HttpGate();
+          const result = candidate.commitSplitCheckout(ctx.actor as SessionUser, asObject(ctx.body));
+          if (options.sheetsSync) {
+            try {
+              options.sheetsSync.notifySaleCommitted(result, (ctx.actor as SessionUser).username);
+            } catch {
+              // Kegagalan sinkronisasi tidak boleh mengganggu hasil checkout split.
+            }
+          }
+          return { status: 201, data: result };
+        },
+      },
+      {
+        method: "POST",
+        pattern: /^\/checkouts\/edc\/validate$/,
+        roles: ["CASHIER"],
+        handler: (ctx) => {
+          assertBiz25HttpGate();
+          return {
+            data: candidate.validateEdcManualPayment(
+              asObject(ctx.body) as Parameters<typeof candidate.validateEdcManualPayment>[0],
+            ),
+          };
+        },
+      },
+    );
   }
   if (options.excelSync) {
     const excel = options.excelSync;
