@@ -7,7 +7,7 @@ import {
 } from "../../../shared/checkoutHash.ts";
 import { AuthRequiredError, ForbiddenError } from "../auth/errors.ts";
 import type { SessionUser } from "../auth/session.ts";
-import { getStockBalance } from "../inventory/ledger.ts";
+import { getStockBalance, resolveIdentityStockImpact } from "../inventory/ledger.ts";
 import { writeCheckoutAudit } from "./audit.ts";
 import {
   AttemptAbandonedError,
@@ -26,8 +26,14 @@ import type {
   CommitCheckoutInput,
   CommitCheckoutResult,
   CommittedPaymentSummary,
+  EdcManualPaymentInput,
+  LineDiscountInput,
   PrepareCheckoutInput,
   PrepareCheckoutResult,
+  SplitPaymentInput,
+  SplitPaymentResult,
+  ValidatedEdcManualPayment,
+  ValidatedLineDiscount,
 } from "./types.ts";
 
 export type CheckoutService = {
@@ -246,13 +252,22 @@ export function createCheckoutService(
     if (!sale) {
       return null;
     }
-    const paymentRow = db
+    const paymentRows = db
       .prepare(
-        "SELECT method_code, amount_rp, evidence_ref, verified_by, verified_at_ms FROM payments WHERE sale_id = ? LIMIT 1",
+        "SELECT method_code, amount_rp, evidence_ref, verified_by, verified_at_ms FROM payments WHERE sale_id = ? ORDER BY id",
       )
-      .get(sale.id) as PaymentRow | undefined;
-    if (!paymentRow) {
+      .all(sale.id) as PaymentRow[];
+    if (paymentRows.length === 0) {
       throw new CheckoutError("CONFLICT", 500, "Data pembayaran untuk penjualan tersimpan tidak lengkap.");
+    }
+    // NEG-01 & NEG-02: baca seluruh baris pembayaran (tanpa LIMIT 1) dan pastikan SUM(amount_rp) === sales.total_rp.
+    const totalPaidRp = paymentRows.reduce((acc, row) => acc + Number(row.amount_rp), 0);
+    if (totalPaidRp !== Number(sale.total_rp)) {
+      throw new CheckoutError(
+        "CONFLICT",
+        500,
+        "Total pembayaran tersimpan tidak sama dengan total penjualan.",
+      );
     }
     const quoteSummaryRow = db
       .prepare(
@@ -261,26 +276,32 @@ export function createCheckoutService(
       .get(attempt.attempt_key) as
       | { cash_received_rp: number | null; change_rp: number | null }
       | undefined;
-    const method = paymentRow.method_code as CheckoutPaymentMethod;
     const cashReceivedRp =
       quoteSummaryRow?.cash_received_rp === null || quoteSummaryRow?.cash_received_rp === undefined
         ? null
         : Number(quoteSummaryRow.cash_received_rp);
-    const changeRp =
-      quoteSummaryRow?.change_rp === null || quoteSummaryRow?.change_rp === undefined
-        ? method === "QRIS_MANUAL"
-          ? 0
-          : null
-        : Number(quoteSummaryRow.change_rp);
-    const payment: CommittedPaymentSummary = {
-      method,
-      amountRp: Number(paymentRow.amount_rp),
-      cashReceivedRp,
-      changeRp,
-      verifiedBy: paymentRow.verified_by === null ? null : Number(paymentRow.verified_by),
-      verifiedAtMs: paymentRow.verified_at_ms === null ? null : Number(paymentRow.verified_at_ms),
-      evidenceRef: paymentRow.evidence_ref,
-    };
+    const payments: CommittedPaymentSummary[] = paymentRows.map((row) => {
+      const rowMethod = row.method_code as CheckoutPaymentMethod;
+      const rowChange =
+        rowMethod === "CASH"
+          ? quoteSummaryRow?.change_rp === null || quoteSummaryRow?.change_rp === undefined
+            ? null
+            : Number(quoteSummaryRow.change_rp)
+          : 0;
+      return {
+        method: rowMethod,
+        amountRp: Number(row.amount_rp),
+        cashReceivedRp: rowMethod === "CASH" ? cashReceivedRp : null,
+        changeRp: rowChange,
+        verifiedBy: row.verified_by === null ? null : Number(row.verified_by),
+        verifiedAtMs: row.verified_at_ms === null ? null : Number(row.verified_at_ms),
+        evidenceRef: row.evidence_ref,
+      };
+    });
+    const payment = payments[0]!;
+    const qrisRow = payments.find(
+      (p) => p.method === "QRIS_MANUAL" && p.verifiedBy !== null && p.verifiedAtMs !== null,
+    );
     return {
       saleId: Number(sale.id),
       saleNo: String(sale.sale_no),
@@ -290,12 +311,13 @@ export function createCheckoutService(
       totalRp: Number(sale.total_rp),
       committedAtMs: Number(sale.committed_at_ms),
       payment,
-      ...(method === "QRIS_MANUAL" && payment.verifiedBy !== null && payment.verifiedAtMs !== null
+      ...(payments.length > 1 ? { payments } : {}),
+      ...(qrisRow
         ? {
             qrisVerification: {
               status: "verified" as const,
-              verifiedBy: payment.verifiedBy,
-              verifiedAtMs: payment.verifiedAtMs,
+              verifiedBy: qrisRow.verifiedBy!,
+              verifiedAtMs: qrisRow.verifiedAtMs!,
             },
           }
         : {}),
@@ -761,6 +783,438 @@ export function createCheckoutService(
           ? { qrisVerification: { status: "pending" as const } }
           : {}),
       };
+    },
+  };
+}
+
+// ============================================================================
+// V2-WP-027 (Kandidat Sandbox): Satuan/Varian, Diskon Item, EDC Manual, Split
+// Status: SEBAGIAN — BIZ-01..07, 12..16, 25 masih PENDING.
+// Dilarang mengaktifkan ke toko atau membuka split bill terpisah (1 nota ke
+// banyak pelanggan) sebelum pengesahan tertulis.
+// ============================================================================
+
+const FORBIDDEN_CARD_FIELDS = [
+  "pan",
+  "cardNumber",
+  "card_number",
+  "pin",
+  "cvv",
+  "cvc",
+  "trackData",
+  "track_data",
+  "track1",
+  "track2",
+] as const;
+
+function assertBiz25OperationalGate(): void {
+  const isOperational =
+    process.env.POS_DB_PROFILE === "operational" || process.env.NODE_ENV === "production";
+  if (isOperational && process.env.POS_BIZ_25_APPROVED !== "1") {
+    throw new ForbiddenError(
+      "Fitur kandidat checkout multi-satuan/diskon/EDC/split (V2-WP-027) ditahan pada profil operasional sebelum pengesahan tertulis BIZ-01/BIZ-25.",
+    );
+  }
+}
+
+/** V2-TASK-087: validasi diskon per barang server-side tanpa total negatif. */
+export function validateLineDiscount(
+  grossLineTotalRp: number,
+  discount: LineDiscountInput,
+): ValidatedLineDiscount {
+  if (!Number.isSafeInteger(grossLineTotalRp) || grossLineTotalRp < 0) {
+    throw new ValidationError("grossLineTotalRp harus integer non-negatif.", "grossLineTotalRp");
+  }
+  if (!discount || (discount.kind !== "NOMINAL" && discount.kind !== "PERCENT")) {
+    throw new ValidationError("Jenis diskon wajib NOMINAL atau PERCENT.", "discount.kind");
+  }
+  if (typeof discount.value !== "number" || !Number.isSafeInteger(discount.value) || discount.value < 0) {
+    throw new ValidationError("Nilai diskon harus integer aman non-negatif.", "discount.value");
+  }
+  let discountRp: number;
+  if (discount.kind === "NOMINAL") {
+    discountRp = discount.value;
+  } else {
+    if (discount.value > 100) {
+      throw new ValidationError("Diskon persen tidak boleh melebihi 100%.", "discount.value");
+    }
+    discountRp = Math.floor((grossLineTotalRp * discount.value) / 100);
+  }
+  if (discountRp > grossLineTotalRp) {
+    throw new ValidationError("Diskon tidak boleh melebihi subtotal barang.", "discount.value");
+  }
+  return {
+    grossLineTotalRp,
+    discountRp,
+    netLineTotalRp: grossLineTotalRp - discountRp,
+  };
+}
+
+/** V2-TASK-091: validasi pencatatan EDC manual tanpa API bank dan tanpa PAN/PIN/CVV. */
+export function validateEdcManualPayment(input: EdcManualPaymentInput): ValidatedEdcManualPayment {
+  if (!input || typeof input !== "object") {
+    throw new ValidationError("Data pembayaran EDC wajib berupa objek.", "edc");
+  }
+  for (const field of FORBIDDEN_CARD_FIELDS) {
+    if (field in input && input[field] !== undefined && input[field] !== null) {
+      throw new ValidationError(
+        `Kolom sensitif kartu (${field}) dilarang disimpan pada sistem kasir.`,
+        field,
+      );
+    }
+  }
+  if (typeof input.amountRp !== "number" || !Number.isSafeInteger(input.amountRp) || input.amountRp <= 0) {
+    throw new ValidationError("Nominal EDC harus integer positif.", "amountRp");
+  }
+  if (
+    typeof input.referenceCode !== "string" ||
+    !/^[A-Za-z0-9_-]{4,64}$/.test(input.referenceCode.trim())
+  ) {
+    throw new ValidationError(
+      "Referensi EDC wajib 4-64 karakter alfanumerik, strip, atau garis bawah.",
+      "referenceCode",
+    );
+  }
+  if (input.externalStatus === "UNKNOWN" || input.externalStatus === "FAILED") {
+    throw new CheckoutError(
+      "CONFLICT",
+      409,
+      `Pembayaran EDC berstatus ${input.externalStatus}; transaksi tidak boleh di-commit sebelum hasil eksternal dipastikan.`,
+      "externalStatus",
+    );
+  }
+  if (input.externalStatus !== "SUCCEEDED") {
+    throw new ValidationError("Status eksternal EDC tidak valid.", "externalStatus");
+  }
+  return {
+    method: "EDC_MANUAL",
+    amountRp: input.amountRp,
+    referenceCode: input.referenceCode.trim(),
+    externalStatus: "SUCCEEDED",
+    isExternalManual: true,
+  };
+}
+
+/** V2-TASK-085: resolusi dampak stok untuk identitas satuan/varian/paket memakai domain V2-WP-017. */
+export function quoteIdentityCheckoutLine(
+  db: DatabaseSync,
+  identityId: unknown,
+  quantity: unknown,
+): {
+  identityId: number;
+  quantity: number;
+  stockImpacts: Array<{ productId: number; quantityBase: number }>;
+} {
+  assertBiz25OperationalGate();
+  if (typeof identityId !== "number" || !Number.isSafeInteger(identityId) || identityId <= 0) {
+    throw new ValidationError("identityId harus integer positif.", "identityId");
+  }
+  if (typeof quantity !== "number" || !Number.isSafeInteger(quantity) || quantity <= 0) {
+    throw new ValidationError("quantity harus integer positif.", "quantity");
+  }
+  const stockImpacts = resolveIdentityStockImpact(db, identityId, quantity);
+  return { identityId, quantity, stockImpacts };
+}
+
+/**
+ * V2-TASK-093 (kandidat sandbox): split payment CASH + QRIS_MANUAL dalam SATU
+ * nota & SATU transaksi SQLite atomik (tanpa split bill terpisah ke banyak pelanggan).
+ * - NEG-01: membaca seluruh baris `payments` via ORDER BY id (tanpa LIMIT 1).
+ * - NEG-02: menolak SUM(payments) != totalRp atau status QRIS eksternal UNKNOWN/FAILED.
+ * - NEG-03: idempotensi ketat pada attemptKey + SHA-256 requestHash.
+ */
+export function createCheckoutCandidateService(
+  db: DatabaseSync,
+  options: { now?: () => number } = {},
+) {
+  const now = options.now ?? Date.now;
+
+  function loadSplitResult(
+    attemptKey: string,
+    requestHashHex: string,
+  ): SplitPaymentResult | null {
+    const sale = db
+      .prepare("SELECT id, sale_no, attempt_key, committed_at_ms, total_rp FROM sales WHERE attempt_key = ?")
+      .get(attemptKey) as SaleRow | undefined;
+    if (!sale) return null;
+    const paymentRows = db
+      .prepare(
+        "SELECT method_code, amount_rp, evidence_ref, verified_by, verified_at_ms FROM payments WHERE sale_id = ? ORDER BY id",
+      )
+      .all(sale.id) as PaymentRow[];
+    const totalPaid = paymentRows.reduce((acc, row) => acc + Number(row.amount_rp), 0);
+    if (paymentRows.length === 0 || totalPaid !== Number(sale.total_rp)) {
+      throw new CheckoutError("CONFLICT", 500, "Total pembayaran split tidak cocok dengan total penjualan.");
+    }
+    const quoteRow = db
+      .prepare("SELECT cash_received_rp, change_rp FROM checkout_attempt_quotes WHERE attempt_key = ?")
+      .get(attemptKey) as { cash_received_rp: number | null; change_rp: number | null } | undefined;
+    const cashReceivedRp = Number(quoteRow?.cash_received_rp ?? 0);
+    const changeRp = Number(quoteRow?.change_rp ?? 0);
+    const payments: CommittedPaymentSummary[] = paymentRows.map((row) => {
+      const m = row.method_code as CheckoutPaymentMethod;
+      return {
+        method: m,
+        amountRp: Number(row.amount_rp),
+        cashReceivedRp: m === "CASH" ? cashReceivedRp : null,
+        changeRp: m === "CASH" ? changeRp : 0,
+        verifiedBy: row.verified_by === null ? null : Number(row.verified_by),
+        verifiedAtMs: row.verified_at_ms === null ? null : Number(row.verified_at_ms),
+        evidenceRef: row.evidence_ref,
+      };
+    });
+    const qrisRow = payments.find((p) => p.method === "QRIS_MANUAL");
+    return {
+      saleId: Number(sale.id),
+      saleNo: String(sale.sale_no),
+      attemptKey: String(sale.attempt_key),
+      requestHash: requestHashHex,
+      status: "COMMITTED",
+      totalRp: Number(sale.total_rp),
+      committedAtMs: Number(sale.committed_at_ms),
+      payment: payments[0]!,
+      payments,
+      cashReceivedRp,
+      changeRp,
+      ...(qrisRow && qrisRow.verifiedBy !== null && qrisRow.verifiedAtMs !== null
+        ? {
+            qrisVerification: {
+              status: "verified" as const,
+              verifiedBy: qrisRow.verifiedBy,
+              verifiedAtMs: qrisRow.verifiedAtMs,
+            },
+          }
+        : {}),
+    };
+  }
+
+  return {
+    validateLineDiscount,
+    validateEdcManualPayment,
+    quoteIdentityCheckoutLine: (identityId: unknown, quantity: unknown) =>
+      quoteIdentityCheckoutLine(db, identityId, quantity),
+
+    commitSplitCheckout(actor: SessionUser, input: SplitPaymentInput): SplitPaymentResult {
+      assertBiz25OperationalGate();
+      if (actor.role !== "CASHIER") {
+        throw new ForbiddenError("Hanya CASHIER yang boleh memproses checkout split.");
+      }
+      if (typeof input?.attemptKey !== "string" || input.attemptKey.trim().length === 0) {
+        throw new ValidationError("attemptKey wajib diisi.", "attemptKey");
+      }
+      const attemptKey = input.attemptKey.trim();
+      if (typeof input.shiftId !== "number" || !Number.isSafeInteger(input.shiftId) || input.shiftId <= 0) {
+        throw new ValidationError("shiftId harus integer positif.", "shiftId");
+      }
+      if (!Array.isArray(input.items) || input.items.length === 0) {
+        throw new ValidationError("Keranjang split tidak boleh kosong.", "items");
+      }
+      const cashAmountRp = input.cashAmountRp;
+      const cashReceivedRp = input.cashReceivedRp;
+      const qrisAmountRp = input.qrisAmountRp;
+      if (typeof cashAmountRp !== "number" || !Number.isSafeInteger(cashAmountRp) || cashAmountRp <= 0) {
+        throw new ValidationError("Porsi tunai (cashAmountRp) harus integer positif.", "cashAmountRp");
+      }
+      if (typeof qrisAmountRp !== "number" || !Number.isSafeInteger(qrisAmountRp) || qrisAmountRp <= 0) {
+        throw new ValidationError("Porsi QRIS (qrisAmountRp) harus integer positif.", "qrisAmountRp");
+      }
+      if (typeof cashReceivedRp !== "number" || !Number.isSafeInteger(cashReceivedRp) || cashReceivedRp < cashAmountRp) {
+        throw new ValidationError(
+          "Uang tunai diterima harus >= porsi tunai split.",
+          "cashReceivedRp",
+        );
+      }
+      // NEG-02: pembayaran eksternal UNKNOWN / FAILED wajib ditolak sebelum commit.
+      if (input.qrisExternalStatus !== "SUCCEEDED") {
+        throw new CheckoutError(
+          "CONFLICT",
+          409,
+          `Porsi QRIS berstatus ${String(input.qrisExternalStatus)}; transaksi split tidak boleh di-commit.`,
+          "qrisExternalStatus",
+        );
+      }
+      const qrisEvidenceRef =
+        typeof input.qrisEvidenceRef === "string" && input.qrisEvidenceRef.trim().length > 0
+          ? input.qrisEvidenceRef.trim().slice(0, 128)
+          : null;
+
+      const normalizedItems: Array<{ productId: number; quantity: number }> = [];
+      for (const raw of input.items) {
+        if (!raw || typeof raw !== "object") {
+          throw new ValidationError("Item keranjang tidak valid.", "items");
+        }
+        const item = raw as { productId?: unknown; quantity?: unknown };
+        if (
+          typeof item.productId !== "number" ||
+          !Number.isSafeInteger(item.productId) ||
+          item.productId <= 0 ||
+          typeof item.quantity !== "number" ||
+          !Number.isSafeInteger(item.quantity) ||
+          item.quantity <= 0
+        ) {
+          throw new ValidationError("productId dan quantity wajib integer positif.", "items");
+        }
+        normalizedItems.push({ productId: item.productId, quantity: item.quantity });
+      }
+      normalizedItems.sort((a, b) => a.productId - b.productId || a.quantity - b.quantity);
+
+      const hashBuf = createHash("sha256")
+        .update(
+          JSON.stringify([
+            "split-checkout-v1",
+            actor.userId,
+            input.shiftId,
+            normalizedItems,
+            cashAmountRp,
+            cashReceivedRp,
+            qrisAmountRp,
+            qrisEvidenceRef,
+          ]),
+        )
+        .digest();
+      const hashHex = hashBuf.toString("hex");
+
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        // Cek idempotensi terlebih dahulu (NEG-03).
+        const existingAttempt = db
+          .prepare("SELECT attempt_key, cashier_id, request_hash FROM checkout_attempts WHERE attempt_key = ?")
+          .get(attemptKey) as { attempt_key: string; cashier_id: number; request_hash: Uint8Array } | undefined;
+        if (existingAttempt) {
+          if (Number(existingAttempt.cashier_id) !== actor.userId) {
+            throw new ForbiddenError("attemptKey milik kasir lain.");
+          }
+          if (!hashBuf.equals(Buffer.from(existingAttempt.request_hash))) {
+            throw new IdempotencyConflictError();
+          }
+          const replay = loadSplitResult(attemptKey, hashHex);
+          if (replay) {
+            db.exec("COMMIT");
+            return replay;
+          }
+        }
+
+        const shift = db
+          .prepare("SELECT id, cashier_id, closed_at_ms FROM shifts WHERE id = ?")
+          .get(input.shiftId) as { id: number; cashier_id: number; closed_at_ms: number | null } | undefined;
+        if (!shift || Number(shift.cashier_id) !== actor.userId || shift.closed_at_ms !== null) {
+          throw new ShiftNotActiveError();
+        }
+
+        // Hitung total langsung dari harga DB dan cek stok (server authoritative).
+        let totalRp = 0;
+        const resolvedLines: Array<{
+          productId: number;
+          sku: string;
+          name: string;
+          quantity: number;
+          unitPriceRp: number;
+          lineTotalRp: number;
+        }> = [];
+        for (const item of normalizedItems) {
+          const prod = db
+            .prepare("SELECT id, sku, name, price_rp, active FROM products WHERE id = ?")
+            .get(item.productId) as
+            | { id: number; sku: string; name: string; price_rp: number; active: number }
+            | undefined;
+          if (!prod || Number(prod.active) !== 1) {
+            throw new NotFoundError(`Produk ${item.productId} tidak ditemukan atau nonaktif.`);
+          }
+          const balance = getStockBalance(db, item.productId);
+          if (!balance || balance.onHand < item.quantity) {
+            throw new InsufficientStockError(`Stok produk ${prod.sku} tidak cukup.`);
+          }
+          const lineTotalRp = Number(prod.price_rp) * item.quantity;
+          totalRp += lineTotalRp;
+          resolvedLines.push({
+            productId: Number(prod.id),
+            sku: String(prod.sku),
+            name: String(prod.name),
+            quantity: item.quantity,
+            unitPriceRp: Number(prod.price_rp),
+            lineTotalRp,
+          });
+        }
+
+        // NEG-02: invariant SUM(payments) === sales.total_rp.
+        if (cashAmountRp + qrisAmountRp !== totalRp) {
+          throw new ValidationError(
+            `Total pembayaran split (${cashAmountRp + qrisAmountRp}) harus sama dengan total belanja (${totalRp}).`,
+            "payments",
+          );
+        }
+
+        const nowMs = now();
+        const changeRp = cashReceivedRp - cashAmountRp; // kembalian HANYA dari porsi tunai
+        if (!existingAttempt) {
+          db.prepare(
+            `INSERT INTO checkout_attempts (attempt_key, shift_id, cashier_id, request_hash, prepared_at_ms)
+             VALUES (?, ?, ?, ?, ?)`,
+          ).run(attemptKey, input.shiftId, actor.userId, hashBuf, nowMs);
+          db.prepare(
+            `INSERT INTO checkout_attempt_quotes (attempt_key, quote_json, cash_received_rp, change_rp)
+             VALUES (?, ?, ?, ?)`,
+          ).run(
+            attemptKey,
+            JSON.stringify({ shiftId: input.shiftId, cashierId: actor.userId, items: resolvedLines, totalRp, payment: { method: "CASH" } }),
+            cashReceivedRp,
+            changeRp,
+          );
+        }
+
+        const saleNo = `SPL-${nowMs}-${hashHex.slice(0, 8).toUpperCase()}`;
+        const saleInsert = db
+          .prepare(
+            `INSERT INTO sales (sale_no, attempt_key, committed_at_ms, total_rp)
+             VALUES (?, ?, ?, ?)`,
+          )
+          .run(saleNo, attemptKey, nowMs, totalRp);
+        const saleId = Number(saleInsert.lastInsertRowid);
+
+        for (const line of resolvedLines) {
+          const siInsert = db
+            .prepare(
+              `INSERT INTO sale_items
+               (sale_id, product_id, sku_snapshot, name_snapshot, quantity, unit_price_rp, line_total_rp)
+               VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            )
+            .run(saleId, line.productId, line.sku, line.name, line.quantity, line.unitPriceRp, line.lineTotalRp);
+          db.prepare(
+            `INSERT INTO inventory_movements (product_id, kind, delta, sale_item_id, actor_id, created_at_ms)
+             VALUES (?, 'SALE', ?, ?, ?, ?)`,
+          ).run(line.productId, -line.quantity, Number(siInsert.lastInsertRowid), actor.userId, nowMs);
+        }
+
+        // 2 baris pembayaran atomik: CASH + QRIS_MANUAL
+        db.prepare(
+          `INSERT INTO payments (sale_id, method_code, amount_rp, evidence_ref, verified_by, verified_at_ms)
+           VALUES (?, 'CASH', ?, NULL, NULL, NULL)`,
+        ).run(saleId, cashAmountRp);
+        db.prepare(
+          `INSERT INTO payments (sale_id, method_code, amount_rp, evidence_ref, verified_by, verified_at_ms)
+           VALUES (?, 'QRIS_MANUAL', ?, ?, ?, ?)`,
+        ).run(saleId, qrisAmountRp, qrisEvidenceRef, actor.userId, nowMs);
+
+        writeCheckoutAudit(db, {
+          actorId: actor.userId,
+          action: "CHECKOUT_COMMITTED",
+          entityType: "sales",
+          entityId: saleId,
+          details: { saleNo, totalRp, split: true, cashAmountRp, qrisAmountRp, changeRp },
+          nowMs,
+        });
+
+        const result = loadSplitResult(attemptKey, hashHex)!;
+        db.exec("COMMIT");
+        return result;
+      } catch (error) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          /* Pertahankan error asli. */
+        }
+        throw error;
+      }
     },
   };
 }
