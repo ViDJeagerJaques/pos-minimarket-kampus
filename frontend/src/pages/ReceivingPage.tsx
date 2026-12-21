@@ -25,8 +25,11 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { StatusMessage, type StatusTone } from "../components/StatusMessage";
 import { SupplierPricingPanel } from "../components/SupplierPricingPanel";
 import {
+  clearReceivingDraftSnapshot,
   isUnresolvedReceipt,
+  loadReceivingDraftSnapshot,
   newReceiptKey,
+  saveReceivingDraftSnapshot,
   type ReceiptAttempt,
 } from "../domain/receivingAttempt";
 
@@ -79,8 +82,14 @@ export function ReceivingPage({
   const [suppliers, setSuppliers] = useState<SupplierSummary[] | null>(null);
   const [baseError, setBaseError] = useState<string | null>(null);
 
-  const [supplierId, setSupplierId] = useState("");
-  const [supplierRef, setSupplierRef] = useState("");
+  const ownerUserIdRef = useRef(_currentUser.userId);
+  const isSameOwner = ownerUserIdRef.current === _currentUser.userId;
+  const initialDraftSnapshot =
+    attempt?.status === "COMMITTED" ? null : loadReceivingDraftSnapshot(_currentUser.userId);
+  const [supplierId, setSupplierId] = useState(initialDraftSnapshot?.supplierId ?? "");
+  const [supplierRef, setSupplierRef] = useState(initialDraftSnapshot?.supplierRef ?? "");
+  const [invoiceResetVersion, setInvoiceResetVersion] = useState(0);
+  const [parentEditVersion, setParentEditVersion] = useState(0);
   const [productQuery, setProductQuery] = useState("");
   const [productId, setProductId] = useState("");
   const [quantityInput, setQuantityInput] = useState("");
@@ -88,6 +97,24 @@ export function ReceivingPage({
   const [receiptKey, setReceiptKey] = useState(() => newReceiptKey());
   const [status, setStatus] = useState<Status | null>(null);
   const [showConfirm, setShowConfirm] = useState(false);
+
+  useEffect(() => {
+    if (ownerUserIdRef.current === _currentUser.userId) return;
+    ownerUserIdRef.current = _currentUser.userId;
+    const nextSnap =
+      attempt?.status === "COMMITTED" ? null : loadReceivingDraftSnapshot(_currentUser.userId);
+    setSupplierId(nextSnap?.supplierId ?? "");
+    setSupplierRef(nextSnap?.supplierRef ?? "");
+    setProductQuery("");
+    setProductId("");
+    setQuantityInput("");
+    setDraftItems([]);
+    setReceiptKey(newReceiptKey());
+    setStatus(null);
+    setShowConfirm(false);
+    setInvoiceResetVersion((v) => v + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [_currentUser.userId]);
 
   const [searchResults, setSearchResults] = useState<ProductSummary[] | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -249,11 +276,34 @@ export function ReceivingPage({
     setQuantityInput("");
     setDraftItems([]);
     setReceiptKey(newReceiptKey());
+    const currentSnap = loadReceivingDraftSnapshot(_currentUser.userId);
+    const hasInvoiceMeta =
+      currentSnap !== null &&
+      (currentSnap.purchaseInvoiceNo.trim().length > 0 ||
+        currentSnap.taxInvoiceNo.trim().length > 0 ||
+        currentSnap.npwpRef.trim().length > 0 ||
+        currentSnap.purchaseAmountRp.trim().length > 0);
+    if (hasInvoiceMeta && currentSnap) {
+      // Pertahankan metadata faktur kandidat yang belum dikirim ke endpoint draft WP-023
+      saveReceivingDraftSnapshot(_currentUser.userId, {
+        ...currentSnap,
+        supplierId: "",
+        supplierRef: "",
+        draftStatus: "COMMITTED",
+      });
+    } else {
+      clearReceivingDraftSnapshot(_currentUser.userId);
+    }
+    setInvoiceResetVersion((v) => v + 1);
     setStatus({
-      tone: attempt?.result?.duplicate ? "warning" : "success",
-      text: attempt?.result?.duplicate
-        ? `Penerimaan ${committedKey} sudah tercatat sebelumnya; hasil lama dikembalikan tanpa mutasi tambahan.`
-        : `Penerimaan ${committedKey} tersimpan. Saldo produk telah dimuat ulang dari backend.`,
+      tone: attempt?.result?.duplicate || hasInvoiceMeta ? "warning" : "success",
+      text:
+        (attempt?.result?.duplicate
+          ? `Penerimaan ${committedKey} sudah tercatat sebelumnya; hasil lama dikembalikan tanpa mutasi tambahan.`
+          : `Penerimaan ${committedKey} tersimpan. Saldo produk telah dimuat ulang dari backend.`) +
+        (hasInvoiceMeta
+          ? " Metadata faktur kandidat tetap disimpan lokal (belum dikirim ke backend draft)."
+          : ""),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [committedKey]);
@@ -266,6 +316,8 @@ export function ReceivingPage({
     setQuantityInput("");
     setDraftItems([]);
     setReceiptKey(newReceiptKey());
+    clearReceivingDraftSnapshot(_currentUser.userId);
+    setInvoiceResetVersion((v) => v + 1);
   }
 
   function addItem(): void {
@@ -292,6 +344,7 @@ export function ReceivingPage({
     ]);
     setProductId("");
     setQuantityInput("");
+    setParentEditVersion((v) => v + 1);
     setStatus(null);
   }
 
@@ -301,6 +354,7 @@ export function ReceivingPage({
     setDraftItems((current) =>
       current.map((entry) => (entry.key === key ? { ...entry, quantity: nextQty } : entry)),
     );
+    setParentEditVersion((v) => v + 1);
   }
 
   function cancelDraft(): void {
@@ -496,7 +550,10 @@ export function ReceivingPage({
                     className="input"
                     value={supplierId}
                     disabled={attemptPending}
-                    onChange={(event) => setSupplierId(event.target.value)}
+                    onChange={(event) => {
+                      setSupplierId(event.target.value);
+                      setParentEditVersion((v) => v + 1);
+                    }}
                   >
                     <option value="">Pilih supplier…</option>
                     {(suppliers ?? []).map((item) => (
@@ -518,7 +575,10 @@ export function ReceivingPage({
                     maxLength={120}
                     value={supplierRef}
                     disabled={attemptPending}
-                    onChange={(event) => setSupplierRef(event.target.value)}
+                    onChange={(event) => {
+                      setSupplierRef(event.target.value);
+                      setParentEditVersion((v) => v + 1);
+                    }}
                     placeholder="Mis. SJ-001"
                   />
                 </div>
@@ -689,9 +749,10 @@ export function ReceivingPage({
                             className="btn--outline-danger"
                             style={{ minHeight: "32px", padding: "4px 10px", fontSize: "13px" }}
                             disabled={attemptPending}
-                            onClick={() =>
-                              setDraftItems((current) => current.filter((entry) => entry.key !== item.key))
-                            }
+                            onClick={() => {
+                              setDraftItems((current) => current.filter((entry) => entry.key !== item.key));
+                              setParentEditVersion((v) => v + 1);
+                            }}
                           >
                             <IconTrash size={14} />
                             <span>Hapus</span>
@@ -834,6 +895,17 @@ export function ReceivingPage({
         </>
       )}
 
+      {activeTab === "new" && (
+        <ReceivingCandidateInvoicePanel
+          key={`${_currentUser.userId}:${invoiceResetVersion}`}
+          userId={_currentUser.userId}
+          role={_currentUser.role}
+          supplierId={isSameOwner ? supplierId : ""}
+          supplierRef={isSameOwner ? supplierRef : ""}
+          editVersion={parentEditVersion}
+        />
+      )}
+
       {showConfirm && (
         <ConfirmDialog
           title="Simpan penerimaan?"
@@ -845,5 +917,202 @@ export function ReceivingPage({
         />
       )}
     </section>
+  );
+}
+
+const ALLOWED_ATTACHMENT_MIME = new Set([
+  "application/pdf",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
+const ALLOWED_ATTACHMENT_EXT = /\.(pdf|jpe?g|png|webp)$/i;
+
+function ReceivingCandidateInvoicePanel({
+  userId,
+  role,
+  supplierId,
+  supplierRef,
+  editVersion,
+}: {
+  userId: number;
+  role: SessionUser["role"];
+  supplierId: string;
+  supplierRef: string;
+  editVersion: number;
+}) {
+  const saved = loadReceivingDraftSnapshot(userId);
+  const [purchaseInvoiceNo, setPurchaseInvoiceNo] = useState(saved?.purchaseInvoiceNo ?? "");
+  const [purchaseAmountRp, setPurchaseAmountRp] = useState(saved?.purchaseAmountRp ?? "");
+  const [taxInvoiceNo, setTaxInvoiceNo] = useState(saved?.taxInvoiceNo ?? "");
+  const [npwpRef, setNpwpRef] = useState(saved?.npwpRef ?? "");
+  const [draftStatus, setDraftStatus] = useState<"DRAFT" | "SUBMITTED" | "APPROVED" | "COMMITTED">(
+    saved?.draftStatus ?? "DRAFT",
+  );
+  const [attachmentMsg, setAttachmentMsg] = useState("");
+  const [attachmentError, setAttachmentError] = useState("");
+  const prevEditVersionRef = useRef(editVersion);
+  const isAdmin = role === "ADMIN";
+
+  useEffect(() => {
+    saveReceivingDraftSnapshot(userId, {
+      supplierId,
+      supplierRef,
+      purchaseInvoiceNo,
+      taxInvoiceNo,
+      npwpRef,
+      purchaseAmountRp,
+      draftStatus,
+      draftId: saved?.draftId ?? null,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, supplierId, supplierRef, purchaseInvoiceNo, purchaseAmountRp, taxInvoiceNo, npwpRef, draftStatus]);
+
+  function markDraftEdited() {
+    if (
+      draftStatus === "APPROVED" ||
+      draftStatus === "SUBMITTED" ||
+      draftStatus === "COMMITTED"
+    ) {
+      setDraftStatus("DRAFT");
+    }
+  }
+
+  useEffect(() => {
+    if (prevEditVersionRef.current !== editVersion) {
+      prevEditVersionRef.current = editVersion;
+      markDraftEdited();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editVersion]);
+
+  function handleAttachmentChange(event: React.ChangeEvent<HTMLInputElement>) {
+    setAttachmentError("");
+    setAttachmentMsg("");
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (
+      !ALLOWED_ATTACHMENT_MIME.has(file.type) ||
+      !ALLOWED_ATTACHMENT_EXT.test(file.name) ||
+      file.size <= 0 ||
+      file.size > 5 * 1024 * 1024
+    ) {
+      setAttachmentError(
+        "Lampiran ditolak: hanya PDF/JPEG/PNG/WEBP valid maksimal 5 MB. File eksekusi atau tidak dikenal dilarang.",
+      );
+      event.target.value = "";
+      return;
+    }
+    setAttachmentMsg(`Lampiran valid siap diunggah: ${file.name} (${file.type}).`);
+    markDraftEdited();
+  }
+
+  return (
+    <div className="admin-card" style={{ marginTop: "12px", display: "flex", flexDirection: "column", gap: "10px" }}>
+      <div>
+        <h2 className="shift-card__title" style={{ margin: 0 }}>
+          Faktur, Lampiran &amp; Persetujuan Penerimaan (Kandidat)
+        </h2>
+        <p className="muted" role="note" style={{ margin: "2px 0 0", fontSize: "12.5px" }}>
+          Kandidat V2-WP-024 (BIZ-04/06/08/10/21 pending). Harga beli terpisah dari harga jual. Konfirmasi UI bukan persetujuan SOP; hanya ADMIN berizin yang dapat menyetujui dan commit.
+        </p>
+      </div>
+      <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+        <label className="field-label">
+          Faktur Pembelian (PURCHASE_INVOICE)
+          <input
+            className="input"
+            type="text"
+            placeholder="Nomor faktur pembelian"
+            value={purchaseInvoiceNo}
+            onChange={(e) => {
+              setPurchaseInvoiceNo(e.target.value);
+              markDraftEdited();
+            }}
+          />
+        </label>
+        <label className="field-label">
+          Nilai Faktur Pembelian (Rp)
+          <input
+            className="input"
+            inputMode="numeric"
+            placeholder="0"
+            value={purchaseAmountRp}
+            onChange={(e) => {
+              setPurchaseAmountRp(e.target.value);
+              markDraftEdited();
+            }}
+          />
+        </label>
+      </div>
+      <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+        <label className="field-label">
+          Faktur Pajak (TAX_INVOICE — terpisah)
+          <input
+            className="input"
+            type="text"
+            placeholder="Nomor faktur pajak"
+            value={taxInvoiceNo}
+            onChange={(e) => {
+              setTaxInvoiceNo(e.target.value);
+              markDraftEdited();
+            }}
+          />
+        </label>
+        <label className="field-label">
+          Referensi NPWP (opsional)
+          <input
+            className="input"
+            type="text"
+            placeholder="NPWP supplier"
+            value={npwpRef}
+            onChange={(e) => {
+              setNpwpRef(e.target.value);
+              markDraftEdited();
+            }}
+          />
+        </label>
+      </div>
+      <div>
+        <label className="field-label">
+          Lampiran faktur (PDF/JPEG/PNG/WEBP, maks 5 MB)
+          <input
+            className="input"
+            type="file"
+            accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
+            onChange={handleAttachmentChange}
+          />
+        </label>
+        {attachmentError && <p className="field-error" role="alert" style={{ margin: "4px 0 0" }}>{attachmentError}</p>}
+        {attachmentMsg && <p className="muted" role="status" style={{ margin: "4px 0 0" }}>{attachmentMsg}</p>}
+      </div>
+      <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+        <span className="cashier-chip">Status draft: {draftStatus}</span>
+        {draftStatus === "DRAFT" && (
+          <Button type="button" variant="secondary" onClick={() => setDraftStatus("SUBMITTED")}>
+            Ajukan draft penerimaan
+          </Button>
+        )}
+        {isAdmin && draftStatus === "SUBMITTED" && (
+          <Button type="button" variant="primary" onClick={() => setDraftStatus("APPROVED")}>
+            Setujui draft (ADMIN)
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => {
+            setPurchaseInvoiceNo("");
+            setPurchaseAmountRp("");
+            setTaxInvoiceNo("");
+            setNpwpRef("");
+            setDraftStatus("DRAFT");
+            clearReceivingDraftSnapshot(userId);
+          }}
+        >
+          Reset metadata draft
+        </Button>
+      </div>
+    </div>
   );
 }

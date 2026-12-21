@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { ReceiveGoodsInput } from "../api/types";
-import { isUnresolvedReceipt, type ReceiptAttempt } from "./receivingAttempt";
+import {
+  clearReceivingDraftSnapshot,
+  isUnresolvedReceipt,
+  loadReceivingDraftSnapshot,
+  saveReceivingDraftSnapshot,
+  type ReceiptAttempt,
+} from "./receivingAttempt";
 
 const payload: ReceiveGoodsInput = {
   receiptKey: "rcv_x",
@@ -20,5 +26,26 @@ describe("TASK-027 domain receivingAttempt", () => {
     expect(isUnresolvedReceipt(attempt("COMMITTED"))).toBe(false);
     expect(isUnresolvedReceipt(attempt("REJECTED"))).toBe(false);
     expect(isUnresolvedReceipt(null)).toBe(false);
+  });
+
+  it("V2-WP-024 NEG-01: draft penerimaan dan faktur dipersistensikan lintas reload lalu dibersihkan saat reset", () => {
+    saveReceivingDraftSnapshot(42, {
+      supplierId: "1",
+      supplierRef: "SJ-42",
+      purchaseInvoiceNo: "INV-001",
+      taxInvoiceNo: "FP-001",
+      npwpRef: "01.234.567.8-999.000",
+      purchaseAmountRp: "250000",
+      draftStatus: "SUBMITTED",
+      draftId: 7,
+    });
+    const loaded = loadReceivingDraftSnapshot(42);
+    expect(loaded?.purchaseInvoiceNo).toBe("INV-001");
+    expect(loaded?.taxInvoiceNo).toBe("FP-001");
+    expect(loaded?.draftStatus).toBe("SUBMITTED");
+    expect(loaded?.draftId).toBe(7);
+
+    clearReceivingDraftSnapshot(42);
+    expect(loadReceivingDraftSnapshot(42)).toBeNull();
   });
 });

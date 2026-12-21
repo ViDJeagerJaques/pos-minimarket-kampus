@@ -843,7 +843,17 @@ function createCheckoutRoutes(
   ];
 }
 
-/** Route penerimaan barang TASK-025: ADMIN saja, receiptKey idempotent. */
+function assertReceivingCandidateGate(): void {
+  const isOperational =
+    process.env.POS_DB_PROFILE === "operational" || process.env.NODE_ENV === "production";
+  if (isOperational && process.env.POS_BIZ_08_APPROVED !== "1") {
+    throw new ForbiddenError(
+      "Alur penerimaan kandidat dinonaktifkan pada profil operasional sampai BIZ-08/BIZ-10 disahkan tertulis.",
+    );
+  }
+}
+
+/** Route penerimaan barang TASK-025 + wiring HTTP minimal V2-WP-024 ke V2-WP-023. */
 function createReceivingRoutes(receiving: ReceivingService): Route[] {
   return [
     {
@@ -870,6 +880,162 @@ function createReceivingRoutes(receiving: ReceivingService): Route[] {
             toMs: parseOptionalIntParam(ctx.searchParams.get("toMs")),
             limit: parseOptionalIntParam(ctx.searchParams.get("limit")),
           }),
+        };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/receiving\/drafts$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => {
+        assertReceivingCandidateGate();
+        return {
+          status: 201,
+          data: receiving.createReceivingDraft(ctx.actor as SessionUser, asObject(ctx.body) as never),
+        };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/receiving\/drafts\/(?<id>\d+)\/items\/scan$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => {
+        assertReceivingCandidateGate();
+        return {
+          data: receiving.addDraftItemByBarcode(
+            ctx.actor as SessionUser,
+            Number(ctx.params.id),
+            asObject(ctx.body) as never,
+          ),
+        };
+      },
+    },
+    {
+      method: "PUT",
+      pattern: /^\/receiving\/drafts\/(?<id>\d+)$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => {
+        assertReceivingCandidateGate();
+        return {
+          data: receiving.updateReceivingDraft(
+            ctx.actor as SessionUser,
+            Number(ctx.params.id),
+            asObject(ctx.body) as never,
+          ),
+        };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/receiving\/drafts\/(?<id>\d+)\/submit$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => {
+        assertReceivingCandidateGate();
+        return {
+          data: receiving.submitReceivingDraft(ctx.actor as SessionUser, Number(ctx.params.id)),
+        };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/receiving\/drafts\/(?<id>\d+)\/approve$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => {
+        assertReceivingCandidateGate();
+        return {
+          data: receiving.approveReceivingDraft(
+            ctx.actor as SessionUser,
+            Number(ctx.params.id),
+            asObject(ctx.body),
+          ),
+        };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/receiving\/drafts\/(?<id>\d+)\/commit$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => {
+        assertReceivingCandidateGate();
+        return {
+          data: receiving.commitReceivingDraft(
+            ctx.actor as SessionUser,
+            Number(ctx.params.id),
+            asObject(ctx.body),
+          ),
+        };
+      },
+    },
+    {
+      method: "GET",
+      pattern: /^\/receiving\/history$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => {
+        assertReceivingCandidateGate();
+        return {
+          data: receiving.listReceivingHistory(ctx.actor as SessionUser, {
+            limit: parseOptionalIntParam(ctx.searchParams.get("limit")),
+            supplierId: parseOptionalIntParam(ctx.searchParams.get("supplierId")),
+            productId: parseOptionalIntParam(ctx.searchParams.get("productId")),
+            fromMs: parseOptionalIntParam(ctx.searchParams.get("fromMs")),
+            toMs: parseOptionalIntParam(ctx.searchParams.get("toMs")),
+          }),
+        };
+      },
+    },
+    {
+      method: "GET",
+      pattern: /^\/receiving\/(?<receiptId>\d+)\/invoices$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => {
+        assertReceivingCandidateGate();
+        return {
+          data: receiving.getReceivingInvoices(
+            ctx.actor as SessionUser,
+            Number(ctx.params.receiptId),
+          ),
+        };
+      },
+    },
+    {
+      method: "GET",
+      pattern: /^\/receiving\/(?<receiptId>\d+)\/tax-invoice$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => {
+        assertReceivingCandidateGate();
+        return {
+          data: receiving.getTaxInvoice(ctx.actor as SessionUser, Number(ctx.params.receiptId)),
+        };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/receiving\/attachments$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => {
+        assertReceivingCandidateGate();
+        return {
+          status: 201,
+          data: receiving.attachInvoiceFile(ctx.actor as SessionUser, asObject(ctx.body)),
+        };
+      },
+    },
+    {
+      method: "GET",
+      pattern: /^\/receiving\/attachments\/(?<attachmentId>\d+)$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => {
+        assertReceivingCandidateGate();
+        const att = receiving.openInvoiceAttachment(
+          ctx.actor as SessionUser,
+          Number(ctx.params.attachmentId),
+        );
+        return {
+          data: {
+            ...att,
+            contentBase64: att.contentBytes.toString("base64"),
+            contentBytes: undefined,
+          },
         };
       },
     },
