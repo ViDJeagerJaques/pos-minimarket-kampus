@@ -448,12 +448,26 @@ export function CashierPage({
       }
       pendingSplitAttemptRef.current = null;
       setPendingSplitUncertain(false);
-      // Temuan ronde 4 #3: hanya rekonsiliasi draf asal (attempt.draftId === draftId) dan paling banyak sekali.
+      // Temuan ronde 4 #3 & ronde 5 #2: hanya rekonsiliasi draf asal (attempt.draftId === draftId)
+      // dan paling banyak sekali lintas tab (guard bersama di localStorage + fallback ref memori).
+      const reconciledStorageKey = `pos.checkout.split.reconciled.${cashierId}.${attempt.attemptKey}`;
+      let alreadyReconciledCrossTab = false;
+      try {
+        alreadyReconciledCrossTab = localStorage.getItem(reconciledStorageKey) !== null;
+      } catch {
+        // fallback ke ref memori saja bila localStorage tidak tersedia
+      }
       if (
         attempt.draftId === draftId &&
-        !reconciledSplitKeysRef.current.has(attempt.attemptKey)
+        !reconciledSplitKeysRef.current.has(attempt.attemptKey) &&
+        !alreadyReconciledCrossTab
       ) {
         reconciledSplitKeysRef.current.add(attempt.attemptKey);
+        try {
+          localStorage.setItem(reconciledStorageKey, "1");
+        } catch {
+          // tetap terlindungi di memori tab ini
+        }
         const soldByProduct = new Map<number, number>();
         for (const s of attempt.snapshot) {
           soldByProduct.set(s.productId, (soldByProduct.get(s.productId) ?? 0) + s.quantity);
