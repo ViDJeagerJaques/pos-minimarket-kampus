@@ -125,3 +125,80 @@ export function cartItemCount(lines: CartLine[]): number {
   return lines.reduce((count, line) => count + line.quantity, 0);
 }
 
+/**
+ * V2-WP-028 (NEG-01): Sinkronkan harga keranjang draft dengan quote terbaru dari backend.
+ * Tidak pernah mengunci total final di client; backend tetap sumber kebenaran.
+ */
+export function syncCartPricesFromQuote(
+  lines: CartLine[],
+  quoteItems: Array<{ productId: number; unitPriceRp: number }>,
+): { lines: CartLine[]; changed: boolean } {
+  const quotePriceByProduct = new Map<number, number>();
+  for (const item of quoteItems) {
+    if (Number.isSafeInteger(item.productId) && Number.isSafeInteger(item.unitPriceRp) && item.unitPriceRp >= 0) {
+      quotePriceByProduct.set(item.productId, item.unitPriceRp);
+    }
+  }
+  let changed = false;
+  const nextLines = lines.map((line) => {
+    const serverPrice = quotePriceByProduct.get(line.productId);
+    if (serverPrice !== undefined && serverPrice !== line.unitPriceRp) {
+      changed = true;
+      return { ...line, unitPriceRp: serverPrice };
+    }
+    return line;
+  });
+  return { lines: changed ? nextLines : lines, changed };
+}
+
+/** V2-WP-028 (NEG-01): Serialisasi draft keranjang untuk bertahan lintas reload/restart. */
+export function serializeCartDraft(lines: CartLine[]): string {
+  return JSON.stringify({ version: 1, lines });
+}
+
+/** V2-WP-028 (NEG-01): Parse draft keranjang tersimpan secara aman (return [] jika korup). */
+export function parseCartDraft(raw: string | null): CartLine[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      (parsed as { version?: unknown }).version !== 1 ||
+      !Array.isArray((parsed as { lines?: unknown }).lines)
+    ) {
+      return [];
+    }
+    const items = (parsed as { lines: unknown[] }).lines;
+    const valid: CartLine[] = [];
+    for (const item of items) {
+      if (typeof item !== "object" || item === null) return [];
+      const row = item as Partial<CartLine>;
+      if (
+        !Number.isSafeInteger(row.productId) ||
+        typeof row.sku !== "string" ||
+        typeof row.name !== "string" ||
+        !Number.isSafeInteger(row.unitPriceRp) ||
+        (row.unitPriceRp ?? -1) < 0 ||
+        !Number.isSafeInteger(row.quantity) ||
+        (row.quantity ?? 0) <= 0 ||
+        !Number.isSafeInteger(row.stockHint)
+      ) {
+        return [];
+      }
+      valid.push({
+        productId: row.productId!,
+        sku: row.sku,
+        name: row.name,
+        unitPriceRp: row.unitPriceRp!,
+        quantity: row.quantity!,
+        stockHint: row.stockHint!,
+        ...(typeof row.discountPct === "number" ? { discountPct: row.discountPct } : {}),
+      });
+    }
+    return valid;
+  } catch {
+    return [];
+  }
+}
+

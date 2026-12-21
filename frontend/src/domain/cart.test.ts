@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { addProduct, setQuantity, type CartLine, type CartProduct } from "./cart";
+import {
+  addProduct,
+  parseCartDraft,
+  serializeCartDraft,
+  setQuantity,
+  syncCartPricesFromQuote,
+  type CartLine,
+  type CartProduct,
+} from "./cart";
 
 it("BUG-032: stok legacy nol tidak menghalangi pengurangan", () => {
   const lines = [{ productId: 1, sku: "DEMO", name: "DEMO", unitPriceRp: 1000, quantity: 3, stockHint: 0 }];
@@ -116,5 +124,25 @@ describe("TASK-013 kuantitas invalid pada draft keranjang", () => {
     if (!result.ok) return;
     expect(result.lines[0]?.quantity).toBe(3);
     expect(before).toEqual(snapshot);
+  });
+});
+
+describe("V2-WP-028 NEG-01: persistensi draft keranjang & sinkronisasi harga quote", () => {
+  it("syncCartPricesFromQuote memperbarui harga basi sesuai quote backend", () => {
+    const draft: CartLine[] = [structuredClone(LINE)];
+    const synced = syncCartPricesFromQuote(draft, [{ productId: LINE.productId, unitPriceRp: LINE.unitPriceRp + 1000 }]);
+    expect(synced.changed).toBe(true);
+    expect(synced.lines[0]?.unitPriceRp).toBe(LINE.unitPriceRp + 1000);
+    // Tidak berubah bila harga sudah cocok
+    const unchanged = syncCartPricesFromQuote(synced.lines, [{ productId: LINE.productId, unitPriceRp: LINE.unitPriceRp + 1000 }]);
+    expect(unchanged.changed).toBe(false);
+  });
+
+  it("serializeCartDraft dan parseCartDraft memulihkan keranjang lintas reload dan menolak JSON korup", () => {
+    const draft: CartLine[] = [structuredClone(LINE)];
+    const raw = serializeCartDraft(draft);
+    expect(parseCartDraft(raw)).toEqual(draft);
+    expect(parseCartDraft("{invalid")).toEqual([]);
+    expect(parseCartDraft(null)).toEqual([]);
   });
 });

@@ -409,3 +409,101 @@ describe("TASK-037 kasir: QRIS manual tidak lunas otomatis", () => {
     expect(calls[1]?.[0]).toMatchObject(expected);
   });
 });
+
+describe("V2-WP-028 NEG-02: blokir commit split QRIS & validasi EDC saat status UNKNOWN/FAILED", () => {
+  it("menonaktifkan tombol commit split & EDC saat UNKNOWN/FAILED dan hanya mengizinkan saat SUCCEEDED", async () => {
+    const commitSplitCheckout = vi.fn(async (input) => ({
+      saleId: 77,
+      saleNo: "SPL-001",
+      attemptKey: input.attemptKey,
+      requestHash: "b".repeat(64),
+      status: "COMMITTED" as const,
+      totalRp: 25000,
+      committedAtMs: 1_700_000_000_000,
+      cashReceivedRp: 20000,
+      changeRp: 10000,
+      payment: {
+        method: "CASH" as const,
+        amountRp: 10000,
+        cashReceivedRp: 20000,
+        changeRp: 10000,
+        verifiedBy: null,
+        verifiedAtMs: null,
+        evidenceRef: null,
+      },
+      payments: [
+        {
+          method: "CASH" as const,
+          amountRp: 10000,
+          cashReceivedRp: 20000,
+          changeRp: 10000,
+          verifiedBy: null,
+          verifiedAtMs: null,
+          evidenceRef: null,
+        },
+        {
+          method: "QRIS_MANUAL" as const,
+          amountRp: 15000,
+          cashReceivedRp: null,
+          changeRp: 0,
+          verifiedBy: 2,
+          verifiedAtMs: 1_700_000_000_000,
+          evidenceRef: "REF-SPL",
+        },
+      ],
+    }));
+    const validateEdcManualPayment = vi.fn(async (input) => ({
+      method: "EDC_MANUAL" as const,
+      amountRp: input.amountRp,
+      referenceCode: input.referenceCode,
+      externalStatus: "SUCCEEDED" as const,
+      isExternalManual: true as const,
+    }));
+    const source = {
+      ...buildSource(),
+      commitSplitCheckout,
+      validateEdcManualPayment,
+    };
+    const user = userEvent.setup();
+    render(<Harness source={source} />);
+
+    // Tambah 1 barang agar keranjang tidak kosong
+    await user.type(await screen.findByPlaceholderText(/Arahkan scanner/), "899100210001{Enter}");
+
+    // Default status UNKNOWN -> kedua tombol wajib nonaktif (NEG-02)
+    const splitBtn = screen.getByRole("button", { name: "Simpan Split CASH+QRIS" }) as HTMLButtonElement;
+    const edcBtn = screen.getByRole("button", { name: "Catat Validasi EDC Manual" }) as HTMLButtonElement;
+    expect(splitBtn.disabled).toBe(true);
+    expect(edcBtn.disabled).toBe(true);
+
+    // FAILED juga wajib nonaktif
+    await user.selectOptions(screen.getByLabelText("Status Verifikasi QRIS"), "FAILED");
+    await user.selectOptions(screen.getByLabelText("Status Verifikasi EDC"), "FAILED");
+    expect(splitBtn.disabled).toBe(true);
+    expect(edcBtn.disabled).toBe(true);
+
+    // SUCCEEDED -> aktif dan kirim payload tepat
+    await user.type(screen.getByLabelText("Porsi Tunai (Rp)"), "10000");
+    await user.type(screen.getByLabelText("Tunai Diterima (Rp)"), "20000");
+    await user.type(screen.getByLabelText("Porsi QRIS (Rp)"), "15000");
+    await user.type(screen.getByLabelText("Ref QRIS (opsional)"), "REF-SPL");
+    await user.selectOptions(screen.getByLabelText("Status Verifikasi QRIS"), "SUCCEEDED");
+    expect(splitBtn.disabled).toBe(false);
+    await user.click(splitBtn);
+    await waitFor(() => expect(commitSplitCheckout).toHaveBeenCalledTimes(1));
+    expect((await screen.findByText(/SPL-001/)).textContent).toContain("Kembalian tunai Rp10000");
+
+    await user.type(screen.getByLabelText("Nominal EDC (Rp)"), "25000");
+    await user.type(screen.getByLabelText("Referensi EDC"), "EDC-2026-0001");
+    await user.selectOptions(screen.getByLabelText("Status Verifikasi EDC"), "SUCCEEDED");
+    expect(edcBtn.disabled).toBe(false);
+    await user.click(edcBtn);
+    await waitFor(() =>
+      expect(validateEdcManualPayment).toHaveBeenCalledWith({
+        amountRp: 25000,
+        referenceCode: "EDC-2026-0001",
+        externalStatus: "SUCCEEDED",
+      }),
+    );
+  });
+});

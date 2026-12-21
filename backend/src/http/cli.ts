@@ -8,7 +8,7 @@ import { createSessionStore } from "../auth/session.ts";
 import { createCatalogService } from "../catalog/service.ts";
 import { createSecurityLogger } from "../security/securityLog.ts";
 import { createShiftService } from "../shift/service.ts";
-import { createCheckoutService } from "../checkout/service.ts";
+import { createCheckoutCandidateService, createCheckoutService } from "../checkout/service.ts";
 import { createPrintService } from "../print/service.ts";
 import { createReportService } from "../reports/service.ts";
 import { createExcelSync } from "../reports/excelSync.ts";
@@ -204,6 +204,10 @@ async function main(argv: string[]): Promise<number> {
       isOperational && process.env.POS_BIZ_11_APPROVED !== "1"
         ? undefined
         : createInventoryCandidateService(db);
+    const checkoutCandidate =
+      isOperational && process.env.POS_BIZ_25_APPROVED !== "1"
+        ? undefined
+        : createCheckoutCandidateService(db);
     const running = await startHttpServer({
       backupDbPath: options.dbPath,
       auth,
@@ -212,6 +216,7 @@ async function main(argv: string[]): Promise<number> {
       catalog,
       shift,
       checkout,
+      checkoutCandidate,
       reports,
       excelSync: createExcelSync(reports, excelConfigPath, undefined, excelDbBinding),
       receiving,

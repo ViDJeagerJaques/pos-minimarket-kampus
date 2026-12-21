@@ -18,12 +18,16 @@ import type {
   BatchRecordDto,
   BootstrapAdminInput,
   CancelOpnameSessionInput,
+  EdcManualValidationInput,
+  EdcManualValidationResult,
   ExpiringBatchDto,
   ExpiringBatchQuery,
   OpnameSessionDto,
   OpenOpnameSessionInput,
   RecordBatchInput,
   RecordOpnameCountInput,
+  SplitCheckoutInput,
+  SplitCheckoutResult,
   BootstrapStatus,
   CashExpenseApprovalDto,
   CashLedgerSummaryDto,
@@ -1858,6 +1862,22 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
         throw invalidResponse("Respons detail sesi opname tidak valid.");
       }
       return data as unknown as OpnameSessionDto;
+    },
+    async commitSplitCheckout(input: SplitCheckoutInput): Promise<SplitCheckoutResult> {
+      const data = await request("POST", "/checkouts/split", input, requireToken());
+      if (!isRecord(data) || !isPositiveInt(data.saleId) || !Array.isArray(data.payments)) {
+        throw invalidResponse("Respons checkout split tidak valid.");
+      }
+      return data as unknown as SplitCheckoutResult;
+    },
+    async validateEdcManualPayment(
+      input: EdcManualValidationInput,
+    ): Promise<EdcManualValidationResult> {
+      const data = await request("POST", "/checkouts/edc/validate", input, requireToken());
+      if (!isRecord(data) || data.method !== "EDC_MANUAL" || data.externalStatus !== "SUCCEEDED") {
+        throw invalidResponse("Respons validasi EDC manual tidak valid.");
+      }
+      return data as unknown as EdcManualValidationResult;
     },
   };
 }

@@ -14,6 +14,7 @@ import type {
   CheckoutPaymentMethod,
   CheckoutStatusResult,
   CommitCheckoutResult,
+  ExternalPaymentStatus,
   PaymentConfirmation,
   PosDataSource,
   PrepareCheckoutResult,
@@ -160,6 +161,135 @@ export function CashierPage({
   const [shift, setShift] = useState<ShiftSummary | null | undefined>(isDemo ? null : undefined);
   const [shiftError, setShiftError] = useState<string | null>(null);
   const [isOpeningShift, setIsOpeningShift] = useState(false);
+
+  // Kandidat V2-WP-028: split CASH + QRIS_MANUAL dan validator EDC manual (sandbox)
+  const [splitCashAmt, setSplitCashAmt] = useState("");
+  const [splitCashReceived, setSplitCashReceived] = useState("");
+  const [splitQrisAmt, setSplitQrisAmt] = useState("");
+  const [splitQrisRef, setSplitQrisRef] = useState("");
+  const [splitQrisStatus, setSplitQrisStatus] = useState<ExternalPaymentStatus>("UNKNOWN");
+  const [splitMessage, setSplitMessage] = useState("");
+  const [splitBusy, setSplitBusy] = useState(false);
+  const pendingSplitAttemptRef = useRef<{ signature: string; key: string } | null>(null);
+  const [pendingSplitUncertain, setPendingSplitUncertain] = useState(false);
+
+  const [edcAmt, setEdcAmt] = useState("");
+  const [edcRef, setEdcRef] = useState("");
+  const [edcStatus, setEdcStatus] = useState<ExternalPaymentStatus>("UNKNOWN");
+  const [edcMessage, setEdcMessage] = useState("");
+  const [edcBusy, setEdcBusy] = useState(false);
+
+  const hasCandidatePaymentControls = Boolean(
+    dataSource.commitSplitCheckout || dataSource.validateEdcManualPayment,
+  );
+
+  async function handleCommitSplitCandidate(): Promise<void> {
+    if (!dataSource.commitSplitCheckout || !shift || lines.length === 0 || splitBusy) return;
+    // NEG-02: UI dilarang mengizinkan commit bila status verifikasi QRIS masih UNKNOWN / FAILED.
+    if (splitQrisStatus !== "SUCCEEDED") {
+      setSplitMessage(
+        `Status verifikasi QRIS masih ${splitQrisStatus}. Jangan commit atau tagih ulang sebelum hasil eksternal dipastikan.`,
+      );
+      return;
+    }
+    const cashNum = /^\d+$/.test(splitCashAmt.trim()) ? Number(splitCashAmt.trim()) : NaN;
+    const recvNum = /^\d+$/.test(splitCashReceived.trim()) ? Number(splitCashReceived.trim()) : NaN;
+    const qrisNum = /^\d+$/.test(splitQrisAmt.trim()) ? Number(splitQrisAmt.trim()) : NaN;
+    if (!Number.isSafeInteger(cashNum) || cashNum <= 0 || !Number.isSafeInteger(qrisNum) || qrisNum <= 0) {
+      setSplitMessage("Porsi tunai dan QRIS harus bilangan bulat positif.");
+      return;
+    }
+    if (!Number.isSafeInteger(recvNum) || recvNum < cashNum) {
+      setSplitMessage("Uang tunai diterima harus >= porsi tunai split.");
+      return;
+    }
+    const payload = {
+      shiftId: shift.id,
+      items: lines.map((line) => ({ productId: line.productId, quantity: line.quantity })),
+      cashAmountRp: cashNum,
+      cashReceivedRp: recvNum,
+      qrisAmountRp: qrisNum,
+      qrisExternalStatus: splitQrisStatus,
+      qrisEvidenceRef: splitQrisRef.trim() || null,
+    };
+    const signature = JSON.stringify(payload);
+    if (pendingSplitUncertain && pendingSplitAttemptRef.current?.signature !== signature) {
+      setSplitMessage(
+        "Ada upaya split checkout belum pasti. Kembalikan payload asli untuk mengulang dengan kunci yang sama.",
+      );
+      return;
+    }
+    if (pendingSplitAttemptRef.current?.signature !== signature) {
+      pendingSplitAttemptRef.current = { signature, key: `split_${crypto.randomUUID()}` };
+    }
+    const attemptKey = pendingSplitAttemptRef.current.key;
+    setSplitBusy(true);
+    setSplitMessage("");
+    try {
+      const result = await dataSource.commitSplitCheckout({ attemptKey, ...payload });
+      pendingSplitAttemptRef.current = null;
+      setPendingSplitUncertain(false);
+      setSplitMessage(
+        `Split tersimpan: ${result.saleNo} (Total Rp${result.totalRp}, Kembalian tunai Rp${result.changeRp}).`,
+      );
+      onLinesChange([]);
+      setSplitCashAmt("");
+      setSplitCashReceived("");
+      setSplitQrisAmt("");
+      setSplitQrisRef("");
+      setSplitQrisStatus("UNKNOWN");
+    } catch (error) {
+      if (error instanceof ApiError && error.isSessionExpired) {
+        onSessionExpired();
+      } else if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+        pendingSplitAttemptRef.current = null;
+        setPendingSplitUncertain(false);
+        setSplitMessage(error.message);
+      } else {
+        setPendingSplitUncertain(true);
+        setSplitMessage(
+          error instanceof ApiError
+            ? `${error.message} Hasil belum pasti; jangan tagih ulang QRIS. Ulangi dengan kunci yang sama.`
+            : "Hasil belum pasti; jangan tagih ulang QRIS. Ulangi dengan kunci yang sama.",
+        );
+      }
+    } finally {
+      setSplitBusy(false);
+    }
+  }
+
+  async function handleValidateEdcCandidate(): Promise<void> {
+    if (!dataSource.validateEdcManualPayment || edcBusy) return;
+    // NEG-02: UI dilarang mengizinkan validasi/commit bila status EDC masih UNKNOWN / FAILED.
+    if (edcStatus !== "SUCCEEDED") {
+      setEdcMessage(
+        `Status verifikasi EDC masih ${edcStatus}. Jangan commit sebelum hasil mesin EDC dipastikan.`,
+      );
+      return;
+    }
+    const amt = /^\d+$/.test(edcAmt.trim()) ? Number(edcAmt.trim()) : NaN;
+    if (!Number.isSafeInteger(amt) || amt <= 0) {
+      setEdcMessage("Nominal EDC harus bilangan bulat positif.");
+      return;
+    }
+    setEdcBusy(true);
+    setEdcMessage("");
+    try {
+      const result = await dataSource.validateEdcManualPayment({
+        amountRp: amt,
+        referenceCode: edcRef.trim(),
+        externalStatus: edcStatus,
+      });
+      setEdcMessage(
+        `Validasi EDC manual sukses: ${result.referenceCode} (Rp${result.amountRp}). Tidak menyimpan PAN/PIN.`,
+      );
+    } catch (error) {
+      if (error instanceof ApiError && error.isSessionExpired) onSessionExpired();
+      else setEdcMessage(error instanceof ApiError ? error.message : "Validasi EDC manual gagal.");
+    } finally {
+      setEdcBusy(false);
+    }
+  }
   const storagePrefix = `pos.checkout.recovery.${cashierId}`;
   // Rekaman lama (satu key per kasir) tetap dibaca saat upgrade.
   function readRecovery(excludeKey?: string): {
@@ -1858,6 +1988,172 @@ export function CashierPage({
             </div>
           </div>
         </div>
+      )}
+
+      {hasCandidatePaymentControls && (
+        <section
+          aria-label="Opsi pembayaran kandidat V2-WP-028"
+          style={{
+            marginTop: "16px",
+            padding: "14px",
+            border: "1px solid var(--color-border)",
+            borderRadius: "8px",
+            display: "flex",
+            flexDirection: "column",
+            gap: "12px",
+          }}
+        >
+          <div>
+            <h2 style={{ margin: 0, fontSize: "15px" }}>
+              Opsi Pembayaran Kandidat (V2-WP-028 — Sandbox)
+            </h2>
+            <p className="muted" style={{ margin: "4px 0 0", fontSize: "12.5px" }}>
+              Status kandidat (BIZ-01/25 PENDING). Total final diverifikasi backend V2-WP-027; jangan commit bila status verifikasi masih UNKNOWN.
+            </p>
+          </div>
+
+          {dataSource.commitSplitCheckout && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+              <h3 style={{ margin: 0, fontSize: "14px" }}>Split Payment: CASH + QRIS_MANUAL</h3>
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-end" }}>
+                <div>
+                  <label className="field-label" htmlFor="split-cash-amt">Porsi Tunai (Rp)</label>
+                  <input
+                    id="split-cash-amt"
+                    className="input"
+                    inputMode="numeric"
+                    value={splitCashAmt}
+                    disabled={splitBusy}
+                    onChange={(e) => setSplitCashAmt(e.target.value)}
+                    placeholder="Mis. 10000"
+                  />
+                </div>
+                <div>
+                  <label className="field-label" htmlFor="split-cash-recv">Tunai Diterima (Rp)</label>
+                  <input
+                    id="split-cash-recv"
+                    className="input"
+                    inputMode="numeric"
+                    value={splitCashReceived}
+                    disabled={splitBusy}
+                    onChange={(e) => setSplitCashReceived(e.target.value)}
+                    placeholder="Mis. 20000"
+                  />
+                </div>
+                <div>
+                  <label className="field-label" htmlFor="split-qris-amt">Porsi QRIS (Rp)</label>
+                  <input
+                    id="split-qris-amt"
+                    className="input"
+                    inputMode="numeric"
+                    value={splitQrisAmt}
+                    disabled={splitBusy}
+                    onChange={(e) => setSplitQrisAmt(e.target.value)}
+                    placeholder="Mis. 15000"
+                  />
+                </div>
+                <div>
+                  <label className="field-label" htmlFor="split-qris-ref">Ref QRIS (opsional)</label>
+                  <input
+                    id="split-qris-ref"
+                    className="input"
+                    value={splitQrisRef}
+                    disabled={splitBusy}
+                    onChange={(e) => setSplitQrisRef(e.target.value)}
+                    placeholder="REF-QRIS"
+                  />
+                </div>
+                <div>
+                  <label className="field-label" htmlFor="split-qris-status">Status Verifikasi QRIS</label>
+                  <select
+                    id="split-qris-status"
+                    className="input"
+                    value={splitQrisStatus}
+                    disabled={splitBusy}
+                    onChange={(e) => setSplitQrisStatus(e.target.value as ExternalPaymentStatus)}
+                  >
+                    <option value="UNKNOWN">UNKNOWN (belum pasti)</option>
+                    <option value="FAILED">FAILED (gagal)</option>
+                    <option value="SUCCEEDED">SUCCEEDED (terverifikasi)</option>
+                  </select>
+                </div>
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={splitBusy || !shift || lines.length === 0 || splitQrisStatus !== "SUCCEEDED"}
+                  onClick={() => void handleCommitSplitCandidate()}
+                >
+                  {splitBusy ? "Menyimpan…" : "Simpan Split CASH+QRIS"}
+                </Button>
+              </div>
+              {splitQrisStatus !== "SUCCEEDED" && (
+                <p className="field-error" role="alert" style={{ margin: 0 }}>
+                  Status QRIS masih {splitQrisStatus} — commit split dinonaktifkan. Pastikan hasil pembayaran sebelum melanjutkan.
+                </p>
+              )}
+              {splitMessage && <p role="status" className="status status--info" style={{ margin: 0 }}>{splitMessage}</p>}
+            </div>
+          )}
+
+          {dataSource.validateEdcManualPayment && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px", paddingTop: "8px", borderTop: "1px solid var(--color-border)" }}>
+              <h3 style={{ margin: 0, fontSize: "14px" }}>Validasi EDC Manual (tanpa PAN/PIN)</h3>
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-end" }}>
+                <div>
+                  <label className="field-label" htmlFor="edc-amt">Nominal EDC (Rp)</label>
+                  <input
+                    id="edc-amt"
+                    className="input"
+                    inputMode="numeric"
+                    value={edcAmt}
+                    disabled={edcBusy}
+                    onChange={(e) => setEdcAmt(e.target.value)}
+                    placeholder="Mis. 25000"
+                  />
+                </div>
+                <div>
+                  <label className="field-label" htmlFor="edc-ref">Referensi EDC</label>
+                  <input
+                    id="edc-ref"
+                    className="input"
+                    value={edcRef}
+                    disabled={edcBusy}
+                    onChange={(e) => setEdcRef(e.target.value)}
+                    placeholder="EDC-2026-0001"
+                  />
+                </div>
+                <div>
+                  <label className="field-label" htmlFor="edc-status">Status Verifikasi EDC</label>
+                  <select
+                    id="edc-status"
+                    className="input"
+                    value={edcStatus}
+                    disabled={edcBusy}
+                    onChange={(e) => setEdcStatus(e.target.value as ExternalPaymentStatus)}
+                  >
+                    <option value="UNKNOWN">UNKNOWN (belum pasti)</option>
+                    <option value="FAILED">FAILED (gagal)</option>
+                    <option value="SUCCEEDED">SUCCEEDED (terverifikasi)</option>
+                  </select>
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={edcBusy || edcStatus !== "SUCCEEDED"}
+                  onClick={() => void handleValidateEdcCandidate()}
+                >
+                  {edcBusy ? "Memvalidasi…" : "Catat Validasi EDC Manual"}
+                </Button>
+              </div>
+              {edcStatus !== "SUCCEEDED" && (
+                <p className="field-error" role="alert" style={{ margin: 0 }}>
+                  Status EDC masih {edcStatus} — tombol validasi dinonaktifkan.
+                </p>
+              )}
+              {edcMessage && <p role="status" className="status status--info" style={{ margin: 0 }}>{edcMessage}</p>}
+            </div>
+          )}
+        </section>
       )}
     </div>
   );
