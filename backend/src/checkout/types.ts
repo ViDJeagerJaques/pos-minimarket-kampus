@@ -65,8 +65,61 @@ export type CommitCheckoutResult = {
   totalRp: number;
   committedAtMs: number;
   payment: CommittedPaymentSummary;
+  /** Seluruh baris pembayaran (termasuk split CASH + QRIS_MANUAL; tanpa LIMIT 1 / NEG-01). */
+  payments?: CommittedPaymentSummary[];
   /** Hanya diisi untuk QRIS_MANUAL: status verifikasi dari sesi/jam backend. */
   qrisVerification?: QrisVerification;
+};
+
+// ============================================================================
+// V2-WP-027 (Kandidat Sandbox): Multi-satuan, Diskon Item, EDC Manual, Split
+// Status: SEBAGIAN — BIZ-01..07, 12..16, 25 masih PENDING.
+// ============================================================================
+
+export type ExternalPaymentStatus = "SUCCEEDED" | "FAILED" | "UNKNOWN";
+
+export type EdcManualPaymentInput = {
+  amountRp: unknown;
+  referenceCode: unknown;
+  externalStatus: unknown;
+  [extra: string]: unknown;
+};
+
+export type ValidatedEdcManualPayment = {
+  method: "EDC_MANUAL";
+  amountRp: number;
+  referenceCode: string;
+  externalStatus: "SUCCEEDED";
+  /** Tidak ada integrasi bank otomatis; PAN/PIN/CVV dilarang disimpan. */
+  isExternalManual: true;
+};
+
+export type LineDiscountInput = {
+  kind: "NOMINAL" | "PERCENT";
+  value: unknown;
+};
+
+export type ValidatedLineDiscount = {
+  grossLineTotalRp: number;
+  discountRp: number;
+  netLineTotalRp: number;
+};
+
+export type SplitPaymentInput = {
+  attemptKey?: unknown;
+  shiftId?: unknown;
+  items?: unknown;
+  cashAmountRp?: unknown;
+  cashReceivedRp?: unknown;
+  qrisAmountRp?: unknown;
+  qrisExternalStatus?: unknown;
+  qrisEvidenceRef?: unknown;
+};
+
+export type SplitPaymentResult = CommitCheckoutResult & {
+  payments: CommittedPaymentSummary[];
+  cashReceivedRp: number;
+  changeRp: number;
 };
 
 export type CheckoutStatusResult =

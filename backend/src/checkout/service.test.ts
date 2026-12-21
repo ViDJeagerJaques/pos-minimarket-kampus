@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { canonicalCheckoutPayload, CHECKOUT_HASH_VERSION } from "../../../shared/checkoutHash.ts";
-import { ForbiddenError } from "../auth/errors.ts";
+import { AuthRequiredError, ForbiddenError } from "../auth/errors.ts";
 import type { SessionUser } from "../auth/session.ts";
 import {
   createTempDatabase,
@@ -16,13 +16,20 @@ import { getStockBalance } from "../inventory/ledger.ts";
 import { createShiftService } from "../shift/service.ts";
 import {
   AttemptAbandonedError,
+  CheckoutError,
   IdempotencyConflictError,
   InsufficientStockError,
   PriceChangedError,
   ShiftNotActiveError,
   ValidationError,
 } from "./errors.ts";
-import { computeCheckoutHash, createCheckoutService } from "./service.ts";
+import {
+  computeCheckoutHash,
+  createCheckoutCandidateService,
+  createCheckoutService,
+  validateEdcManualPayment,
+  validateLineDiscount,
+} from "./service.ts";
 
 function setup() {
   const database = createTempDatabase("pos-checkout-test-");
@@ -599,6 +606,280 @@ test("V2-WP-019 NEG-01 (GAP-V2-001): checkout menolak harga atau diskon klien ta
         } as unknown as Parameters<typeof checkout.prepare>[1]),
       (error: unknown) => error instanceof ValidationError && error.httpStatus === 422,
     );
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+// ============================================================================
+// V2-WP-027 Kandidat Tests: Split CASH+QRIS, EDC Manual, Diskon, NEG-01/02/03
+// ============================================================================
+
+test("V2-WP-027/TASK-093 & NEG-01: split CASH+QRIS Rp25.000 (10.000+15.000) terbaca utuh tanpa LIMIT 1", () => {
+  const { database, db, cashier, shift } = setup();
+  try {
+    const checkout = createCheckoutService(db, { now: () => FIXED_NOW + 50 });
+    // Atur harga produk 1 = Rp25.000 agar tepat 1 unit = Rp25.000.
+    db.prepare("UPDATE products SET price_rp = 25000 WHERE id = 1").run();
+    const candidate = createCheckoutCandidateService(db, { now: () => FIXED_NOW + 50 });
+
+    const result = candidate.commitSplitCheckout(cashier, {
+      attemptKey: "split-wp027-1",
+      shiftId: shift.id,
+      items: [{ productId: 1, quantity: 1 }],
+      cashAmountRp: 10000,
+      cashReceivedRp: 20000,
+      qrisAmountRp: 15000,
+      qrisExternalStatus: "SUCCEEDED",
+      qrisEvidenceRef: "QRIS-REF-001",
+    });
+    assert.equal(result.totalRp, 25000);
+    assert.equal(result.cashReceivedRp, 20000);
+    assert.equal(result.changeRp, 10000); // kembalian HANYA dari porsi tunai
+    assert.equal(result.payments.length, 2);
+    assert.equal(result.payments[0]!.method, "CASH");
+    assert.equal(result.payments[0]!.amountRp, 10000);
+    assert.equal(result.payments[0]!.changeRp, 10000);
+    assert.equal(result.payments[1]!.method, "QRIS_MANUAL");
+    assert.equal(result.payments[1]!.amountRp, 15000);
+    assert.equal(result.payments[1]!.changeRp, 0);
+
+    // NEG-01: loadCommittedResult pada checkout.getStatus wajib mengembalikan KEDUA baris pembayaran (tanpa LIMIT 1).
+    const lookup = checkout.getStatus(cashier, "split-wp027-1");
+    assert.equal(lookup.status, "COMMITTED");
+    if (lookup.status === "COMMITTED") {
+      assert.equal(lookup.payments?.length, 2);
+      const sum = (lookup.payments ?? []).reduce((acc, p) => acc + p.amountRp, 0);
+      assert.equal(sum, 25000);
+    }
+
+    // NEG-03: retry identik mengembalikan sale sama tanpa duplikasi; payload beda ditolak 409.
+    const replay = candidate.commitSplitCheckout(cashier, {
+      attemptKey: "split-wp027-1",
+      shiftId: shift.id,
+      items: [{ productId: 1, quantity: 1 }],
+      cashAmountRp: 10000,
+      cashReceivedRp: 20000,
+      qrisAmountRp: 15000,
+      qrisExternalStatus: "SUCCEEDED",
+      qrisEvidenceRef: "QRIS-REF-001",
+    });
+    assert.equal(replay.saleId, result.saleId);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sales").get()!.n, 1);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM payments").get()!.n, 2);
+
+    assert.throws(
+      () =>
+        candidate.commitSplitCheckout(cashier, {
+          attemptKey: "split-wp027-1",
+          shiftId: shift.id,
+          items: [{ productId: 1, quantity: 1 }],
+          cashAmountRp: 15000,
+          cashReceivedRp: 20000,
+          qrisAmountRp: 10000,
+          qrisExternalStatus: "SUCCEEDED",
+        }),
+      (err: unknown) => err instanceof IdempotencyConflictError && err.httpStatus === 409,
+    );
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-WP-027/NEG-02: menolak SUM(payments) != totalRp dan status eksternal UNKNOWN/FAILED", () => {
+  const { database, db, cashier, shift } = setup();
+  try {
+    db.prepare("UPDATE products SET price_rp = 25000 WHERE id = 1").run();
+    const candidate = createCheckoutCandidateService(db, { now: () => FIXED_NOW + 60 });
+
+    // SUM(payments) != sales.total_rp
+    assert.throws(
+      () =>
+        candidate.commitSplitCheckout(cashier, {
+          attemptKey: "split-bad-sum",
+          shiftId: shift.id,
+          items: [{ productId: 1, quantity: 1 }],
+          cashAmountRp: 10000,
+          cashReceivedRp: 10000,
+          qrisAmountRp: 10000, // kurang Rp5.000
+          qrisExternalStatus: "SUCCEEDED",
+        }),
+      (err: unknown) => err instanceof ValidationError && err.httpStatus === 422,
+    );
+
+    // Status eksternal UNKNOWN / FAILED tidak boleh commit
+    for (const status of ["UNKNOWN", "FAILED"] as const) {
+      assert.throws(
+        () =>
+          candidate.commitSplitCheckout(cashier, {
+            attemptKey: `split-ext-${status}`,
+            shiftId: shift.id,
+            items: [{ productId: 1, quantity: 1 }],
+            cashAmountRp: 10000,
+            cashReceivedRp: 10000,
+            qrisAmountRp: 15000,
+            qrisExternalStatus: status,
+          }),
+        (err: unknown) => err instanceof CheckoutError && err.httpStatus === 409,
+      );
+    }
+
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sales").get()!.n, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM payments").get()!.n, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM inventory_movements WHERE kind = 'SALE'").get()!.n, 0);
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-WP-027/TASK-091 & TASK-087: EDC manual tolak PAN/PIN/UNKNOWN & diskon validasi server-side", () => {
+  // EDC manual sukses
+  const okEdc = validateEdcManualPayment({
+    amountRp: 25000,
+    referenceCode: "EDC-2026-0001",
+    externalStatus: "SUCCEEDED",
+  });
+  assert.equal(okEdc.method, "EDC_MANUAL");
+  assert.equal(okEdc.isExternalManual, true);
+
+  // EDC tolak kolom sensitif PAN/PIN/CVV
+  for (const field of ["pan", "pin", "cvv", "cardNumber"]) {
+    assert.throws(
+      () =>
+        validateEdcManualPayment({
+          amountRp: 25000,
+          referenceCode: "EDC-2026-0001",
+          externalStatus: "SUCCEEDED",
+          [field]: "1234",
+        }),
+      (err: unknown) => err instanceof ValidationError && err.field === field,
+    );
+  }
+  // EDC tolak UNKNOWN/FAILED
+  assert.throws(
+    () =>
+      validateEdcManualPayment({
+        amountRp: 25000,
+        referenceCode: "EDC-2026-0001",
+        externalStatus: "UNKNOWN",
+      }),
+    (err: unknown) => err instanceof CheckoutError && err.httpStatus === 409,
+  );
+
+  // Diskon item
+  assert.deepEqual(validateLineDiscount(25000, { kind: "NOMINAL", value: 5000 }), {
+    grossLineTotalRp: 25000,
+    discountRp: 5000,
+    netLineTotalRp: 20000,
+  });
+  assert.deepEqual(validateLineDiscount(25000, { kind: "PERCENT", value: 10 }), {
+    grossLineTotalRp: 25000,
+    discountRp: 2500,
+    netLineTotalRp: 22500,
+  });
+  assert.throws(
+    () => validateLineDiscount(25000, { kind: "PERCENT", value: 101 }),
+    (err: unknown) => err instanceof ValidationError,
+  );
+  assert.throws(
+    () => validateLineDiscount(25000, { kind: "NOMINAL", value: 30000 }),
+    (err: unknown) => err instanceof ValidationError,
+  );
+});
+
+test("V2-WP-027: gate BIZ-25 fail-closed pada profil operational/production", () => {
+  const { database, db, cashier, shift } = setup();
+  const prevProfile = process.env.POS_DB_PROFILE;
+  const prevApproved = process.env.POS_BIZ_25_APPROVED;
+  try {
+    process.env.POS_DB_PROFILE = "operational";
+    delete process.env.POS_BIZ_25_APPROVED;
+    const candidate = createCheckoutCandidateService(db, { now: () => FIXED_NOW });
+    assert.throws(
+      () =>
+        candidate.commitSplitCheckout(cashier, {
+          attemptKey: "split-gate",
+          shiftId: shift.id,
+          items: [{ productId: 1, quantity: 1 }],
+          cashAmountRp: 1000,
+          cashReceivedRp: 1000,
+          qrisAmountRp: 1000,
+          qrisExternalStatus: "SUCCEEDED",
+        }),
+      (err: unknown) => err instanceof ForbiddenError,
+    );
+  } finally {
+    if (prevProfile === undefined) delete process.env.POS_DB_PROFILE; else process.env.POS_DB_PROFILE = prevProfile;
+    if (prevApproved === undefined) delete process.env.POS_BIZ_25_APPROVED; else process.env.POS_BIZ_25_APPROVED = prevApproved;
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-WP-027 CodeRabbit: agregasi duplikat productId, cek user aktif/role DB, dan diskon BigInt persis", () => {
+  const { database, db, cashier, shift } = setup();
+  try {
+    // Stok produk 1 pada setup() adalah 10; dua baris qty 6 + qty 6 = 12 wajib ditolak.
+    db.prepare("UPDATE products SET price_rp = 1000 WHERE id = 1").run();
+    const candidate = createCheckoutCandidateService(db, { now: () => FIXED_NOW + 90 });
+
+    assert.throws(
+      () =>
+        candidate.commitSplitCheckout(cashier, {
+          attemptKey: "split-dup-oversell",
+          shiftId: shift.id,
+          items: [
+            { productId: 1, quantity: 6 },
+            { productId: 1, quantity: 6 },
+          ],
+          cashAmountRp: 6000,
+          cashReceivedRp: 6000,
+          qrisAmountRp: 6000,
+          qrisExternalStatus: "SUCCEEDED",
+        }),
+      (err: unknown) => err instanceof InsufficientStockError && err.httpStatus === 409,
+    );
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sales").get()!.n, 0);
+
+    // Kasir dinonaktifkan -> wajib ditolak AuthRequiredError walaupun objek sesi masih role CASHIER.
+    db.prepare("UPDATE users SET active = 0 WHERE id = ?").run(cashier.userId);
+    assert.throws(
+      () =>
+        candidate.commitSplitCheckout(cashier, {
+          attemptKey: "split-inactive-user",
+          shiftId: shift.id,
+          items: [{ productId: 1, quantity: 1 }],
+          cashAmountRp: 500,
+          cashReceivedRp: 500,
+          qrisAmountRp: 500,
+          qrisExternalStatus: "SUCCEEDED",
+        }),
+      (err: unknown) => err instanceof AuthRequiredError,
+    );
+
+    // Kasir aktif tetapi role diubah ke ADMIN di DB -> wajib ditolak ForbiddenError.
+    db.prepare("UPDATE users SET active = 1, role = 'ADMIN' WHERE id = ?").run(cashier.userId);
+    assert.throws(
+      () =>
+        candidate.commitSplitCheckout(cashier, {
+          attemptKey: "split-demoted-user",
+          shiftId: shift.id,
+          items: [{ productId: 1, quantity: 1 }],
+          cashAmountRp: 500,
+          cashReceivedRp: 500,
+          qrisAmountRp: 500,
+          qrisExternalStatus: "SUCCEEDED",
+        }),
+      (err: unknown) => err instanceof ForbiddenError,
+    );
+
+    // Diskon persen BigInt presisi pada nilai besar dekat Number.MAX_SAFE_INTEGER.
+    const bigGross = 9_007_199_254_740_991; // Number.MAX_SAFE_INTEGER
+    const expected = Number((BigInt(bigGross) * 33n) / 100n);
+    assert.equal(validateLineDiscount(bigGross, { kind: "PERCENT", value: 33 }).discountRp, expected);
   } finally {
     db.close();
     database.cleanup();
