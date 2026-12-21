@@ -316,7 +316,25 @@ describe("TASK-027 ReceivingPage — draft, upaya, riwayat", () => {
     await user.upload(fileInput, evilFile);
     expect(await screen.findByText(/Lampiran ditolak/i)).toBeTruthy();
 
-    // Bersihkan metadata draft
-    await user.click(screen.getByRole("button", { name: "Reset metadata draft" }));
+    // Edit induk (referensi supplier) membatalkan persetujuan draft
+    await user.click(screen.getByRole("button", { name: "Ajukan draft penerimaan" }));
+    await user.click(screen.getByRole("button", { name: "Setujui draft (ADMIN)" }));
+    expect(screen.getByText(/Status draft: APPROVED/)).toBeTruthy();
+    await user.type(screen.getByLabelText(/Referensi surat jalan/), "SJ-CR-92");
+    expect(screen.getByText(/Status draft: DRAFT/)).toBeTruthy();
+
+    // Lampiran PDF valid juga membatalkan persetujuan draft
+    await user.click(screen.getByRole("button", { name: "Ajukan draft penerimaan" }));
+    await user.click(screen.getByRole("button", { name: "Setujui draft (ADMIN)" }));
+    expect(screen.getByText(/Status draft: APPROVED/)).toBeTruthy();
+    const pdfFile = new File(["%PDF-1.4"], "faktur.pdf", { type: "application/pdf" });
+    await user.upload(fileInput, pdfFile);
+    expect(await screen.findByText(/Lampiran valid siap diunggah/i)).toBeTruthy();
+    expect(screen.getByText(/Status draft: DRAFT/)).toBeTruthy();
+
+    // Batal draft mereset panel faktur & snapshot lokal
+    await user.click(screen.getByRole("button", { name: "Batal draft" }));
+    expect((screen.getByLabelText(/Faktur Pembelian \(PURCHASE_INVOICE\)/) as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText(/Referensi surat jalan/) as HTMLInputElement).value).toBe("");
   });
 });

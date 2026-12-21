@@ -82,8 +82,12 @@ export function ReceivingPage({
   const [suppliers, setSuppliers] = useState<SupplierSummary[] | null>(null);
   const [baseError, setBaseError] = useState<string | null>(null);
 
-  const [supplierId, setSupplierId] = useState("");
-  const [supplierRef, setSupplierRef] = useState("");
+  const initialDraftSnapshot =
+    attempt?.status === "COMMITTED" ? null : loadReceivingDraftSnapshot(_currentUser.userId);
+  const [supplierId, setSupplierId] = useState(initialDraftSnapshot?.supplierId ?? "");
+  const [supplierRef, setSupplierRef] = useState(initialDraftSnapshot?.supplierRef ?? "");
+  const [invoiceResetVersion, setInvoiceResetVersion] = useState(0);
+  const [parentEditVersion, setParentEditVersion] = useState(0);
   const [productQuery, setProductQuery] = useState("");
   const [productId, setProductId] = useState("");
   const [quantityInput, setQuantityInput] = useState("");
@@ -252,6 +256,8 @@ export function ReceivingPage({
     setQuantityInput("");
     setDraftItems([]);
     setReceiptKey(newReceiptKey());
+    clearReceivingDraftSnapshot(_currentUser.userId);
+    setInvoiceResetVersion((v) => v + 1);
     setStatus({
       tone: attempt?.result?.duplicate ? "warning" : "success",
       text: attempt?.result?.duplicate
@@ -269,6 +275,8 @@ export function ReceivingPage({
     setQuantityInput("");
     setDraftItems([]);
     setReceiptKey(newReceiptKey());
+    clearReceivingDraftSnapshot(_currentUser.userId);
+    setInvoiceResetVersion((v) => v + 1);
   }
 
   function addItem(): void {
@@ -295,6 +303,7 @@ export function ReceivingPage({
     ]);
     setProductId("");
     setQuantityInput("");
+    setParentEditVersion((v) => v + 1);
     setStatus(null);
   }
 
@@ -304,6 +313,7 @@ export function ReceivingPage({
     setDraftItems((current) =>
       current.map((entry) => (entry.key === key ? { ...entry, quantity: nextQty } : entry)),
     );
+    setParentEditVersion((v) => v + 1);
   }
 
   function cancelDraft(): void {
@@ -499,7 +509,10 @@ export function ReceivingPage({
                     className="input"
                     value={supplierId}
                     disabled={attemptPending}
-                    onChange={(event) => setSupplierId(event.target.value)}
+                    onChange={(event) => {
+                      setSupplierId(event.target.value);
+                      setParentEditVersion((v) => v + 1);
+                    }}
                   >
                     <option value="">Pilih supplier…</option>
                     {(suppliers ?? []).map((item) => (
@@ -521,7 +534,10 @@ export function ReceivingPage({
                     maxLength={120}
                     value={supplierRef}
                     disabled={attemptPending}
-                    onChange={(event) => setSupplierRef(event.target.value)}
+                    onChange={(event) => {
+                      setSupplierRef(event.target.value);
+                      setParentEditVersion((v) => v + 1);
+                    }}
                     placeholder="Mis. SJ-001"
                   />
                 </div>
@@ -692,9 +708,10 @@ export function ReceivingPage({
                             className="btn--outline-danger"
                             style={{ minHeight: "32px", padding: "4px 10px", fontSize: "13px" }}
                             disabled={attemptPending}
-                            onClick={() =>
-                              setDraftItems((current) => current.filter((entry) => entry.key !== item.key))
-                            }
+                            onClick={() => {
+                              setDraftItems((current) => current.filter((entry) => entry.key !== item.key));
+                              setParentEditVersion((v) => v + 1);
+                            }}
                           >
                             <IconTrash size={14} />
                             <span>Hapus</span>
@@ -839,8 +856,12 @@ export function ReceivingPage({
 
       {activeTab === "new" && (
         <ReceivingCandidateInvoicePanel
+          key={`${_currentUser.userId}:${invoiceResetVersion}`}
           userId={_currentUser.userId}
           role={_currentUser.role}
+          supplierId={supplierId}
+          supplierRef={supplierRef}
+          editVersion={parentEditVersion}
         />
       )}
 
@@ -869,9 +890,15 @@ const ALLOWED_ATTACHMENT_EXT = /\.(pdf|jpe?g|png|webp)$/i;
 function ReceivingCandidateInvoicePanel({
   userId,
   role,
+  supplierId,
+  supplierRef,
+  editVersion,
 }: {
   userId: number;
   role: SessionUser["role"];
+  supplierId: string;
+  supplierRef: string;
+  editVersion: number;
 }) {
   const saved = loadReceivingDraftSnapshot(userId);
   const [purchaseInvoiceNo, setPurchaseInvoiceNo] = useState(saved?.purchaseInvoiceNo ?? "");
@@ -883,12 +910,13 @@ function ReceivingCandidateInvoicePanel({
   );
   const [attachmentMsg, setAttachmentMsg] = useState("");
   const [attachmentError, setAttachmentError] = useState("");
+  const prevEditVersionRef = useRef(editVersion);
   const isAdmin = role === "ADMIN";
 
   useEffect(() => {
     saveReceivingDraftSnapshot(userId, {
-      supplierId: saved?.supplierId ?? "",
-      supplierRef: saved?.supplierRef ?? "",
+      supplierId,
+      supplierRef,
       purchaseInvoiceNo,
       taxInvoiceNo,
       npwpRef,
@@ -897,13 +925,21 @@ function ReceivingCandidateInvoicePanel({
       draftId: saved?.draftId ?? null,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId, purchaseInvoiceNo, purchaseAmountRp, taxInvoiceNo, npwpRef, draftStatus]);
+  }, [userId, supplierId, supplierRef, purchaseInvoiceNo, purchaseAmountRp, taxInvoiceNo, npwpRef, draftStatus]);
 
   function markDraftEdited() {
     if (draftStatus === "APPROVED" || draftStatus === "SUBMITTED") {
       setDraftStatus("DRAFT");
     }
   }
+
+  useEffect(() => {
+    if (prevEditVersionRef.current !== editVersion) {
+      prevEditVersionRef.current = editVersion;
+      markDraftEdited();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editVersion]);
 
   function handleAttachmentChange(event: React.ChangeEvent<HTMLInputElement>) {
     setAttachmentError("");
@@ -923,6 +959,7 @@ function ReceivingCandidateInvoicePanel({
       return;
     }
     setAttachmentMsg(`Lampiran valid siap diunggah: ${file.name} (${file.type}).`);
+    markDraftEdited();
   }
 
   return (
