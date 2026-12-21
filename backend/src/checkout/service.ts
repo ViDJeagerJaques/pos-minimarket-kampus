@@ -1038,6 +1038,7 @@ export function createCheckoutCandidateService(
           ? input.qrisEvidenceRef.trim().slice(0, 128)
           : null;
 
+      const rawNormalizedItems: Array<{ productId: number; quantity: number }> = [];
       const quantityByProduct = new Map<number, number>();
       for (const raw of input.items) {
         if (!raw || typeof raw !== "object") {
@@ -1054,6 +1055,7 @@ export function createCheckoutCandidateService(
         ) {
           throw new ValidationError("productId dan quantity wajib integer positif.", "items");
         }
+        rawNormalizedItems.push({ productId: item.productId, quantity: item.quantity });
         const prev = quantityByProduct.get(item.productId) ?? 0;
         const nextQty = prev + item.quantity;
         if (!Number.isSafeInteger(nextQty)) {
@@ -1061,26 +1063,31 @@ export function createCheckoutCandidateService(
         }
         quantityByProduct.set(item.productId, nextQty);
       }
+      rawNormalizedItems.sort((a, b) => a.productId - b.productId || a.quantity - b.quantity);
       const normalizedItems: Array<{ productId: number; quantity: number }> = Array.from(
         quantityByProduct.entries(),
       )
         .map(([productId, quantity]) => ({ productId, quantity }))
         .sort((a, b) => a.productId - b.productId || a.quantity - b.quantity);
+      const hasDuplicateProduct = rawNormalizedItems.length !== normalizedItems.length;
 
-      const hashBuf = createHash("sha256")
-        .update(
-          JSON.stringify([
-            "split-checkout-v1",
-            actor.userId,
-            input.shiftId,
-            normalizedItems,
-            cashAmountRp,
-            cashReceivedRp,
-            qrisAmountRp,
-            qrisEvidenceRef,
-          ]),
-        )
-        .digest();
+      const buildSplitHash = (itemsForHash: Array<{ productId: number; quantity: number }>) =>
+        createHash("sha256")
+          .update(
+            JSON.stringify([
+              "split-checkout-v1",
+              actor.userId,
+              input.shiftId,
+              itemsForHash,
+              cashAmountRp,
+              cashReceivedRp,
+              qrisAmountRp,
+              qrisEvidenceRef,
+            ]),
+          )
+          .digest();
+      const hashBuf = buildSplitHash(normalizedItems);
+      const legacyHashBuf = hasDuplicateProduct ? buildSplitHash(rawNormalizedItems) : hashBuf;
       const hashHex = hashBuf.toString("hex");
 
       db.exec("BEGIN IMMEDIATE");
@@ -1097,6 +1104,8 @@ export function createCheckoutCandidateService(
         }
 
         // Cek idempotensi terlebih dahulu (NEG-03).
+        // Untuk replay attempt lama yang menyimpan hash sebelum agregasi duplikat,
+        // cocokkan juga legacyHashBuf tanpa mengubah request_hash tersimpan.
         const existingAttempt = db
           .prepare("SELECT attempt_key, cashier_id, request_hash FROM checkout_attempts WHERE attempt_key = ?")
           .get(attemptKey) as { attempt_key: string; cashier_id: number; request_hash: Uint8Array } | undefined;
@@ -1104,10 +1113,13 @@ export function createCheckoutCandidateService(
           if (Number(existingAttempt.cashier_id) !== actor.userId) {
             throw new ForbiddenError("attemptKey milik kasir lain.");
           }
-          if (!hashBuf.equals(Buffer.from(existingAttempt.request_hash))) {
+          const storedHash = Buffer.from(existingAttempt.request_hash);
+          const matchesAggregated = hashBuf.equals(storedHash);
+          const matchesLegacy = hasDuplicateProduct && legacyHashBuf.equals(storedHash);
+          if (!matchesAggregated && !matchesLegacy) {
             throw new IdempotencyConflictError();
           }
-          const replay = loadSplitResult(attemptKey, hashHex);
+          const replay = loadSplitResult(attemptKey, storedHash.toString("hex"));
           if (replay) {
             db.exec("COMMIT");
             return replay;
