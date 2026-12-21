@@ -207,7 +207,8 @@ describe("V2-WP-026: peringatan kedaluwarsa (NEG-02), batch, dan opname stale gu
     await user.clear(screen.getByLabelText(/Ambang hari/));
     await user.type(screen.getByLabelText(/Ambang hari/), "14");
     await user.click(screen.getByRole("button", { name: "Muat peringatan expiry" }));
-    expect(await screen.findByText(/0 batch/)).toBeTruthy();
+    expect((await screen.findByRole("status")).textContent).toContain("cocok dengan filter pencarian terpilih");
+    expect(screen.getByText(/Hasil untuk filter terkirim:/)).toBeTruthy();
   });
 
   it("V2-TASK-063: form batch mencatat batch/non-batch dengan kebijakan UNDECIDED_PENDING_BIZ11", async () => {
@@ -313,8 +314,10 @@ describe("V2-WP-026: peringatan kedaluwarsa (NEG-02), batch, dan opname stale gu
     await user.selectOptions(select, "1");
     await user.click(screen.getByRole("button", { name: "Buka Sesi Opname" }));
 
-    // Produk halaman dikunci saat sesi opname aktif (temuan #7)
+    // Produk halaman, Reset, dan Buka Sesi Opname dikunci saat sesi opname aktif (temuan #7 ronde 1, #3/#5 ronde 2)
     await waitFor(() => expect((screen.getByLabelText("Produk") as HTMLSelectElement).disabled).toBe(true));
+    expect((screen.getByRole("button", { name: "Reset" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Buka Sesi Opname" }) as HTMLButtonElement).disabled).toBe(true);
 
     const applyBtn = await screen.findByRole("button", { name: "Terapkan ke Ledger" });
     await user.click(applyBtn);

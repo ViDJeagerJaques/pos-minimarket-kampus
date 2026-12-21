@@ -80,6 +80,9 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
   const [opnameSessionRefreshed, setOpnameSessionRefreshed] = useState(false);
   const [opnameConfirmApply, setOpnameConfirmApply] = useState(false);
   const [opnameStaleReconfirmed, setOpnameStaleReconfirmed] = useState(false);
+  const [stockPossiblyStale, setStockPossiblyStale] = useState(false);
+  const [pendingBatchUncertain, setPendingBatchUncertain] = useState(false);
+  const [pendingOpenUncertain, setPendingOpenUncertain] = useState(false);
 
   // Refs untuk isolasi respons batch terbaru (temuan #5) & idempotency key retry (temuan #4)
   const selectedRef = useRef<number | null>(null);
@@ -135,6 +138,12 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
       note: batchNote.trim() || null,
     };
     const signature = JSON.stringify(payload);
+    if (pendingBatchUncertain && pendingBatchAttemptRef.current?.signature !== signature) {
+      setBatchMessage(
+        "Ada upaya simpan batch yang belum pasti hasilnya. Kembalikan payload asli untuk mengulang dengan kunci yang sama atau muat ulang daftar batch untuk rekonsiliasi.",
+      );
+      return;
+    }
     if (pendingBatchAttemptRef.current?.signature !== signature) {
       pendingBatchAttemptRef.current = { signature, key: `batch_${crypto.randomUUID()}` };
     }
@@ -144,6 +153,7 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
     try {
       const saved = await dataSource.recordBatch({ batchKey, ...payload });
       pendingBatchAttemptRef.current = null;
+      setPendingBatchUncertain(false);
       setBatchLotCode("");
       setBatchExpiryDate("");
       setBatchQty("");
@@ -166,12 +176,14 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
         onSessionExpired();
       } else if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
         pendingBatchAttemptRef.current = null;
+        setPendingBatchUncertain(false);
         setBatchMessage(error.message);
       } else {
+        setPendingBatchUncertain(true);
         setBatchMessage(
           error instanceof ApiError
-            ? `${error.message} Hasil belum pasti; klik Simpan Batch lagi untuk mengulang dengan kunci yang sama.`
-            : "Hasil belum pasti; klik Simpan Batch lagi untuk mengulang dengan kunci yang sama.",
+            ? `${error.message} Hasil belum pasti; klik Simpan Batch lagi dengan payload yang sama untuk mengulang dengan kunci asli.`
+            : "Hasil belum pasti; klik Simpan Batch lagi dengan payload yang sama untuk mengulang dengan kunci asli.",
         );
       }
     } finally {
@@ -180,12 +192,18 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
   }
 
   async function handleOpenOpname() {
-    if (!dataSource.openOpnameSession || !product || opnameBusy) return;
+    if (!dataSource.openOpnameSession || !product || opnameBusy || hasActiveOpnameSession) return;
     const payload = {
       productIds: [product.productId],
       note: opnameNote.trim() || null,
     };
     const signature = JSON.stringify(payload);
+    if (pendingOpenUncertain && pendingOpenOpnameRef.current?.signature !== signature) {
+      setOpnameMessage(
+        "Ada upaya buka sesi opname yang belum pasti hasilnya. Kembalikan payload asli untuk mengulang dengan kunci yang sama sebelum membuka sesi berbeda.",
+      );
+      return;
+    }
     if (pendingOpenOpnameRef.current?.signature !== signature) {
       pendingOpenOpnameRef.current = { signature, key: `opname_${crypto.randomUUID()}` };
     }
@@ -199,6 +217,7 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
     try {
       const session = await dataSource.openOpnameSession({ sessionKey, ...payload });
       pendingOpenOpnameRef.current = null;
+      setPendingOpenUncertain(false);
       pendingApplyOpnameRef.current = null;
       setOpnameSession(session);
       setOpnameMessage(
@@ -209,12 +228,14 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
         onSessionExpired();
       } else if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
         pendingOpenOpnameRef.current = null;
+        setPendingOpenUncertain(false);
         setOpnameMessage(error.message);
       } else {
+        setPendingOpenUncertain(true);
         setOpnameMessage(
           error instanceof ApiError
-            ? `${error.message} Hasil belum pasti; klik Buka Sesi Opname lagi untuk mengulang dengan kunci yang sama.`
-            : "Hasil belum pasti; klik Buka Sesi Opname lagi untuk mengulang dengan kunci yang sama.",
+            ? `${error.message} Hasil belum pasti; klik Buka Sesi Opname lagi dengan payload yang sama untuk mengulang dengan kunci asli.`
+            : "Hasil belum pasti; klik Buka Sesi Opname lagi dengan payload yang sama untuk mengulang dengan kunci asli.",
         );
       }
     } finally {
@@ -371,13 +392,20 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
       setOpnameRefreshFailed(false);
       setOpnameSessionRefreshed(false);
       setOpnameStaleReconfirmed(false);
-      setOpnameMessage(
-        `Sesi ${result.session.sessionNo} diterapkan ke ledger (${result.appliedMovements.length} penyesuaian).`,
-      );
+      const appliedMsg = `Sesi ${result.session.sessionNo} diterapkan ke ledger (${result.appliedMovements.length} penyesuaian).`;
       try {
         await load();
-      } catch {
-        // biarkan hasil apply tampil
+        setStockPossiblyStale(false);
+        setOpnameMessage(appliedMsg);
+      } catch (refreshError) {
+        if (refreshError instanceof ApiError && refreshError.isSessionExpired) {
+          onSessionExpired();
+        } else {
+          setStockPossiblyStale(true);
+          setOpnameMessage(
+            `${appliedMsg} Peringatan: saldo stok di layar mungkin basi karena refresh gagal. Muat ulang saldo stok sebelum membuat koreksi baru.`,
+          );
+        }
       }
     } catch (error) {
       if (error instanceof ApiError && error.isSessionExpired) {
@@ -529,7 +557,7 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
   const isNoOp = delta === 0;
 
   function resetForm() {
-    if (busy || pending) return;
+    if (busy || pending || opnameBusy || hasActiveOpnameSession) return;
     setSelected("");
     setTarget("");
     setReason("");
@@ -639,7 +667,7 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
                     className="input input--pl"
                     placeholder="Ketik SKU atau nama barang…"
                     value={filterText}
-                    disabled={busy || !!pending}
+                    disabled={busy || !!pending || opnameBusy || hasActiveOpnameSession}
                     onChange={(e) => setFilterText(e.target.value)}
                   />
                 </div>
@@ -655,7 +683,7 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
                   id="adjust-product"
                   className="input"
                   value={selected}
-                  disabled={busy || !!pending || hasActiveOpnameSession}
+                  disabled={busy || !!pending || opnameBusy || hasActiveOpnameSession}
                   onChange={(e) => setSelected(e.target.value)}
                 >
                   <option value="">Pilih produk…</option>
@@ -800,7 +828,7 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
               borderTop: "1px solid var(--color-border)",
             }}
           >
-            <Button type="button" variant="secondary" disabled={busy || !!pending} onClick={resetForm}>
+            <Button type="button" variant="secondary" disabled={busy || !!pending || opnameBusy || hasActiveOpnameSession} onClick={resetForm}>
               <IconRotateCcw size={16} />
               <span>Reset</span>
             </Button>
@@ -810,6 +838,7 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
               disabled={
                 busy ||
                 !!pending ||
+                stockPossiblyStale ||
                 recovery.blocked ||
                 !product ||
                 parsedTarget === null ||
@@ -973,12 +1002,40 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
                 <Button
                   type="button"
                   variant="secondary"
-                  disabled={opnameBusy || !product}
+                  disabled={opnameBusy || !product || hasActiveOpnameSession}
                   onClick={() => void handleOpenOpname()}
                 >
                   Buka Sesi Opname
                 </Button>
               </div>
+
+              {stockPossiblyStale && (
+                <div role="alert" className="field-error" style={{ padding: "10px", border: "1px solid var(--color-warning)", borderRadius: "6px" }}>
+                  <p style={{ margin: "0 0 8px" }}>
+                    <strong>Saldo stok mungkin basi:</strong> Refresh otomatis sesudah penerapan opname gagal. Koreksi stok manual ditahan sampai saldo dimuat ulang.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={opnameBusy}
+                    onClick={() => {
+                      setOpnameBusy(true);
+                      void load()
+                        .then(() => {
+                          setStockPossiblyStale(false);
+                          setOpnameMessage("Saldo stok terbaru berhasil dimuat ulang.");
+                        })
+                        .catch((error) => {
+                          if (error instanceof ApiError && error.isSessionExpired) onSessionExpired();
+                          else setOpnameMessage("Gagal memuat ulang saldo stok; coba lagi sebelum membuat koreksi baru.");
+                        })
+                        .finally(() => setOpnameBusy(false));
+                    }}
+                  >
+                    Muat ulang saldo stok
+                  </Button>
+                </div>
+              )}
 
               {opnameStaleConflict && (
                 <div role="alert" className="field-error" style={{ padding: "10px", border: "1px solid var(--color-danger)", borderRadius: "6px" }}>

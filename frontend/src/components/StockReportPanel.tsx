@@ -78,7 +78,10 @@ export function StockReportPanel({ dataSource, onSessionExpired }: StockReportPa
   });
   const [expiryWithinDays, setExpiryWithinDays] = useState("30");
   const [includeExpired, setIncludeExpired] = useState(true);
-  const [expiringBatches, setExpiringBatches] = useState<ExpiringBatchDto[] | null>(null);
+  const [expiringResult, setExpiringResult] = useState<{
+    query: { asOfDate: string; withinDays: number; includeExpired: boolean };
+    items: ExpiringBatchDto[];
+  } | null>(null);
   const [expiryError, setExpiryError] = useState<string | null>(null);
   const [expiryLoading, setExpiryLoading] = useState(false);
 
@@ -95,15 +98,16 @@ export function StockReportPanel({ dataSource, onSessionExpired }: StockReportPa
       setExpiryError("Ambang hari kedaluwarsa harus bilangan bulat non-negatif.");
       return;
     }
+    const submittedQuery = {
+      asOfDate: rawDate,
+      withinDays: Number(rawDays),
+      includeExpired,
+    };
     setExpiryLoading(true);
     setExpiryError(null);
     try {
-      const items = await dataSource.listExpiringBatches({
-        asOfDate: rawDate,
-        withinDays: Number(rawDays),
-        includeExpired,
-      });
-      setExpiringBatches(items);
+      const items = await dataSource.listExpiringBatches(submittedQuery);
+      setExpiringResult({ query: submittedQuery, items });
     } catch (failure) {
       if (failure instanceof ApiError && failure.isSessionExpired) {
         onSessionExpired();
@@ -688,16 +692,29 @@ export function StockReportPanel({ dataSource, onSessionExpired }: StockReportPa
             </p>
           )}
 
-          {!expiryError && expiringBatches && expiringBatches.length === 0 && (
-            <p className="muted" role="status">
-              Tidak ada batch kedaluwarsa atau mendekati kedaluwarsa pada tanggal acuan ini (0 batch).
+          {!expiryError && expiringResult && (
+            <p className="muted" style={{ margin: "0 0 8px", fontSize: "13px" }}>
+              Hasil untuk filter terkirim: acuan <code>{expiringResult.query.asOfDate}</code> · ambang{" "}
+              <strong>{expiringResult.query.withinDays}</strong> hari · termasuk kedaluwarsa:{" "}
+              <strong>{expiringResult.query.includeExpired ? "Ya" : "Tidak"}</strong>.
             </p>
           )}
 
-          {!expiryError && expiringBatches && expiringBatches.length > 0 && (() => {
-            const expiredCount = expiringBatches.filter((b) => b.status === "EXPIRED").length;
-            const soonCount = expiringBatches.filter((b) => b.status === "EXPIRING_SOON").length;
-            const okCount = expiringBatches.filter((b) => b.status === "OK").length;
+          {!expiryError && expiringResult && expiringResult.items.length === 0 && (
+            <p className="muted" role="status">
+              Tidak ada batch yang cocok dengan filter pencarian terpilih (0 batch; acuan{" "}
+              <code>{expiringResult.query.asOfDate}</code>, ambang {expiringResult.query.withinDays} hari,{" "}
+              {expiringResult.query.includeExpired
+                ? "termasuk kedaluwarsa"
+                : "tanpa menampilkan yang sudah kedaluwarsa"}
+              ).
+            </p>
+          )}
+
+          {!expiryError && expiringResult && expiringResult.items.length > 0 && (() => {
+            const expiredCount = expiringResult.items.filter((b) => b.status === "EXPIRED").length;
+            const soonCount = expiringResult.items.filter((b) => b.status === "EXPIRING_SOON").length;
+            const okCount = expiringResult.items.filter((b) => b.status === "OK").length;
             return (
               <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
                 <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", fontSize: "13px" }}>
@@ -718,7 +735,7 @@ export function StockReportPanel({ dataSource, onSessionExpired }: StockReportPa
                       </tr>
                     </thead>
                     <tbody>
-                      {expiringBatches.map((batch) => (
+                      {expiringResult.items.map((batch) => (
                         <tr key={batch.batchId}>
                           <td>
                             <strong>{batch.name}</strong>
