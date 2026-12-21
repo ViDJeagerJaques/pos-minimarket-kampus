@@ -1865,8 +1865,48 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     },
     async commitSplitCheckout(input: SplitCheckoutInput): Promise<SplitCheckoutResult> {
       const data = await request("POST", "/checkouts/split", input, requireToken());
-      if (!isRecord(data) || !isPositiveInt(data.saleId) || !Array.isArray(data.payments)) {
+      if (
+        !isRecord(data) ||
+        data.status !== "COMMITTED" ||
+        !isPositiveInt(data.saleId) ||
+        typeof data.saleNo !== "string" ||
+        data.saleNo.trim().length === 0 ||
+        data.attemptKey !== input.attemptKey ||
+        typeof data.requestHash !== "string" ||
+        data.requestHash.length === 0 ||
+        typeof data.totalRp !== "number" ||
+        !Number.isSafeInteger(data.totalRp) ||
+        data.totalRp < 0 ||
+        typeof data.cashReceivedRp !== "number" ||
+        !Number.isSafeInteger(data.cashReceivedRp) ||
+        data.cashReceivedRp < 0 ||
+        typeof data.changeRp !== "number" ||
+        !Number.isSafeInteger(data.changeRp) ||
+        data.changeRp < 0 ||
+        !Array.isArray(data.payments) ||
+        data.payments.length < 2
+      ) {
         throw invalidResponse("Respons checkout split tidak valid.");
+      }
+      for (const entry of data.payments) {
+        if (
+          !isRecord(entry) ||
+          (entry.method !== "CASH" && entry.method !== "QRIS_MANUAL") ||
+          typeof entry.amountRp !== "number" ||
+          !Number.isSafeInteger(entry.amountRp) ||
+          entry.amountRp <= 0
+        ) {
+          throw invalidResponse("Entri pembayaran split tidak valid.");
+        }
+        if (
+          entry.method === "QRIS_MANUAL" &&
+          (!isPositiveInt(entry.verifiedBy) ||
+            typeof entry.verifiedAtMs !== "number" ||
+            !Number.isSafeInteger(entry.verifiedAtMs) ||
+            entry.verifiedAtMs < 0)
+        ) {
+          throw invalidResponse("Verifikasi QRIS pada respons split tidak valid.");
+        }
       }
       return data as unknown as SplitCheckoutResult;
     },
@@ -1874,7 +1914,15 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
       input: EdcManualValidationInput,
     ): Promise<EdcManualValidationResult> {
       const data = await request("POST", "/checkouts/edc/validate", input, requireToken());
-      if (!isRecord(data) || data.method !== "EDC_MANUAL" || data.externalStatus !== "SUCCEEDED") {
+      if (
+        !isRecord(data) ||
+        data.method !== "EDC_MANUAL" ||
+        data.externalStatus !== "SUCCEEDED" ||
+        !isPositiveInt(data.amountRp) ||
+        typeof data.referenceCode !== "string" ||
+        data.referenceCode.trim().length < 4 ||
+        data.isExternalManual !== true
+      ) {
         throw invalidResponse("Respons validasi EDC manual tidak valid.");
       }
       return data as unknown as EdcManualValidationResult;

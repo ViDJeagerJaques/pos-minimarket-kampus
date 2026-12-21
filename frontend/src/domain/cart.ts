@@ -186,6 +186,15 @@ export function parseCartDraft(raw: string | null): CartLine[] {
       ) {
         return [];
       }
+      if (
+        row.discountPct !== undefined &&
+        (typeof row.discountPct !== "number" ||
+          !Number.isFinite(row.discountPct) ||
+          row.discountPct < 0 ||
+          row.discountPct > 100)
+      ) {
+        return [];
+      }
       valid.push({
         productId: row.productId!,
         sku: row.sku,

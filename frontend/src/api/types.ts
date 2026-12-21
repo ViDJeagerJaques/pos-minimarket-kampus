@@ -734,6 +734,7 @@ export interface PosDataSource {
   cancelOpnameSession?: (input: CancelOpnameSessionInput) => Promise<OpnameSessionDto>;
   getOpnameSession?: (sessionId: number) => Promise<OpnameSessionDto>;
   // Kandidat V2-WP-028 (terhubung ke domain V2-WP-027; opsional agar mock lama tidak rusak)
+  candidatePaymentsEnabled?: boolean;
   commitSplitCheckout?: (input: SplitCheckoutInput) => Promise<SplitCheckoutResult>;
   validateEdcManualPayment?: (input: EdcManualValidationInput) => Promise<EdcManualValidationResult>;
 }

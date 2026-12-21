@@ -1353,6 +1353,13 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
         handler: (ctx) => {
           assertBiz25HttpGate();
           const result = candidate.commitSplitCheckout(ctx.actor as SessionUser, asObject(ctx.body));
+          if (options.sheetsSync) {
+            try {
+              options.sheetsSync.notifySaleCommitted(result, (ctx.actor as SessionUser).username);
+            } catch {
+              // Kegagalan sinkronisasi tidak boleh mengganggu hasil checkout split.
+            }
+          }
           return { status: 201, data: result };
         },
       },

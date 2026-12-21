@@ -163,15 +163,87 @@ export function CashierPage({
   const [isOpeningShift, setIsOpeningShift] = useState(false);
 
   // Kandidat V2-WP-028: split CASH + QRIS_MANUAL dan validator EDC manual (sandbox)
-  const [splitCashAmt, setSplitCashAmt] = useState("");
-  const [splitCashReceived, setSplitCashReceived] = useState("");
-  const [splitQrisAmt, setSplitQrisAmt] = useState("");
-  const [splitQrisRef, setSplitQrisRef] = useState("");
-  const [splitQrisStatus, setSplitQrisStatus] = useState<ExternalPaymentStatus>("UNKNOWN");
-  const [splitMessage, setSplitMessage] = useState("");
+  const splitStorageKey = `pos.checkout.split.${cashierId}`;
+  const candidateMountedRef = useRef(true);
+  useEffect(() => {
+    candidateMountedRef.current = true;
+    return () => {
+      candidateMountedRef.current = false;
+    };
+  }, []);
+
+  type StoredSplitAttempt = {
+    attemptKey: string;
+    payload: {
+      shiftId: number;
+      items: Array<{ productId: number; quantity: number }>;
+      cashAmountRp: number;
+      cashReceivedRp: number;
+      qrisAmountRp: number;
+      qrisExternalStatus: ExternalPaymentStatus;
+      qrisEvidenceRef: string | null;
+    };
+    snapshot: Array<{ productId: number; quantity: number }>;
+    uncertain: boolean;
+  };
+
+  function readStoredSplitAttempt(): StoredSplitAttempt | null {
+    try {
+      const raw = localStorage.getItem(splitStorageKey);
+      if (!raw) return null;
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed !== "object" || parsed === null) return null;
+      const rec = parsed as Partial<StoredSplitAttempt>;
+      if (
+        typeof rec.attemptKey !== "string" ||
+        !rec.attemptKey ||
+        !rec.payload ||
+        typeof rec.payload !== "object" ||
+        !Array.isArray(rec.snapshot)
+      ) {
+        return null;
+      }
+      return {
+        attemptKey: rec.attemptKey,
+        payload: rec.payload,
+        snapshot: rec.snapshot,
+        uncertain: Boolean(rec.uncertain),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  const initialSplitAttempt = useRef<StoredSplitAttempt | null | undefined>(undefined);
+  if (initialSplitAttempt.current === undefined) {
+    initialSplitAttempt.current = readStoredSplitAttempt();
+  }
+
+  const [splitCashAmt, setSplitCashAmt] = useState(
+    () => (initialSplitAttempt.current ? String(initialSplitAttempt.current.payload.cashAmountRp) : ""),
+  );
+  const [splitCashReceived, setSplitCashReceived] = useState(
+    () => (initialSplitAttempt.current ? String(initialSplitAttempt.current.payload.cashReceivedRp) : ""),
+  );
+  const [splitQrisAmt, setSplitQrisAmt] = useState(
+    () => (initialSplitAttempt.current ? String(initialSplitAttempt.current.payload.qrisAmountRp) : ""),
+  );
+  const [splitQrisRef, setSplitQrisRef] = useState(
+    () => initialSplitAttempt.current?.payload.qrisEvidenceRef ?? "",
+  );
+  const [splitQrisStatus, setSplitQrisStatus] = useState<ExternalPaymentStatus>(
+    () => initialSplitAttempt.current?.payload.qrisExternalStatus ?? "UNKNOWN",
+  );
+  const [splitMessage, setSplitMessage] = useState(() =>
+    initialSplitAttempt.current
+      ? `Memulihkan upaya split belum selesai (${initialSplitAttempt.current.attemptKey}). Jangan tagih ulang QRIS; ulangi dengan payload & kunci yang sama.`
+      : "",
+  );
   const [splitBusy, setSplitBusy] = useState(false);
-  const pendingSplitAttemptRef = useRef<{ signature: string; key: string } | null>(null);
-  const [pendingSplitUncertain, setPendingSplitUncertain] = useState(false);
+  const pendingSplitAttemptRef = useRef<StoredSplitAttempt | null>(initialSplitAttempt.current);
+  const [pendingSplitUncertain, setPendingSplitUncertain] = useState(
+    () => Boolean(initialSplitAttempt.current?.uncertain),
+  );
 
   const [edcAmt, setEdcAmt] = useState("");
   const [edcRef, setEdcRef] = useState("");
@@ -179,12 +251,28 @@ export function CashierPage({
   const [edcMessage, setEdcMessage] = useState("");
   const [edcBusy, setEdcBusy] = useState(false);
 
-  const hasCandidatePaymentControls = Boolean(
-    dataSource.commitSplitCheckout || dataSource.validateEdcManualPayment,
-  );
+  // Temuan #5: hanya tampil bila bukan DEMO dan backend tidak mematikan kapabilitas kandidat.
+  const hasCandidatePaymentControls =
+    dataSource.authMode !== "DEMO" &&
+    dataSource.candidatePaymentsEnabled !== false &&
+    Boolean(dataSource.commitSplitCheckout || dataSource.validateEdcManualPayment);
 
   async function handleCommitSplitCandidate(): Promise<void> {
-    if (!dataSource.commitSplitCheckout || !shift || lines.length === 0 || splitBusy) return;
+    if (!dataSource.commitSplitCheckout || !shift || splitBusy || checkoutLockRef.current) return;
+    if (phase.kind !== "idle") {
+      setSplitMessage("Selesaikan atau batalkan pembayaran standar yang sedang berjalan terlebih dahulu.");
+      return;
+    }
+    const existing = pendingSplitAttemptRef.current;
+    // Saat memulihkan attempt belum selesai, izinkan retry memakai payload & snapshot tersimpan meski keranjang sudah berubah.
+    const snapshot =
+      existing && pendingSplitUncertain
+        ? existing.snapshot
+        : lines.map((line) => ({ productId: line.productId, quantity: line.quantity }));
+    if (snapshot.length === 0) {
+      setSplitMessage("Keranjang kosong; tambahkan barang terlebih dahulu.");
+      return;
+    }
     // NEG-02: UI dilarang mengizinkan commit bila status verifikasi QRIS masih UNKNOWN / FAILED.
     if (splitQrisStatus !== "SUCCEEDED") {
       setSplitMessage(
@@ -205,7 +293,7 @@ export function CashierPage({
     }
     const payload = {
       shiftId: shift.id,
-      items: lines.map((line) => ({ productId: line.productId, quantity: line.quantity })),
+      items: snapshot,
       cashAmountRp: cashNum,
       cashReceivedRp: recvNum,
       qrisAmountRp: qrisNum,
@@ -213,39 +301,83 @@ export function CashierPage({
       qrisEvidenceRef: splitQrisRef.trim() || null,
     };
     const signature = JSON.stringify(payload);
-    if (pendingSplitUncertain && pendingSplitAttemptRef.current?.signature !== signature) {
+    if (existing && JSON.stringify(existing.payload) !== signature) {
       setSplitMessage(
         "Ada upaya split checkout belum pasti. Kembalikan payload asli untuk mengulang dengan kunci yang sama.",
       );
       return;
     }
-    if (pendingSplitAttemptRef.current?.signature !== signature) {
-      pendingSplitAttemptRef.current = { signature, key: `split_${crypto.randomUUID()}` };
+    const attempt: StoredSplitAttempt = existing ?? {
+      attemptKey: `split_${crypto.randomUUID()}`,
+      payload,
+      snapshot,
+      uncertain: false,
+    };
+    try {
+      localStorage.setItem(splitStorageKey, JSON.stringify(attempt));
+      pendingSplitAttemptRef.current = attempt;
+    } catch {
+      setSplitMessage("Identitas upaya split tidak dapat disimpan lokal. Permintaan tidak dikirim.");
+      return;
     }
-    const attemptKey = pendingSplitAttemptRef.current.key;
+    const epoch = sessionEpochRef.current;
+    checkoutLockRef.current = true;
     setSplitBusy(true);
     setSplitMessage("");
     try {
-      const result = await dataSource.commitSplitCheckout({ attemptKey, ...payload });
+      const result = await dataSource.commitSplitCheckout({ attemptKey: attempt.attemptKey, ...payload });
+      if (!candidateMountedRef.current || epoch !== sessionEpochRef.current) return;
+      try {
+        localStorage.removeItem(splitStorageKey);
+      } catch {
+        // tetap tampilkan hasil commit; kunci sudah selesai di server
+      }
       pendingSplitAttemptRef.current = null;
       setPendingSplitUncertain(false);
+      // Temuan #6: hanya kurangi kuantitas snapshot yang terkirim, jangan hapus item baru yang ditambahkan belakangan.
+      const soldByProduct = new Map<number, number>();
+      for (const s of snapshot) {
+        soldByProduct.set(s.productId, (soldByProduct.get(s.productId) ?? 0) + s.quantity);
+      }
+      onLinesChange((current) =>
+        current
+          .map((line) => {
+            const sold = soldByProduct.get(line.productId) ?? 0;
+            if (sold === 0) return line;
+            const remaining = line.quantity - sold;
+            return remaining > 0 ? { ...line, quantity: remaining } : null;
+          })
+          .filter((line): line is CartLine => line !== null),
+      );
       setSplitMessage(
         `Split tersimpan: ${result.saleNo} (Total Rp${result.totalRp}, Kembalian tunai Rp${result.changeRp}).`,
       );
-      onLinesChange([]);
       setSplitCashAmt("");
       setSplitCashReceived("");
       setSplitQrisAmt("");
       setSplitQrisRef("");
       setSplitQrisStatus("UNKNOWN");
     } catch (error) {
+      if (!candidateMountedRef.current || epoch !== sessionEpochRef.current) return;
       if (error instanceof ApiError && error.isSessionExpired) {
         onSessionExpired();
-      } else if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+      } else if (error instanceof ApiError && error.code !== "INVALID_RESPONSE" && error.status >= 400 && error.status < 500) {
+        try {
+          localStorage.removeItem(splitStorageKey);
+        } catch {
+          // abaikan kegagalan hapus storage pada penolakan definitif
+        }
         pendingSplitAttemptRef.current = null;
         setPendingSplitUncertain(false);
         setSplitMessage(error.message);
       } else {
+        const marked: StoredSplitAttempt = { ...attempt, uncertain: true };
+        pendingSplitAttemptRef.current = marked;
+        try {
+          localStorage.setItem(splitStorageKey, JSON.stringify(marked));
+        } catch {
+          // tetap pertahankan di ref memori
+        }
         setPendingSplitUncertain(true);
         setSplitMessage(
           error instanceof ApiError
@@ -254,7 +386,10 @@ export function CashierPage({
         );
       }
     } finally {
-      setSplitBusy(false);
+      checkoutLockRef.current = false;
+      if (candidateMountedRef.current && epoch === sessionEpochRef.current) {
+        setSplitBusy(false);
+      }
     }
   }
 
@@ -272,6 +407,7 @@ export function CashierPage({
       setEdcMessage("Nominal EDC harus bilangan bulat positif.");
       return;
     }
+    const epoch = sessionEpochRef.current;
     setEdcBusy(true);
     setEdcMessage("");
     try {
@@ -280,14 +416,18 @@ export function CashierPage({
         referenceCode: edcRef.trim(),
         externalStatus: edcStatus,
       });
+      if (!candidateMountedRef.current || epoch !== sessionEpochRef.current) return;
       setEdcMessage(
         `Validasi EDC manual sukses: ${result.referenceCode} (Rp${result.amountRp}). Tidak menyimpan PAN/PIN.`,
       );
     } catch (error) {
+      if (!candidateMountedRef.current || epoch !== sessionEpochRef.current) return;
       if (error instanceof ApiError && error.isSessionExpired) onSessionExpired();
       else setEdcMessage(error instanceof ApiError ? error.message : "Validasi EDC manual gagal.");
     } finally {
-      setEdcBusy(false);
+      if (candidateMountedRef.current && epoch === sessionEpochRef.current) {
+        setEdcBusy(false);
+      }
     }
   }
   const storagePrefix = `pos.checkout.recovery.${cashierId}`;
@@ -2080,7 +2220,7 @@ export function CashierPage({
                 <Button
                   type="button"
                   variant="primary"
-                  disabled={splitBusy || !shift || lines.length === 0 || splitQrisStatus !== "SUCCEEDED"}
+                  disabled={splitBusy || !shift || (lines.length === 0 && !pendingSplitUncertain) || splitQrisStatus !== "SUCCEEDED"}
                   onClick={() => void handleCommitSplitCandidate()}
                 >
                   {splitBusy ? "Menyimpan…" : "Simpan Split CASH+QRIS"}

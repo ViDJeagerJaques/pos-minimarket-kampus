@@ -144,5 +144,10 @@ describe("V2-WP-028 NEG-01: persistensi draft keranjang & sinkronisasi harga quo
     expect(parseCartDraft(raw)).toEqual(draft);
     expect(parseCartDraft("{invalid")).toEqual([]);
     expect(parseCartDraft(null)).toEqual([]);
+    // Temuan CodeRabbit #4: tolak discountPct di luar rentang 0..100
+    expect(parseCartDraft(JSON.stringify({ version: 1, lines: [{ ...LINE, discountPct: -1 }] }))).toEqual([]);
+    expect(parseCartDraft(JSON.stringify({ version: 1, lines: [{ ...LINE, discountPct: 101 }] }))).toEqual([]);
+    expect(parseCartDraft(JSON.stringify({ version: 1, lines: [{ ...LINE, discountPct: 0 }] })).length).toBe(1);
+    expect(parseCartDraft(JSON.stringify({ version: 1, lines: [{ ...LINE, discountPct: 100 }] })).length).toBe(1);
   });
 });
