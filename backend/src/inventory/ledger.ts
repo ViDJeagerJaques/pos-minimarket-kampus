@@ -468,3 +468,16 @@ export function assertSufficientIdentityStock(
   }
   return impacts;
 }
+
+/**
+ * Watermark ledger per produk (id maksimum pada `inventory_movements`).
+ * Dipakai oleh sesi stock opname kandidat (V2-WP-025 / NEG-01) untuk
+ * mendeteksi mutasi penjualan/penerimaan/koreksi yang masuk di tengah hitung.
+ */
+export function getLatestMovementId(db: DatabaseSync, productId: unknown): number {
+  const id = assertProductId(productId);
+  const row = db
+    .prepare("SELECT COALESCE(MAX(id), 0) AS latest_id FROM inventory_movements WHERE product_id = ?")
+    .get(id) as { latest_id: number } | undefined;
+  return Number(row?.latest_id ?? 0);
+}
