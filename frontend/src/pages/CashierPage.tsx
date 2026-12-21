@@ -177,6 +177,7 @@ export function CashierPage({
   type StoredSplitAttempt = {
     storageKey: string;
     attemptKey: string;
+    draftId?: string | null;
     payload: {
       shiftId: number;
       items: Array<{ productId: number; quantity: number }>;
@@ -213,7 +214,10 @@ export function CashierPage({
       let lastValid: StoredSplitAttempt | null = null;
       for (const storageKey of keys) {
         const raw = localStorage.getItem(storageKey);
-        if (!raw) return { attempt: null, corrupt: true };
+        // Temuan ronde 4 #1: lewati entri yang menghilang di antara enumerasi & getItem (null),
+        // tetapi tetap tolak string kosong ("") atau JSON rusak.
+        if (raw === null) continue;
+        if (raw.length === 0) return { attempt: null, corrupt: true };
         const parsed: unknown = JSON.parse(raw);
         if (typeof parsed !== "object" || parsed === null) return { attempt: null, corrupt: true };
         const rec = parsed as Record<string, unknown>;
@@ -255,6 +259,7 @@ export function CashierPage({
         lastValid = {
           storageKey,
           attemptKey: rec.attemptKey,
+          draftId: typeof rec.draftId === "string" ? rec.draftId : null,
           payload: {
             shiftId: p.shiftId as number,
             items: p.items,
@@ -305,6 +310,7 @@ export function CashierPage({
   const [splitCorrupt, setSplitCorrupt] = useState(() => Boolean(initialSplitState.current?.corrupt));
   const [splitBusy, setSplitBusy] = useState(false);
   const pendingSplitAttemptRef = useRef<StoredSplitAttempt | null>(initialSplitAttempt);
+  const reconciledSplitKeysRef = useRef<Set<string>>(new Set());
   const [pendingSplitUncertain, setPendingSplitUncertain] = useState(
     () => Boolean(initialSplitAttempt),
   );
@@ -403,6 +409,7 @@ export function CashierPage({
       attempt = {
         storageKey: splitKeyFor(attemptKey),
         attemptKey,
+        draftId,
         payload: {
           shiftId: shift.id,
           items: snapshot,
@@ -441,21 +448,27 @@ export function CashierPage({
       }
       pendingSplitAttemptRef.current = null;
       setPendingSplitUncertain(false);
-      // Temuan #6: hanya kurangi kuantitas snapshot yang terkirim, jangan hapus item baru yang ditambahkan belakangan.
-      const soldByProduct = new Map<number, number>();
-      for (const s of attempt.snapshot) {
-        soldByProduct.set(s.productId, (soldByProduct.get(s.productId) ?? 0) + s.quantity);
+      // Temuan ronde 4 #3: hanya rekonsiliasi draf asal (attempt.draftId === draftId) dan paling banyak sekali.
+      if (
+        attempt.draftId === draftId &&
+        !reconciledSplitKeysRef.current.has(attempt.attemptKey)
+      ) {
+        reconciledSplitKeysRef.current.add(attempt.attemptKey);
+        const soldByProduct = new Map<number, number>();
+        for (const s of attempt.snapshot) {
+          soldByProduct.set(s.productId, (soldByProduct.get(s.productId) ?? 0) + s.quantity);
+        }
+        onLinesChange((current) =>
+          current
+            .map((line) => {
+              const sold = soldByProduct.get(line.productId) ?? 0;
+              if (sold === 0) return line;
+              const remaining = line.quantity - sold;
+              return remaining > 0 ? { ...line, quantity: remaining } : null;
+            })
+            .filter((line): line is CartLine => line !== null),
+        );
       }
-      onLinesChange((current) =>
-        current
-          .map((line) => {
-            const sold = soldByProduct.get(line.productId) ?? 0;
-            if (sold === 0) return line;
-            const remaining = line.quantity - sold;
-            return remaining > 0 ? { ...line, quantity: remaining } : null;
-          })
-          .filter((line): line is CartLine => line !== null),
-      );
       reloadNextSplitAttempt(
         `Split tersimpan: ${result.saleNo} (Total Rp${result.totalRp}, Kembalian tunai Rp${result.changeRp}).`,
       );
