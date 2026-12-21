@@ -1,6 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { ApiError } from "../api/errors";
-import type { PosDataSource, ProductStockReport, StockMovementEntry, StockReport } from "../api/types";
+import type {
+  ExpiringBatchDto,
+  PosDataSource,
+  ProductStockReport,
+  StockMovementEntry,
+  StockReport,
+} from "../api/types";
+import { ExpiryBadge } from "./StockBadge";
 import { buildExcelWorkbook } from "../domain/excel";
 import { buildCsv, triggerFileDownload } from "../domain/iposFeatures";
 import {
@@ -61,6 +68,60 @@ export function StockReportPanel({ dataSource, onSessionExpired }: StockReportPa
   const [report, setReport] = useState<StockReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  // State pemantauan kedaluwarsa batch read-only (kandidat V2-WP-026)
+  const [expiryAsOf, setExpiryAsOf] = useState(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  });
+  const [expiryWithinDays, setExpiryWithinDays] = useState("30");
+  const [includeExpired, setIncludeExpired] = useState(true);
+  const [expiringResult, setExpiringResult] = useState<{
+    query: { asOfDate: string; withinDays: number; includeExpired: boolean };
+    items: ExpiringBatchDto[];
+  } | null>(null);
+  const [expiryError, setExpiryError] = useState<string | null>(null);
+  const [expiryLoading, setExpiryLoading] = useState(false);
+
+  async function loadExpiring(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (!dataSource.listExpiringBatches) return;
+    const rawDate = expiryAsOf.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+      setExpiryError("Tanggal acuan wajib berformat YYYY-MM-DD.");
+      return;
+    }
+    const rawDays = expiryWithinDays.trim();
+    if (!/^\d+$/.test(rawDays) || !Number.isSafeInteger(Number(rawDays))) {
+      setExpiryError("Ambang hari kedaluwarsa harus bilangan bulat non-negatif.");
+      return;
+    }
+    const submittedQuery = {
+      asOfDate: rawDate,
+      withinDays: Number(rawDays),
+      includeExpired,
+    };
+    setExpiryLoading(true);
+    setExpiryError(null);
+    try {
+      const items = await dataSource.listExpiringBatches(submittedQuery);
+      setExpiringResult({ query: submittedQuery, items });
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.isSessionExpired) {
+        onSessionExpired();
+      } else {
+        setExpiryError(
+          failure instanceof ApiError
+            ? failure.message
+            : "Peringatan kedaluwarsa batch gagal dimuat.",
+        );
+      }
+    } finally {
+      setExpiryLoading(false);
+    }
+  }
 
   async function load(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -554,6 +615,151 @@ export function StockReportPanel({ dataSource, onSessionExpired }: StockReportPa
               </details>
             ))}
           </div>
+        </div>
+      )}
+
+      {dataSource.listExpiringBatches && (
+        <div
+          aria-label="Peringatan kedaluwarsa batch"
+          style={{
+            marginTop: "24px",
+            paddingTop: "18px",
+            borderTop: "1px solid var(--color-border)",
+          }}
+        >
+          <div className="admin-card__header" style={{ marginBottom: "10px" }}>
+            <div>
+              <h3 className="admin-card__title">Peringatan Kedaluwarsa Batch (Kandidat V2-WP-026)</h3>
+              <p className="admin-card__desc">
+                Hanya menampilkan informasi batch berdasarkan ambang sementara (menunggu pengesahan BIZ-08/BIZ-11). Tidak menghapus atau mengubah stok otomatis.
+              </p>
+            </div>
+          </div>
+
+          <form
+            className="admin-toolbar"
+            style={{ background: "var(--color-bg)", marginBottom: "12px" }}
+            onSubmit={(event) => void loadExpiring(event)}
+          >
+            <div className="admin-toolbar__controls">
+              <div className="admin-toolbar__field">
+                <label className="field-label" htmlFor="expiry-as-of-date">
+                  Tanggal acuan
+                </label>
+                <input
+                  id="expiry-as-of-date"
+                  className="input"
+                  type="text"
+                  value={expiryAsOf}
+                  onChange={(e) => setExpiryAsOf(e.target.value)}
+                  placeholder="YYYY-MM-DD"
+                />
+              </div>
+              <div className="admin-toolbar__field">
+                <label className="field-label" htmlFor="expiry-within-days">
+                  Ambang hari (kandidat)
+                </label>
+                <input
+                  id="expiry-within-days"
+                  className="input"
+                  type="text"
+                  inputMode="numeric"
+                  value={expiryWithinDays}
+                  onChange={(e) => setExpiryWithinDays(e.target.value)}
+                  placeholder="30"
+                />
+              </div>
+              <div className="admin-toolbar__field" style={{ justifyContent: "flex-end" }}>
+                <label style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "13px" }}>
+                  <input
+                    type="checkbox"
+                    checked={includeExpired}
+                    onChange={(e) => setIncludeExpired(e.target.checked)}
+                  />
+                  Tampilkan yang sudah kedaluwarsa
+                </label>
+              </div>
+              <Button type="submit" variant="secondary" disabled={expiryLoading}>
+                <IconAlertTriangle size={16} />
+                <span>{expiryLoading ? "Memuat…" : "Muat peringatan expiry"}</span>
+              </Button>
+            </div>
+          </form>
+
+          {expiryError && (
+            <p className="field-error" role="alert">
+              {expiryError}
+            </p>
+          )}
+
+          {!expiryError && expiringResult && (
+            <p className="muted" style={{ margin: "0 0 8px", fontSize: "13px" }}>
+              Hasil untuk filter terkirim: acuan <code>{expiringResult.query.asOfDate}</code> · ambang{" "}
+              <strong>{expiringResult.query.withinDays}</strong> hari · termasuk kedaluwarsa:{" "}
+              <strong>{expiringResult.query.includeExpired ? "Ya" : "Tidak"}</strong>.
+            </p>
+          )}
+
+          {!expiryError && expiringResult && expiringResult.items.length === 0 && (
+            <p className="muted" role="status">
+              Tidak ada batch yang cocok dengan filter pencarian terpilih (0 batch; acuan{" "}
+              <code>{expiringResult.query.asOfDate}</code>, ambang {expiringResult.query.withinDays} hari,{" "}
+              {expiringResult.query.includeExpired
+                ? "termasuk kedaluwarsa"
+                : "tanpa menampilkan yang sudah kedaluwarsa"}
+              ).
+            </p>
+          )}
+
+          {!expiryError && expiringResult && expiringResult.items.length > 0 && (() => {
+            const expiredCount = expiringResult.items.filter((b) => b.status === "EXPIRED").length;
+            const soonCount = expiringResult.items.filter((b) => b.status === "EXPIRING_SOON").length;
+            const okCount = expiringResult.items.filter((b) => b.status === "OK").length;
+            return (
+              <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", fontSize: "13px" }}>
+                  <span className="badge badge--danger">Kedaluwarsa: {expiredCount}</span>
+                  <span className="badge badge--warning">Mendekati kedaluwarsa: {soonCount}</span>
+                  <span className="badge badge--ok">Batch aman: {okCount}</span>
+                </div>
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>SKU / Barang</th>
+                        <th>Batch / Lot</th>
+                        <th>Tanggal Expiry</th>
+                        <th className="num">Qty</th>
+                        <th>Status</th>
+                        <th>Kebijakan Alokasi</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {expiringResult.items.map((batch) => (
+                        <tr key={batch.batchId}>
+                          <td>
+                            <strong>{batch.name}</strong>
+                            <div className="muted">
+                              <code>{batch.sku}</code>
+                            </div>
+                          </td>
+                          <td>{batch.hasBatch && batch.lotCode ? <code>{batch.lotCode}</code> : "Tanpa batch"}</td>
+                          <td>{batch.expiryDate ?? "—"}</td>
+                          <td className="num">{batch.quantity}</td>
+                          <td>
+                            <ExpiryBadge status={batch.status} daysUntilExpiry={batch.daysUntilExpiry} />
+                          </td>
+                          <td>
+                            <code>{batch.allocationPolicy}</code>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
     </section>

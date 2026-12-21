@@ -13,7 +13,17 @@
 import { ApiError, type ApiErrorCode } from "./errors";
 import type {
   AccountSummary,
+  ApplyOpnameResultDto,
+  ApplyOpnameSessionInput,
+  BatchRecordDto,
   BootstrapAdminInput,
+  CancelOpnameSessionInput,
+  ExpiringBatchDto,
+  ExpiringBatchQuery,
+  OpnameSessionDto,
+  OpenOpnameSessionInput,
+  RecordBatchInput,
+  RecordOpnameCountInput,
   BootstrapStatus,
   CashExpenseApprovalDto,
   CashLedgerSummaryDto,
@@ -1734,6 +1744,120 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
       );
       if (!Array.isArray(data)) throw invalidResponse("Daftar riwayat harga beli tidak valid.");
       return data as PurchasePriceHistoryEntryDto[];
+    },
+    async recordBatch(input: RecordBatchInput): Promise<BatchRecordDto> {
+      const data = await request("POST", "/inventory/batches", input, requireToken());
+      if (!isRecord(data) || !isPositiveInt(data.id)) {
+        throw invalidResponse("Respons pencatatan batch tidak valid.");
+      }
+      return data as unknown as BatchRecordDto;
+    },
+    async listBatches(options: { productId?: number } = {}): Promise<BatchRecordDto[]> {
+      const params = new URLSearchParams();
+      if (options.productId !== undefined) params.set("productId", String(options.productId));
+      const qs = params.toString();
+      const data = await request(
+        "GET",
+        `/inventory/batches${qs ? `?${qs}` : ""}`,
+        undefined,
+        requireToken(),
+      );
+      if (!Array.isArray(data)) throw invalidResponse("Daftar batch tidak valid.");
+      return data as BatchRecordDto[];
+    },
+    async listExpiringBatches(query: ExpiringBatchQuery): Promise<ExpiringBatchDto[]> {
+      const params = new URLSearchParams();
+      params.set("asOfDate", query.asOfDate);
+      if (query.withinDays !== undefined) params.set("withinDays", String(query.withinDays));
+      if (query.productId !== undefined) params.set("productId", String(query.productId));
+      if (query.includeExpired !== undefined) {
+        params.set("includeExpired", String(query.includeExpired));
+      }
+      const data = await request(
+        "GET",
+        `/inventory/batches/expiring?${params.toString()}`,
+        undefined,
+        requireToken(),
+      );
+      if (!Array.isArray(data)) throw invalidResponse("Daftar peringatan kedaluwarsa tidak valid.");
+      return data as ExpiringBatchDto[];
+    },
+    async openOpnameSession(input: OpenOpnameSessionInput): Promise<OpnameSessionDto> {
+      const data = await request("POST", "/inventory/opname", input, requireToken());
+      if (!isRecord(data) || !isPositiveInt(data.id)) {
+        throw invalidResponse("Respons pembukaan sesi opname tidak valid.");
+      }
+      return data as unknown as OpnameSessionDto;
+    },
+    async recordOpnameCount(input: RecordOpnameCountInput): Promise<OpnameSessionDto> {
+      const { sessionId, ...rest } = input;
+      const data = await request(
+        "POST",
+        `/inventory/opname/${sessionId}/counts`,
+        rest,
+        requireToken(),
+      );
+      if (!isRecord(data) || !isPositiveInt(data.id)) {
+        throw invalidResponse("Respons hitung opname tidak valid.");
+      }
+      return data as unknown as OpnameSessionDto;
+    },
+    async submitOpnameSession(sessionId: number): Promise<OpnameSessionDto> {
+      const data = await request(
+        "POST",
+        `/inventory/opname/${sessionId}/submit`,
+        {},
+        requireToken(),
+      );
+      if (!isRecord(data) || !isPositiveInt(data.id)) {
+        throw invalidResponse("Respons submit sesi opname tidak valid.");
+      }
+      return data as unknown as OpnameSessionDto;
+    },
+    async approveOpnameSession(sessionId: number): Promise<OpnameSessionDto> {
+      const data = await request(
+        "POST",
+        `/inventory/opname/${sessionId}/approve`,
+        {},
+        requireToken(),
+      );
+      if (!isRecord(data) || !isPositiveInt(data.id)) {
+        throw invalidResponse("Respons persetujuan sesi opname tidak valid.");
+      }
+      return data as unknown as OpnameSessionDto;
+    },
+    async applyOpnameSession(input: ApplyOpnameSessionInput): Promise<ApplyOpnameResultDto> {
+      const { sessionId, applyKey } = input;
+      const data = await request(
+        "POST",
+        `/inventory/opname/${sessionId}/apply`,
+        { applyKey },
+        requireToken(),
+      );
+      if (!isRecord(data) || !isRecord(data.session)) {
+        throw invalidResponse("Respons penerapan sesi opname tidak valid.");
+      }
+      return data as unknown as ApplyOpnameResultDto;
+    },
+    async cancelOpnameSession(input: CancelOpnameSessionInput): Promise<OpnameSessionDto> {
+      const { sessionId, reason } = input;
+      const data = await request(
+        "POST",
+        `/inventory/opname/${sessionId}/cancel`,
+        { reason },
+        requireToken(),
+      );
+      if (!isRecord(data) || !isPositiveInt(data.id)) {
+        throw invalidResponse("Respons pembatalan sesi opname tidak valid.");
+      }
+      return data as unknown as OpnameSessionDto;
+    },
+    async getOpnameSession(sessionId: number): Promise<OpnameSessionDto> {
+      const data = await request("GET", `/inventory/opname/${sessionId}`, undefined, requireToken());
+      if (!isRecord(data) || !isPositiveInt(data.id)) {
+        throw invalidResponse("Respons detail sesi opname tidak valid.");
+      }
+      return data as unknown as OpnameSessionDto;
     },
   };
 }
