@@ -838,7 +838,7 @@ export function validateLineDiscount(
     if (discount.value > 100) {
       throw new ValidationError("Diskon persen tidak boleh melebihi 100%.", "discount.value");
     }
-    discountRp = Math.floor((grossLineTotalRp * discount.value) / 100);
+    discountRp = Number((BigInt(grossLineTotalRp) * BigInt(discount.value)) / 100n);
   }
   if (discountRp > grossLineTotalRp) {
     throw new ValidationError("Diskon tidak boleh melebihi subtotal barang.", "discount.value");
@@ -1038,7 +1038,7 @@ export function createCheckoutCandidateService(
           ? input.qrisEvidenceRef.trim().slice(0, 128)
           : null;
 
-      const normalizedItems: Array<{ productId: number; quantity: number }> = [];
+      const quantityByProduct = new Map<number, number>();
       for (const raw of input.items) {
         if (!raw || typeof raw !== "object") {
           throw new ValidationError("Item keranjang tidak valid.", "items");
@@ -1054,9 +1054,18 @@ export function createCheckoutCandidateService(
         ) {
           throw new ValidationError("productId dan quantity wajib integer positif.", "items");
         }
-        normalizedItems.push({ productId: item.productId, quantity: item.quantity });
+        const prev = quantityByProduct.get(item.productId) ?? 0;
+        const nextQty = prev + item.quantity;
+        if (!Number.isSafeInteger(nextQty)) {
+          throw new ValidationError("Kuantitas gabungan melebihi batas integer aman.", "items");
+        }
+        quantityByProduct.set(item.productId, nextQty);
       }
-      normalizedItems.sort((a, b) => a.productId - b.productId || a.quantity - b.quantity);
+      const normalizedItems: Array<{ productId: number; quantity: number }> = Array.from(
+        quantityByProduct.entries(),
+      )
+        .map(([productId, quantity]) => ({ productId, quantity }))
+        .sort((a, b) => a.productId - b.productId || a.quantity - b.quantity);
 
       const hashBuf = createHash("sha256")
         .update(
@@ -1076,6 +1085,17 @@ export function createCheckoutCandidateService(
 
       db.exec("BEGIN IMMEDIATE");
       try {
+        // Validasi status aktif & role aktual pengguna di DB (cegah sesi stale/nonaktif/dipindah).
+        const account = db
+          .prepare("SELECT id, role, active FROM users WHERE id = ?")
+          .get(actor.userId) as { id: number; role: string; active: number } | undefined;
+        if (!account || Number(account.active) !== 1) {
+          throw new AuthRequiredError("Sesi pengguna tidak lagi valid.");
+        }
+        if (String(account.role) !== "CASHIER") {
+          throw new ForbiddenError("Hanya CASHIER yang boleh memproses checkout split.");
+        }
+
         // Cek idempotensi terlebih dahulu (NEG-03).
         const existingAttempt = db
           .prepare("SELECT attempt_key, cashier_id, request_hash FROM checkout_attempts WHERE attempt_key = ?")

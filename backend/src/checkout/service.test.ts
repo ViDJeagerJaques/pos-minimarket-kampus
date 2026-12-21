@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { canonicalCheckoutPayload, CHECKOUT_HASH_VERSION } from "../../../shared/checkoutHash.ts";
-import { ForbiddenError } from "../auth/errors.ts";
+import { AuthRequiredError, ForbiddenError } from "../auth/errors.ts";
 import type { SessionUser } from "../auth/session.ts";
 import {
   createTempDatabase,
@@ -814,6 +814,73 @@ test("V2-WP-027: gate BIZ-25 fail-closed pada profil operational/production", ()
   } finally {
     if (prevProfile === undefined) delete process.env.POS_DB_PROFILE; else process.env.POS_DB_PROFILE = prevProfile;
     if (prevApproved === undefined) delete process.env.POS_BIZ_25_APPROVED; else process.env.POS_BIZ_25_APPROVED = prevApproved;
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-WP-027 CodeRabbit: agregasi duplikat productId, cek user aktif/role DB, dan diskon BigInt persis", () => {
+  const { database, db, cashier, shift } = setup();
+  try {
+    // Stok produk 1 pada setup() adalah 10; dua baris qty 6 + qty 6 = 12 wajib ditolak.
+    db.prepare("UPDATE products SET price_rp = 1000 WHERE id = 1").run();
+    const candidate = createCheckoutCandidateService(db, { now: () => FIXED_NOW + 90 });
+
+    assert.throws(
+      () =>
+        candidate.commitSplitCheckout(cashier, {
+          attemptKey: "split-dup-oversell",
+          shiftId: shift.id,
+          items: [
+            { productId: 1, quantity: 6 },
+            { productId: 1, quantity: 6 },
+          ],
+          cashAmountRp: 6000,
+          cashReceivedRp: 6000,
+          qrisAmountRp: 6000,
+          qrisExternalStatus: "SUCCEEDED",
+        }),
+      (err: unknown) => err instanceof InsufficientStockError && err.httpStatus === 409,
+    );
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sales").get()!.n, 0);
+
+    // Kasir dinonaktifkan -> wajib ditolak AuthRequiredError walaupun objek sesi masih role CASHIER.
+    db.prepare("UPDATE users SET active = 0 WHERE id = ?").run(cashier.userId);
+    assert.throws(
+      () =>
+        candidate.commitSplitCheckout(cashier, {
+          attemptKey: "split-inactive-user",
+          shiftId: shift.id,
+          items: [{ productId: 1, quantity: 1 }],
+          cashAmountRp: 500,
+          cashReceivedRp: 500,
+          qrisAmountRp: 500,
+          qrisExternalStatus: "SUCCEEDED",
+        }),
+      (err: unknown) => err instanceof AuthRequiredError,
+    );
+
+    // Kasir aktif tetapi role diubah ke ADMIN di DB -> wajib ditolak ForbiddenError.
+    db.prepare("UPDATE users SET active = 1, role = 'ADMIN' WHERE id = ?").run(cashier.userId);
+    assert.throws(
+      () =>
+        candidate.commitSplitCheckout(cashier, {
+          attemptKey: "split-demoted-user",
+          shiftId: shift.id,
+          items: [{ productId: 1, quantity: 1 }],
+          cashAmountRp: 500,
+          cashReceivedRp: 500,
+          qrisAmountRp: 500,
+          qrisExternalStatus: "SUCCEEDED",
+        }),
+      (err: unknown) => err instanceof ForbiddenError,
+    );
+
+    // Diskon persen BigInt presisi pada nilai besar dekat Number.MAX_SAFE_INTEGER.
+    const bigGross = 9_007_199_254_740_991; // Number.MAX_SAFE_INTEGER
+    const expected = Number((BigInt(bigGross) * 33n) / 100n);
+    assert.equal(validateLineDiscount(bigGross, { kind: "PERCENT", value: 33 }).discountRp, expected);
+  } finally {
     db.close();
     database.cleanup();
   }
