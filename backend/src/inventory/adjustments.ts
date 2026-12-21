@@ -886,7 +886,6 @@ export function createInventoryCandidateService(
           details: {
             sessionNo,
             itemCount: snapshots.length,
-            productIds: uniqueIds,
             note,
           },
           nowMs: createdAtMs,
