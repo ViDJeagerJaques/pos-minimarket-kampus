@@ -82,6 +82,8 @@ export function ReceivingPage({
   const [suppliers, setSuppliers] = useState<SupplierSummary[] | null>(null);
   const [baseError, setBaseError] = useState<string | null>(null);
 
+  const ownerUserIdRef = useRef(_currentUser.userId);
+  const isSameOwner = ownerUserIdRef.current === _currentUser.userId;
   const initialDraftSnapshot =
     attempt?.status === "COMMITTED" ? null : loadReceivingDraftSnapshot(_currentUser.userId);
   const [supplierId, setSupplierId] = useState(initialDraftSnapshot?.supplierId ?? "");
@@ -95,6 +97,24 @@ export function ReceivingPage({
   const [receiptKey, setReceiptKey] = useState(() => newReceiptKey());
   const [status, setStatus] = useState<Status | null>(null);
   const [showConfirm, setShowConfirm] = useState(false);
+
+  useEffect(() => {
+    if (ownerUserIdRef.current === _currentUser.userId) return;
+    ownerUserIdRef.current = _currentUser.userId;
+    const nextSnap =
+      attempt?.status === "COMMITTED" ? null : loadReceivingDraftSnapshot(_currentUser.userId);
+    setSupplierId(nextSnap?.supplierId ?? "");
+    setSupplierRef(nextSnap?.supplierRef ?? "");
+    setProductQuery("");
+    setProductId("");
+    setQuantityInput("");
+    setDraftItems([]);
+    setReceiptKey(newReceiptKey());
+    setStatus(null);
+    setShowConfirm(false);
+    setInvoiceResetVersion((v) => v + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [_currentUser.userId]);
 
   const [searchResults, setSearchResults] = useState<ProductSummary[] | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -256,13 +276,34 @@ export function ReceivingPage({
     setQuantityInput("");
     setDraftItems([]);
     setReceiptKey(newReceiptKey());
-    clearReceivingDraftSnapshot(_currentUser.userId);
+    const currentSnap = loadReceivingDraftSnapshot(_currentUser.userId);
+    const hasInvoiceMeta =
+      currentSnap !== null &&
+      (currentSnap.purchaseInvoiceNo.trim().length > 0 ||
+        currentSnap.taxInvoiceNo.trim().length > 0 ||
+        currentSnap.npwpRef.trim().length > 0 ||
+        currentSnap.purchaseAmountRp.trim().length > 0);
+    if (hasInvoiceMeta && currentSnap) {
+      // Pertahankan metadata faktur kandidat yang belum dikirim ke endpoint draft WP-023
+      saveReceivingDraftSnapshot(_currentUser.userId, {
+        ...currentSnap,
+        supplierId: "",
+        supplierRef: "",
+        draftStatus: "COMMITTED",
+      });
+    } else {
+      clearReceivingDraftSnapshot(_currentUser.userId);
+    }
     setInvoiceResetVersion((v) => v + 1);
     setStatus({
-      tone: attempt?.result?.duplicate ? "warning" : "success",
-      text: attempt?.result?.duplicate
-        ? `Penerimaan ${committedKey} sudah tercatat sebelumnya; hasil lama dikembalikan tanpa mutasi tambahan.`
-        : `Penerimaan ${committedKey} tersimpan. Saldo produk telah dimuat ulang dari backend.`,
+      tone: attempt?.result?.duplicate || hasInvoiceMeta ? "warning" : "success",
+      text:
+        (attempt?.result?.duplicate
+          ? `Penerimaan ${committedKey} sudah tercatat sebelumnya; hasil lama dikembalikan tanpa mutasi tambahan.`
+          : `Penerimaan ${committedKey} tersimpan. Saldo produk telah dimuat ulang dari backend.`) +
+        (hasInvoiceMeta
+          ? " Metadata faktur kandidat tetap disimpan lokal (belum dikirim ke backend draft)."
+          : ""),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [committedKey]);
@@ -859,8 +900,8 @@ export function ReceivingPage({
           key={`${_currentUser.userId}:${invoiceResetVersion}`}
           userId={_currentUser.userId}
           role={_currentUser.role}
-          supplierId={supplierId}
-          supplierRef={supplierRef}
+          supplierId={isSameOwner ? supplierId : ""}
+          supplierRef={isSameOwner ? supplierRef : ""}
           editVersion={parentEditVersion}
         />
       )}
