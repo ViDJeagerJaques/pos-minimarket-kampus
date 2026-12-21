@@ -76,16 +76,38 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
   const [opnameMessage, setOpnameMessage] = useState("");
   const [opnameBusy, setOpnameBusy] = useState(false);
   const [opnameStaleConflict, setOpnameStaleConflict] = useState(false);
+  const [opnameRefreshFailed, setOpnameRefreshFailed] = useState(false);
+  const [opnameSessionRefreshed, setOpnameSessionRefreshed] = useState(false);
   const [opnameConfirmApply, setOpnameConfirmApply] = useState(false);
   const [opnameStaleReconfirmed, setOpnameStaleReconfirmed] = useState(false);
+
+  // Refs untuk isolasi respons batch terbaru (temuan #5) & idempotency key retry (temuan #4)
+  const selectedRef = useRef<number | null>(null);
+  selectedRef.current = selected ? Number(selected) : null;
+  const batchLoadSeqRef = useRef(0);
+  const pendingBatchAttemptRef = useRef<{ signature: string; key: string } | null>(null);
+  const pendingOpenOpnameRef = useRef<{ signature: string; key: string } | null>(null);
+  const pendingApplyOpnameRef = useRef<{ sessionId: number; key: string } | null>(null);
 
   const hasCandidateControls = Boolean(
     dataSource.recordBatch || dataSource.listBatches || dataSource.openOpnameSession,
   );
+  const hasActiveOpnameSession =
+    opnameSession !== null &&
+    (opnameSession.status === "DRAFT" ||
+      opnameSession.status === "SUBMITTED" ||
+      opnameSession.status === "APPROVED");
 
   async function refreshBatches() {
     if (!dataSource.listBatches) return;
-    const rows = await dataSource.listBatches(product ? { productId: product.productId } : undefined);
+    const requestedProductId = product ? product.productId : null;
+    const seq = ++batchLoadSeqRef.current;
+    const rows = await dataSource.listBatches(
+      requestedProductId !== null ? { productId: requestedProductId } : undefined,
+    );
+    if (seq !== batchLoadSeqRef.current || selectedRef.current !== requestedProductId) {
+      return;
+    }
     setBatches(rows);
   }
 
@@ -104,29 +126,54 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
       setBatchMessage("Tanggal kedaluwarsa harus berformat YYYY-MM-DD.");
       return;
     }
+    const payload = {
+      productId: product.productId,
+      hasBatch: batchHasBatch,
+      lotCode: batchHasBatch ? batchLotCode.trim() : null,
+      expiryDate: batchExpiryDate.trim() || null,
+      quantity: Number(qtyRaw),
+      note: batchNote.trim() || null,
+    };
+    const signature = JSON.stringify(payload);
+    if (pendingBatchAttemptRef.current?.signature !== signature) {
+      pendingBatchAttemptRef.current = { signature, key: `batch_${crypto.randomUUID()}` };
+    }
+    const batchKey = pendingBatchAttemptRef.current.key;
     setBatchBusy(true);
     setBatchMessage("");
     try {
-      const saved = await dataSource.recordBatch({
-        batchKey: `batch_${crypto.randomUUID()}`,
-        productId: product.productId,
-        hasBatch: batchHasBatch,
-        lotCode: batchHasBatch ? batchLotCode.trim() : null,
-        expiryDate: batchExpiryDate.trim() || null,
-        quantity: Number(qtyRaw),
-        note: batchNote.trim() || null,
-      });
-      setBatchMessage(
-        `Batch tersimpan (#${saved.id}, kebijakan alokasi: ${saved.allocationPolicy}). Saldo ledger tidak diubah.`,
-      );
+      const saved = await dataSource.recordBatch({ batchKey, ...payload });
+      pendingBatchAttemptRef.current = null;
       setBatchLotCode("");
       setBatchExpiryDate("");
       setBatchQty("");
       setBatchNote("");
-      await refreshBatches();
+      const baseMsg = `Batch tersimpan (#${saved.id}, kebijakan alokasi: ${saved.allocationPolicy}). Saldo ledger tidak diubah.`;
+      try {
+        await refreshBatches();
+        setBatchMessage(baseMsg);
+      } catch (refreshError) {
+        if (refreshError instanceof ApiError && refreshError.isSessionExpired) {
+          onSessionExpired();
+        } else {
+          setBatchMessage(
+            `${baseMsg} Namun gagal memuat ulang daftar batch; klik Muat Batch untuk menyegarkan.`,
+          );
+        }
+      }
     } catch (error) {
-      if (error instanceof ApiError && error.isSessionExpired) onSessionExpired();
-      else setBatchMessage(error instanceof ApiError ? error.message : "Gagal mencatat batch.");
+      if (error instanceof ApiError && error.isSessionExpired) {
+        onSessionExpired();
+      } else if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+        pendingBatchAttemptRef.current = null;
+        setBatchMessage(error.message);
+      } else {
+        setBatchMessage(
+          error instanceof ApiError
+            ? `${error.message} Hasil belum pasti; klik Simpan Batch lagi untuk mengulang dengan kunci yang sama.`
+            : "Hasil belum pasti; klik Simpan Batch lagi untuk mengulang dengan kunci yang sama.",
+        );
+      }
     } finally {
       setBatchBusy(false);
     }
@@ -134,23 +181,42 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
 
   async function handleOpenOpname() {
     if (!dataSource.openOpnameSession || !product || opnameBusy) return;
+    const payload = {
+      productIds: [product.productId],
+      note: opnameNote.trim() || null,
+    };
+    const signature = JSON.stringify(payload);
+    if (pendingOpenOpnameRef.current?.signature !== signature) {
+      pendingOpenOpnameRef.current = { signature, key: `opname_${crypto.randomUUID()}` };
+    }
+    const sessionKey = pendingOpenOpnameRef.current.key;
     setOpnameBusy(true);
     setOpnameMessage("");
     setOpnameStaleConflict(false);
+    setOpnameRefreshFailed(false);
+    setOpnameSessionRefreshed(false);
     setOpnameStaleReconfirmed(false);
     try {
-      const session = await dataSource.openOpnameSession({
-        sessionKey: `opname_${crypto.randomUUID()}`,
-        productIds: [product.productId],
-        note: opnameNote.trim() || null,
-      });
+      const session = await dataSource.openOpnameSession({ sessionKey, ...payload });
+      pendingOpenOpnameRef.current = null;
+      pendingApplyOpnameRef.current = null;
       setOpnameSession(session);
       setOpnameMessage(
         `Sesi ${session.sessionNo} dibuka (DRAFT). Snapshot saldo & watermark tersimpan; ledger belum berubah.`,
       );
     } catch (error) {
-      if (error instanceof ApiError && error.isSessionExpired) onSessionExpired();
-      else setOpnameMessage(error instanceof ApiError ? error.message : "Gagal membuka sesi opname.");
+      if (error instanceof ApiError && error.isSessionExpired) {
+        onSessionExpired();
+      } else if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+        pendingOpenOpnameRef.current = null;
+        setOpnameMessage(error.message);
+      } else {
+        setOpnameMessage(
+          error instanceof ApiError
+            ? `${error.message} Hasil belum pasti; klik Buka Sesi Opname lagi untuk mengulang dengan kunci yang sama.`
+            : "Hasil belum pasti; klik Buka Sesi Opname lagi untuk mengulang dengan kunci yang sama.",
+        );
+      }
     } finally {
       setOpnameBusy(false);
     }
@@ -168,14 +234,17 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
     setOpnameBusy(true);
     setOpnameMessage("");
     try {
+      const sessionItem = opnameSession.items[0];
       const updated = await dataSource.recordOpnameCount({
         sessionId: opnameSession.id,
-        productId: opnameSession.items[0].productId,
+        productId: sessionItem.productId,
         countedOnHand: Number(rawQty),
         reason: opnameCountReason.trim() || null,
       });
       setOpnameSession(updated);
-      setOpnameMessage("Hasil hitung fisik tersimpan di draft. Ledger stok belum berubah.");
+      setOpnameMessage(
+        `Hasil hitung fisik untuk ${sessionItem.sku} — ${sessionItem.name} tersimpan di draft. Ledger stok belum berubah.`,
+      );
     } catch (error) {
       if (error instanceof ApiError && error.isSessionExpired) onSessionExpired();
       else setOpnameMessage(error instanceof ApiError ? error.message : "Gagal mencatat hitung fisik.");
@@ -200,6 +269,38 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
     }
   }
 
+  async function handleReviewStaleSession() {
+    if (!opnameSession || opnameBusy) return;
+    setOpnameBusy(true);
+    try {
+      await load();
+      let latestSession = opnameSession;
+      if (dataSource.getOpnameSession) {
+        latestSession = await dataSource.getOpnameSession(opnameSession.id);
+        setOpnameSession(latestSession);
+      }
+      setOpnameRefreshFailed(false);
+      setOpnameSessionRefreshed(true);
+      setOpnameStaleReconfirmed(false);
+      setOpnameMessage(
+        `Saldo terbaru dan status sesi ${latestSession.sessionNo} (${latestSession.status}) berhasil dimuat ulang. Tinjau ulang sebelum melanjutkan atau batalkan sesi bila snapshot sudah basi.`,
+      );
+    } catch (error) {
+      if (error instanceof ApiError && error.isSessionExpired) {
+        onSessionExpired();
+      } else {
+        setOpnameRefreshFailed(true);
+        setOpnameSessionRefreshed(false);
+        setOpnameStaleReconfirmed(false);
+        setOpnameMessage(
+          "Gagal memuat ulang saldo terbaru atau sesi opname. Konfirmasi ulang tetap dinonaktifkan sampai refresh berhasil.",
+        );
+      }
+    } finally {
+      setOpnameBusy(false);
+    }
+  }
+
   async function handleApproveOpname() {
     if (!dataSource.approveOpnameSession || !opnameSession || opnameBusy) return;
     setOpnameBusy(true);
@@ -208,6 +309,8 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
       const updated = await dataSource.approveOpnameSession(opnameSession.id);
       setOpnameSession(updated);
       setOpnameStaleConflict(false);
+      setOpnameRefreshFailed(false);
+      setOpnameSessionRefreshed(false);
       setOpnameStaleReconfirmed(false);
       setOpnameMessage("Sesi opname disetujui (APPROVED). Siap diterapkan setelah konfirmasi akhir.");
     } catch (error) {
@@ -215,14 +318,19 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
         onSessionExpired();
       } else if (error instanceof ApiError && error.status === 409) {
         setOpnameStaleConflict(true);
+        setOpnameSessionRefreshed(false);
         setOpnameStaleReconfirmed(false);
-        setOpnameMessage(
-          `Selisih stale terdeteksi: ${error.message} Periksa ulang saldo terbaru dan konfirmasi ulang sebelum melanjutkan.`,
-        );
         try {
           await load();
+          setOpnameRefreshFailed(false);
+          setOpnameMessage(
+            `Selisih stale terdeteksi: ${error.message} Saldo terbaru dimuat ulang; tinjau ulang sesi atau batalkan dan buat sesi opname baru.`,
+          );
         } catch {
-          // pertahankan pesan konflik utama
+          setOpnameRefreshFailed(true);
+          setOpnameMessage(
+            `Selisih stale terdeteksi: ${error.message} Gagal memuat ulang saldo terbaru; konfirmasi ulang tetap dinonaktifkan.`,
+          );
         }
       } else {
         setOpnameMessage(error instanceof ApiError ? error.message : "Gagal menyetujui sesi opname.");
@@ -234,21 +342,34 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
 
   async function handleApplyOpname() {
     if (!dataSource.applyOpnameSession || !opnameSession || opnameBusy) return;
-    if (opnameStaleConflict && !opnameStaleReconfirmed) {
+    if (
+      opnameStaleConflict &&
+      (opnameRefreshFailed || !opnameSessionRefreshed || !opnameStaleReconfirmed)
+    ) {
       setOpnameMessage(
-        "Selisih stale harus ditinjau dan dikonfirmasi ulang sebelum menerapkan koreksi opname.",
+        "Selisih stale harus dimuat ulang (saldo & sesi) dan dikonfirmasi ulang sebelum menerapkan koreksi opname.",
       );
       return;
     }
+    if (pendingApplyOpnameRef.current?.sessionId !== opnameSession.id) {
+      pendingApplyOpnameRef.current = {
+        sessionId: opnameSession.id,
+        key: `apply_${crypto.randomUUID()}`,
+      };
+    }
+    const applyKey = pendingApplyOpnameRef.current.key;
     setOpnameBusy(true);
     setOpnameMessage("");
     try {
       const result = await dataSource.applyOpnameSession({
         sessionId: opnameSession.id,
-        applyKey: `apply_${crypto.randomUUID()}`,
+        applyKey,
       });
+      pendingApplyOpnameRef.current = null;
       setOpnameSession(result.session);
       setOpnameStaleConflict(false);
+      setOpnameRefreshFailed(false);
+      setOpnameSessionRefreshed(false);
       setOpnameStaleReconfirmed(false);
       setOpnameMessage(
         `Sesi ${result.session.sessionNo} diterapkan ke ledger (${result.appliedMovements.length} penyesuaian).`,
@@ -262,18 +383,31 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
       if (error instanceof ApiError && error.isSessionExpired) {
         onSessionExpired();
       } else if (error instanceof ApiError && error.status === 409) {
+        pendingApplyOpnameRef.current = null;
         setOpnameStaleConflict(true);
+        setOpnameSessionRefreshed(false);
         setOpnameStaleReconfirmed(false);
-        setOpnameMessage(
-          `Selisih stale terdeteksi: ${error.message} Koreksi ditahan; muat ulang saldo dan konfirmasi ulang sebelum mencoba lagi.`,
-        );
         try {
           await load();
+          setOpnameRefreshFailed(false);
+          setOpnameMessage(
+            `Selisih stale terdeteksi: ${error.message} Saldo terbaru dimuat ulang; muat ulang sesi & konfirmasi ulang atau batalkan dan buka sesi baru.`,
+          );
         } catch {
-          // pertahankan pesan konflik utama
+          setOpnameRefreshFailed(true);
+          setOpnameMessage(
+            `Selisih stale terdeteksi: ${error.message} Gagal memuat ulang saldo terbaru; konfirmasi ulang tetap dinonaktifkan.`,
+          );
         }
+      } else if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+        pendingApplyOpnameRef.current = null;
+        setOpnameMessage(error.message);
       } else {
-        setOpnameMessage(error instanceof ApiError ? error.message : "Gagal menerapkan sesi opname.");
+        setOpnameMessage(
+          error instanceof ApiError
+            ? `${error.message} Hasil belum pasti; ulangi penerapan untuk memakai kunci yang sama.`
+            : "Hasil belum pasti; ulangi penerapan untuk memakai kunci yang sama.",
+        );
       }
     } finally {
       setOpnameBusy(false);
@@ -293,8 +427,11 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
         sessionId: opnameSession.id,
         reason: opnameCancelReason.trim(),
       });
+      pendingApplyOpnameRef.current = null;
       setOpnameSession(updated);
       setOpnameStaleConflict(false);
+      setOpnameRefreshFailed(false);
+      setOpnameSessionRefreshed(false);
       setOpnameStaleReconfirmed(false);
       setOpnameMessage("Sesi opname dibatalkan (CANCELLED). Saldo ledger tidak berubah.");
     } catch (error) {
@@ -518,7 +655,7 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
                   id="adjust-product"
                   className="input"
                   value={selected}
-                  disabled={busy || !!pending}
+                  disabled={busy || !!pending || hasActiveOpnameSession}
                   onChange={(e) => setSelected(e.target.value)}
                 >
                   <option value="">Pilih produk…</option>
@@ -846,15 +983,26 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
               {opnameStaleConflict && (
                 <div role="alert" className="field-error" style={{ padding: "10px", border: "1px solid var(--color-danger)", borderRadius: "6px" }}>
                   <p style={{ margin: "0 0 8px" }}>
-                    <strong>Peringatan selisih stale:</strong> Saldo/watermark ledger berubah selama penghitungan. Koreksi opname ditahan sampai ditinjau ulang dan dikonfirmasi.
+                    <strong>Peringatan selisih stale:</strong> Saldo/watermark ledger berubah selama penghitungan. Koreksi opname ditahan sampai saldo terbaru &amp; sesi dimuat ulang serta dikonfirmasi.
                   </p>
+                  <div style={{ marginBottom: "8px" }}>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={opnameBusy}
+                      onClick={() => void handleReviewStaleSession()}
+                    >
+                      Muat Ulang &amp; Tinjau Sesi
+                    </Button>
+                  </div>
                   <label style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "13px" }}>
                     <input
                       type="checkbox"
                       checked={opnameStaleReconfirmed}
+                      disabled={opnameRefreshFailed || !opnameSessionRefreshed}
                       onChange={(e) => setOpnameStaleReconfirmed(e.target.checked)}
                     />
-                    Saya sudah meninjau saldo terbaru dan mengonfirmasi ulang sesi opname ini
+                    Saya sudah memuat ulang &amp; meninjau saldo terbaru serta mengonfirmasi ulang sesi opname ini
                   </label>
                 </div>
               )}
@@ -862,7 +1010,7 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
               {opnameSession && opnameSession.items[0] && (
                 <div style={{ display: "flex", flexDirection: "column", gap: "8px", padding: "12px", background: "var(--color-bg)", borderRadius: "6px" }}>
                   <p style={{ margin: 0, fontSize: "13px" }}>
-                    Sesi: <code>{opnameSession.sessionNo}</code> · Status: <strong>{opnameSession.status}</strong> · Snapshot: <strong>{opnameSession.items[0].snapshotOnHand}</strong> (watermark #{opnameSession.items[0].snapshotWatermarkId}) · Hitung fisik: <strong>{opnameSession.items[0].countedOnHand ?? "—"}</strong> · Selisih: <strong>{opnameSession.items[0].varianceDelta ?? "—"}</strong>
+                    Sesi: <code>{opnameSession.sessionNo}</code> · Produk Sesi: <strong>{opnameSession.items[0].sku} — {opnameSession.items[0].name}</strong> · Status: <strong>{opnameSession.status}</strong> · Snapshot: <strong>{opnameSession.items[0].snapshotOnHand}</strong> (watermark #{opnameSession.items[0].snapshotWatermarkId}) · Hitung fisik: <strong>{opnameSession.items[0].countedOnHand ?? "—"}</strong> · Selisih: <strong>{opnameSession.items[0].varianceDelta ?? "—"}</strong>
                   </p>
 
                   {opnameSession.status === "DRAFT" && (
@@ -912,7 +1060,13 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
                       <Button
                         type="button"
                         variant="primary"
-                        disabled={opnameBusy || (opnameStaleConflict && !opnameStaleReconfirmed)}
+                        disabled={
+                          opnameBusy ||
+                          (opnameStaleConflict &&
+                            (opnameRefreshFailed ||
+                              !opnameSessionRefreshed ||
+                              !opnameStaleReconfirmed))
+                        }
                         onClick={() => setOpnameConfirmApply(true)}
                       >
                         Terapkan ke Ledger
@@ -952,7 +1106,7 @@ export function StockAdjustmentPage({ dataSource, currentUser, onSessionExpired 
       {opnameConfirmApply && opnameSession && opnameSession.items[0] && (
         <ConfirmDialog
           title="Konfirmasi terapkan stock opname"
-          message={`Sesi ${opnameSession.sessionNo}: saldo snapshot ${opnameSession.items[0].snapshotOnHand} menjadi ${opnameSession.items[0].countedOnHand ?? "—"} (selisih ${opnameSession.items[0].varianceDelta ?? 0}). Lanjutkan?`}
+          message={`Sesi ${opnameSession.sessionNo} (${opnameSession.items[0].sku} — ${opnameSession.items[0].name}): saldo snapshot ${opnameSession.items[0].snapshotOnHand} menjadi ${opnameSession.items[0].countedOnHand ?? "—"} (selisih ${opnameSession.items[0].varianceDelta ?? 0}). Lanjutkan?`}
           confirmLabel="Ya, terapkan ke ledger"
           cancelLabel="Batal"
           onCancel={() => setOpnameConfirmApply(false)}

@@ -12,7 +12,7 @@ import { createCheckoutService } from "../checkout/service.ts";
 import { createPrintService } from "../print/service.ts";
 import { createReportService } from "../reports/service.ts";
 import { createExcelSync } from "../reports/excelSync.ts";
-import { createAdjustmentService } from "../inventory/adjustments.ts";
+import { createAdjustmentService, createInventoryCandidateService } from "../inventory/adjustments.ts";
 import { createReceivingService } from "../receiving/service.ts";
 import { createHash } from "node:crypto";
 import { createDemoConfigManager, databaseBinding, readDemoConfig } from "../sync/sheetsDemoConfig.ts";
@@ -198,6 +198,12 @@ async function main(argv: string[]): Promise<number> {
       } catch {
       }
     }
+    const isOperational =
+      process.env.POS_DB_PROFILE === "operational" || process.env.NODE_ENV === "production";
+    const inventoryCandidate =
+      isOperational && process.env.POS_BIZ_11_APPROVED !== "1"
+        ? undefined
+        : createInventoryCandidateService(db);
     const running = await startHttpServer({
       backupDbPath: options.dbPath,
       auth,
@@ -210,6 +216,7 @@ async function main(argv: string[]): Promise<number> {
       excelSync: createExcelSync(reports, excelConfigPath, undefined, excelDbBinding),
       receiving,
       adjustments: createAdjustmentService(db),
+      inventoryCandidate,
       print,
       sheetsSync,
       sheetsConfig,

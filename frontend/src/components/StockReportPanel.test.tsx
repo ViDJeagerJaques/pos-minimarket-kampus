@@ -289,12 +289,14 @@ describe("V2-WP-026: peringatan kedaluwarsa (NEG-02), batch, dan opname stale gu
     };
     const getStockReport = vi.fn(async () => REPORT);
     const openOpnameSession = vi.fn(async () => baseSession);
+    const getOpnameSession = vi.fn(async () => baseSession);
     const applyOpnameSession = vi.fn(async () => {
       throw new ApiError(409, "CONFLICT", "Watermark ledger berubah.");
     });
     const source = {
       ...makeSource(getStockReport),
       openOpnameSession,
+      getOpnameSession,
       applyOpnameSession,
     } as unknown as PosDataSource;
 
@@ -311,15 +313,66 @@ describe("V2-WP-026: peringatan kedaluwarsa (NEG-02), batch, dan opname stale gu
     await user.selectOptions(select, "1");
     await user.click(screen.getByRole("button", { name: "Buka Sesi Opname" }));
 
+    // Produk halaman dikunci saat sesi opname aktif (temuan #7)
+    await waitFor(() => expect((screen.getByLabelText("Produk") as HTMLSelectElement).disabled).toBe(true));
+
     const applyBtn = await screen.findByRole("button", { name: "Terapkan ke Ledger" });
     await user.click(applyBtn);
     await user.click(await screen.findByRole("button", { name: "Ya, terapkan ke ledger" }));
 
     expect((await screen.findByRole("alert")).textContent).toContain("Peringatan selisih stale");
     expect((screen.getByRole("button", { name: "Terapkan ke Ledger" }) as HTMLButtonElement).disabled).toBe(true);
+    const reconfirmCheckbox = screen.getByLabelText(/Saya sudah memuat ulang/) as HTMLInputElement;
+    // Checkbox nonaktif sampai operator memuat ulang & meninjau sesi (temuan #3 & #8)
+    expect(reconfirmCheckbox.disabled).toBe(true);
     expect(getStockReport).toHaveBeenCalledTimes(2);
 
-    await user.click(screen.getByLabelText(/Saya sudah meninjau saldo terbaru/));
+    await user.click(screen.getByRole("button", { name: "Muat Ulang & Tinjau Sesi" }));
+    await waitFor(() => expect(getOpnameSession).toHaveBeenCalledWith(7));
+    await waitFor(() => expect(reconfirmCheckbox.disabled).toBe(false));
+    await user.click(reconfirmCheckbox);
     expect((screen.getByRole("button", { name: "Terapkan ke Ledger" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("CodeRabbit #6: kegagalan refreshBatches tidak menimpa konfirmasi batch tersimpan", async () => {
+    const recordBatch = vi.fn(async (input) => ({
+      id: 42,
+      ...input,
+      lotCode: input.lotCode ?? null,
+      expiryDate: input.expiryDate ?? null,
+      receiptId: null,
+      allocationPolicy: "UNDECIDED_PENDING_BIZ11" as const,
+      note: input.note ?? null,
+      actorId: 1,
+      createdAtMs: 1,
+      duplicate: false,
+    }));
+    const listBatches = vi.fn(async () => {
+      throw new ApiError(500, "INTERNAL_ERROR", "Gagal muat daftar");
+    });
+    const source = {
+      ...makeSource(vi.fn(async () => REPORT)),
+      recordBatch,
+      listBatches,
+    } as unknown as PosDataSource;
+
+    render(
+      <StockAdjustmentPage
+        dataSource={source}
+        currentUser={adminUser}
+        onSessionExpired={vi.fn()}
+      />,
+    );
+    const user = userEvent.setup();
+    const select = await screen.findByLabelText("Produk");
+    await waitFor(() => expect((select as HTMLSelectElement).options.length).toBeGreaterThan(1));
+    await user.selectOptions(select, "1");
+    await user.type(screen.getByLabelText("Kode Lot / Batch"), "LOT-REFRESH-FAIL");
+    await user.type(screen.getByLabelText("Jumlah Batch"), "3");
+    await user.click(screen.getByRole("button", { name: "Simpan Batch" }));
+
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("Batch tersimpan (#42");
+    expect(status.textContent).toContain("gagal memuat ulang daftar batch");
   });
 });

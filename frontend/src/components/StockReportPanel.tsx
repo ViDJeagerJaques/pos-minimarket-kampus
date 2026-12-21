@@ -69,7 +69,13 @@ export function StockReportPanel({ dataSource, onSessionExpired }: StockReportPa
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   // State pemantauan kedaluwarsa batch read-only (kandidat V2-WP-026)
-  const [expiryAsOf, setExpiryAsOf] = useState(() => new Date().toISOString().slice(0, 10));
+  const [expiryAsOf, setExpiryAsOf] = useState(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  });
   const [expiryWithinDays, setExpiryWithinDays] = useState("30");
   const [includeExpired, setIncludeExpired] = useState(true);
   const [expiringBatches, setExpiringBatches] = useState<ExpiringBatchDto[] | null>(null);
