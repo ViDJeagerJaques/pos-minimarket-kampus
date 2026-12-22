@@ -15,6 +15,7 @@ import type {
   CheckoutStatusResult,
   CommitCheckoutResult,
   ExternalPaymentStatus,
+  MemberPublicSummary,
   PaymentConfirmation,
   PosDataSource,
   PrepareCheckoutResult,
@@ -173,6 +174,103 @@ export function CashierPage({
       candidateMountedRef.current = false;
     };
   }, []);
+
+  // Kandidat V2-WP-031: Lookup member terintegrasi (OBS-15, tanpa tab tambahan, terisolasi dari BarcodeInput)
+  const [memberLookupMode, setMemberLookupMode] = useState<"q" | "code">("q");
+  const [memberLookupInput, setMemberLookupInput] = useState("");
+  const [memberLookupBusy, setMemberLookupBusy] = useState(false);
+  const [memberLookupError, setMemberLookupError] = useState<string | null>(null);
+  const [memberLookupResults, setMemberLookupResults] = useState<MemberPublicSummary[]>([]);
+  const [memberLookupSearched, setMemberLookupSearched] = useState(false);
+  const [selectedMember, setSelectedMember] = useState<MemberPublicSummary | null>(null);
+  const [memberCreditBusy, setMemberCreditBusy] = useState(false);
+  const [memberCreditMessage, setMemberCreditMessage] = useState<string | null>(null);
+  const [memberCreditError, setMemberCreditError] = useState<string | null>(null);
+  const memberLookupSeqRef = useRef(0);
+  const memberSelectSeqRef = useRef(0);
+
+  async function handleLookupMembers(event: FormEvent) {
+    event.preventDefault();
+    if (!dataSource.lookupMembers) return;
+    const trimmed = memberLookupInput.trim();
+    if (!trimmed) {
+      setMemberLookupError("Masukkan kode atau nama member.");
+      return;
+    }
+    const seq = ++memberLookupSeqRef.current;
+    setMemberLookupBusy(true);
+    setMemberLookupError(null);
+    setMemberLookupSearched(true);
+    try {
+      const list = await dataSource.lookupMembers({
+        code: memberLookupMode === "code" ? trimmed : undefined,
+        q: memberLookupMode === "q" ? trimmed : undefined,
+        includeInactive: true,
+      });
+      if (!candidateMountedRef.current || seq !== memberLookupSeqRef.current) return;
+      setMemberLookupResults(list);
+    } catch (error) {
+      if (!candidateMountedRef.current || seq !== memberLookupSeqRef.current) return;
+      if (error instanceof ApiError && error.status === 401) {
+        onSessionExpired();
+        return;
+      }
+      setMemberLookupError(
+        error instanceof Error ? error.message : "Gagal mencari member kandidat.",
+      );
+    } finally {
+      if (candidateMountedRef.current && seq === memberLookupSeqRef.current) {
+        setMemberLookupBusy(false);
+      }
+    }
+  }
+
+  async function handleSelectMemberCandidate(member: MemberPublicSummary) {
+    const seq = ++memberSelectSeqRef.current;
+    setMemberCreditError(null);
+    setMemberCreditMessage(null);
+    // NEG-01: tolak member nonaktif atau belum layak kredit sebelum dipilih untuk transaksi kredit
+    if (!member.active || !member.creditEligible) {
+      setSelectedMember(null);
+      setMemberCreditBusy(false);
+      setMemberCreditError(
+        !member.active
+          ? `Member ${member.memberCode} (${member.fullName}) berstatus NONAKTIF dan tidak boleh dipilih.`
+          : `Member ${member.memberCode} (${member.fullName}) belum memenuhi syarat kredit (menunggu BIZ-12..16).`,
+      );
+      return;
+    }
+    if (dataSource.checkMemberCreditEligibility) {
+      setMemberCreditBusy(true);
+      try {
+        const verified = await dataSource.checkMemberCreditEligibility(member.id);
+        if (!candidateMountedRef.current || seq !== memberSelectSeqRef.current) return;
+        setSelectedMember(verified);
+        setMemberCreditMessage(
+          `Member terpilih (kandidat): ${verified.memberCode} — ${verified.fullName} [${verified.memberGroup}].`,
+        );
+      } catch (error) {
+        if (!candidateMountedRef.current || seq !== memberSelectSeqRef.current) return;
+        if (error instanceof ApiError && error.status === 401) {
+          onSessionExpired();
+          return;
+        }
+        setSelectedMember(null);
+        setMemberCreditError(
+          error instanceof Error ? error.message : "Member tidak memenuhi syarat kredit.",
+        );
+      } finally {
+        if (candidateMountedRef.current && seq === memberSelectSeqRef.current) {
+          setMemberCreditBusy(false);
+        }
+      }
+      return;
+    }
+    setSelectedMember(member);
+    setMemberCreditMessage(
+      `Member terpilih (kandidat): ${member.memberCode} — ${member.fullName} [${member.memberGroup}].`,
+    );
+  }
 
   type StoredSplitAttempt = {
     storageKey: string;
@@ -2419,6 +2517,133 @@ export function CashierPage({
               )}
               {edcMessage && <p role="status" className="status status--info" style={{ margin: 0 }}>{edcMessage}</p>}
             </div>
+          )}
+        </section>
+      )}
+
+      {dataSource.candidateMemberEnabled === true && dataSource.lookupMembers && (
+        <section
+          aria-label="Lookup member kandidat V2-WP-031"
+          style={{
+            marginTop: "16px",
+            padding: "14px",
+            border: "1px solid var(--color-border)",
+            borderRadius: "8px",
+            display: "flex",
+            flexDirection: "column",
+            gap: "10px",
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <h2 style={{ margin: 0, fontSize: "15px" }}>Identifikasi Member (Kandidat V2-WP-031 · Terintegrasi)</h2>
+            <span className="cashier-chip cashier-chip--warning">SEBAGIAN · BIZ-12..16 PENDING</span>
+          </div>
+          <p className="muted" style={{ margin: 0, fontSize: "12.5px" }}>
+            Cari member berdasarkan kode persis (nol awal dipertahankan) atau nama tanpa membuka tab baru. Nama sama dipilih eksplisit.
+          </p>
+          <form
+            onSubmit={(e) => void handleLookupMembers(e)}
+            style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-end" }}
+          >
+            <div>
+              <label className="field-label" htmlFor="cashier-member-mode">Mode</label>
+              <select
+                id="cashier-member-mode"
+                className="input"
+                value={memberLookupMode}
+                onChange={(e) => setMemberLookupMode(e.target.value as "q" | "code")}
+                disabled={memberLookupBusy}
+              >
+                <option value="q">Nama</option>
+                <option value="code">Kode (nol awal)</option>
+              </select>
+            </div>
+            <div style={{ flex: "1 1 200px" }}>
+              <label className="field-label" htmlFor="cashier-member-query">Cari Member</label>
+              <input
+                id="cashier-member-query"
+                className="input"
+                value={memberLookupInput}
+                onChange={(e) => setMemberLookupInput(e.target.value)}
+                placeholder={memberLookupMode === "code" ? "Mis. 00123" : "Mis. Budi"}
+                disabled={memberLookupBusy}
+              />
+            </div>
+            <Button type="submit" variant="secondary" disabled={memberLookupBusy}>
+              {memberLookupBusy ? "Mencari…" : "Cari Member"}
+            </Button>
+          </form>
+
+          {memberLookupError && <p className="field-error" role="alert" style={{ margin: 0 }}>{memberLookupError}</p>}
+          {memberCreditError && <p className="field-error" role="alert" style={{ margin: 0 }}>{memberCreditError}</p>}
+          {memberCreditMessage && (
+            <p className="status status--info" role="status" style={{ margin: 0 }}>
+              {memberCreditMessage}
+            </p>
+          )}
+          {selectedMember && (
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <span className="cashier-chip cashier-chip--success">
+                Dipilih: #{selectedMember.id} · {selectedMember.memberCode} · {selectedMember.fullName} ({selectedMember.memberGroup})
+              </span>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={memberCreditBusy}
+                onClick={() => {
+                  memberSelectSeqRef.current += 1;
+                  setSelectedMember(null);
+                  setMemberCreditMessage(null);
+                  setMemberCreditError(null);
+                  setMemberCreditBusy(false);
+                }}
+              >
+                Lepas Member
+              </Button>
+            </div>
+          )}
+
+          {memberLookupSearched && !memberLookupBusy && memberLookupResults.length === 0 && !memberLookupError && (
+            <p className="muted" style={{ margin: 0 }}>Tidak ada member yang cocok.</p>
+          )}
+
+          {memberLookupResults.length > 0 && (
+            <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: "6px" }}>
+              {memberLookupResults.map((member) => {
+                const blocked = !member.active || !member.creditEligible;
+                return (
+                  <li
+                    key={member.id}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: "8px",
+                      padding: "8px 10px",
+                      border: "1px solid var(--color-border)",
+                      borderRadius: "6px",
+                    }}
+                  >
+                    <div>
+                      <strong>{member.fullName}</strong>{" "}
+                      <span className="muted">(#{member.id} · <code>{member.memberCode}</code> · {member.memberGroup})</span>{" "}
+                      {!member.active && <span className="cashier-chip cashier-chip--warning">Nonaktif</span>}
+                      {member.active && !member.creditEligible && (
+                        <span className="cashier-chip cashier-chip--neutral">Belum layak kredit</span>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={blocked || memberCreditBusy}
+                      onClick={() => void handleSelectMemberCandidate(member)}
+                    >
+                      {blocked ? "Tidak layak" : "Pilih Member"}
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </section>
       )}

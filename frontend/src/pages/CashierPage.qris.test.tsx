@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -505,5 +505,92 @@ describe("V2-WP-028 NEG-02: blokir commit split QRIS & validasi EDC saat status 
         externalStatus: "SUCCEEDED",
       }),
     );
+  });
+
+  it("V2-WP-031 OBS-15, NEG-01, NEG-02: lookup member terintegrasi, leading zero, nama kembar, tolak nonaktif, tidak menimpa scan barcode", async () => {
+    const members = [
+      {
+        id: 1,
+        memberCode: "00123",
+        fullName: "Budi Santoso",
+        memberGroup: "DOSEN" as const,
+        active: true,
+        creditEligible: true,
+        createdAtMs: 1_700_000_000_000,
+        updatedAtMs: 1_700_000_000_000,
+      },
+      {
+        id: 2,
+        memberCode: "00456",
+        fullName: "Budi Santoso",
+        memberGroup: "KARYAWAN" as const,
+        active: false,
+        creditEligible: true,
+        createdAtMs: 1_700_000_000_000,
+        updatedAtMs: 1_700_000_000_000,
+      },
+    ];
+    const lookupMembers = vi.fn().mockResolvedValue(members);
+    const checkMemberCreditEligibility = vi.fn().mockResolvedValue(members[0]);
+    const lookupProductByBarcode = vi.fn().mockResolvedValue(null);
+
+    // Fail-closed: saat candidateMemberEnabled tidak true, panel member tidak tampil
+    render(
+      <Harness
+        source={{
+          ...buildSource(),
+          lookupMembers,
+          checkMemberCreditEligibility,
+        }}
+      />,
+    );
+    await screen.findByPlaceholderText(/Arahkan scanner/);
+    expect(screen.queryByLabelText("Lookup member kandidat V2-WP-031")).toBeNull();
+    cleanup();
+
+    const ds = {
+      ...buildSource(),
+      candidateMemberEnabled: true,
+      lookupMembers,
+      checkMemberCreditEligibility,
+      lookupProductByBarcode,
+    };
+    const user = userEvent.setup();
+    render(<Harness source={ds} />);
+
+    await screen.findByPlaceholderText(/Arahkan scanner/);
+
+    // NEG-02: ketik di input barcode lalu cari member -> input barcode tetap utuh tidak tertimpa
+    const barcodeInput = screen.getByPlaceholderText(/Arahkan scanner/) as HTMLInputElement;
+    await user.type(barcodeInput, "899000111");
+    expect(barcodeInput.value).toBe("899000111");
+
+    await user.selectOptions(screen.getByLabelText("Mode"), "code");
+    await user.type(screen.getByLabelText("Cari Member"), "00123");
+    await user.click(screen.getByRole("button", { name: "Cari Member" }));
+
+    await waitFor(() =>
+      expect(lookupMembers).toHaveBeenCalledWith({
+        code: "00123",
+        q: undefined,
+        includeInactive: true,
+      }),
+    );
+    expect(barcodeInput.value).toBe("899000111");
+    expect(lookupProductByBarcode).not.toHaveBeenCalled();
+
+    // OBS-15: dua nama kembar tampil terbedakan oleh #id & memberCode, tanpa auto-select
+    expect(screen.getByText(/#1 ·/)).toBeTruthy();
+    expect(screen.getByText(/#2 ·/)).toBeTruthy();
+    expect(screen.queryByText(/Dipilih:/)).toBeNull();
+
+    // NEG-01: member nonaktif (#2) tombolnya disabled ("Tidak layak")
+    const blockedBtn = screen.getByRole("button", { name: "Tidak layak" }) as HTMLButtonElement;
+    expect(blockedBtn.disabled).toBe(true);
+
+    // Member aktif & layak (#1) dapat dipilih via checkMemberCreditEligibility
+    await user.click(screen.getByRole("button", { name: "Pilih Member" }));
+    await waitFor(() => expect(checkMemberCreditEligibility).toHaveBeenCalledWith(1));
+    expect(await screen.findByText(/Dipilih: #1 · 00123 · Budi Santoso/)).toBeTruthy();
   });
 });

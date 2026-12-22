@@ -1,6 +1,14 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ApiError } from "../api/errors";
-import type { AccountSummary, PosDataSource, Role, SessionUser } from "../api/types";
+import type {
+  AccountSummary,
+  MemberGroupCode,
+  MemberPublicSummary,
+  MemberStatusReasonCode,
+  PosDataSource,
+  Role,
+  SessionUser,
+} from "../api/types";
 import {
   IconCheckCircle,
   IconEye,
@@ -24,7 +32,28 @@ interface AccountsPageProps {
   selfServiceOnly?: boolean;
 }
 
-type AccountTab = "users" | "security";
+type AccountTab = "users" | "security" | "members";
+
+const MEMBER_GROUP_LABELS: Record<MemberGroupCode, string> = {
+  DOSEN: "Dosen (kandidat)",
+  KARYAWAN: "Karyawan (kandidat)",
+  UMUM_PENDING_BIZ12: "Umum (menunggu BIZ-12)",
+};
+
+const MEMBER_REASON_OPTIONS: Array<{ value: MemberStatusReasonCode; label: string }> = [
+  { value: "ADMIN_DEACTIVATED", label: "Dinonaktifkan Admin" },
+  { value: "RESIGNED", label: "Mengundurkan Diri" },
+  { value: "GRADUATED", label: "Lulus" },
+  { value: "POLICY_REVIEW", label: "Review Kebijakan" },
+  { value: "DATA_CORRECTION", label: "Koreksi Data" },
+  { value: "OTHER", label: "Lainnya" },
+];
+
+function makeMemberDraftKey(): string {
+  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? `mem-${crypto.randomUUID()}`
+    : `mem-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+}
 
 type CreateConfirmation = {
   kind: "create";
@@ -127,6 +156,146 @@ export function AccountsPage({
   const usernameId = useId();
   const passwordId = useId();
   const formErrorId = useId();
+
+  // Kandidat V2-WP-031: Master member (ADMIN saja; fail-closed wajib candidateMemberEnabled === true; PII tidak di localStorage)
+  const canManageMembers =
+    canManageAccounts &&
+    dataSource.candidateMemberEnabled === true &&
+    Boolean(dataSource.createMember || dataSource.lookupMembers);
+  const [memberSearch, setMemberSearch] = useState("");
+  const [memberSearchMode, setMemberSearchMode] = useState<"q" | "code">("q");
+  const [members, setMembers] = useState<MemberPublicSummary[]>([]);
+  const [membersLoading, setMembersLoading] = useState(false);
+  const [membersSearched, setMembersSearched] = useState(false);
+  const [membersError, setMembersError] = useState<string | null>(null);
+  const [memberCodeInput, setMemberCodeInput] = useState("");
+  const [memberIdentityNoInput, setMemberIdentityNoInput] = useState("");
+  const [memberFullNameInput, setMemberFullNameInput] = useState("");
+  const [memberGroupInput, setMemberGroupInput] = useState<MemberGroupCode>("DOSEN");
+  const [memberPhoneInput, setMemberPhoneInput] = useState("");
+  const [memberNoteInput, setMemberNoteInput] = useState("");
+  const [memberCreditEligibleInput, setMemberCreditEligibleInput] = useState(true);
+  const [memberCreating, setMemberCreating] = useState(false);
+  const [memberFormError, setMemberFormError] = useState<string | null>(null);
+  const [memberStatusBusyId, setMemberStatusBusyId] = useState<number | null>(null);
+  const [memberReasonCode, setMemberReasonCode] =
+    useState<MemberStatusReasonCode>("ADMIN_DEACTIVATED");
+  const memberDraftKeyRef = useRef<string>(makeMemberDraftKey());
+  const memberCreateLockRef = useRef(false);
+
+  async function handleSearchMembers(event?: FormEvent) {
+    event?.preventDefault();
+    if (!dataSource.lookupMembers) return;
+    const trimmed = memberSearch.trim();
+    if (!trimmed) {
+      setMembersError("Masukkan kode atau nama member untuk mencari.");
+      return;
+    }
+    setMembersLoading(true);
+    setMembersError(null);
+    setMembersSearched(true);
+    try {
+      const list = await dataSource.lookupMembers({
+        code: memberSearchMode === "code" ? trimmed : undefined,
+        q: memberSearchMode === "q" ? trimmed : undefined,
+        includeInactive: true,
+      });
+      setMembers(list);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        onSessionExpired();
+        return;
+      }
+      setMembersError(
+        error instanceof Error ? error.message : "Gagal memuat data member kandidat.",
+      );
+    } finally {
+      setMembersLoading(false);
+    }
+  }
+
+  async function handleCreateMember(event: FormEvent) {
+    event.preventDefault();
+    if (!dataSource.createMember || memberCreateLockRef.current) return;
+    const code = memberCodeInput.trim();
+    const fullName = memberFullNameInput.trim();
+    if (!code) {
+      setMemberFormError("Kode member wajib diisi (nol awal dipertahankan).");
+      return;
+    }
+    if (!fullName) {
+      setMemberFormError("Nama lengkap member wajib diisi.");
+      return;
+    }
+    memberCreateLockRef.current = true;
+    setMemberCreating(true);
+    setMemberFormError(null);
+    try {
+      const created = await dataSource.createMember({
+        memberKey: memberDraftKeyRef.current,
+        memberCode: code,
+        identityNo: memberIdentityNoInput.trim() || null,
+        fullName,
+        memberGroup: memberGroupInput,
+        active: true,
+        creditEligible: memberCreditEligibleInput,
+        phone: memberPhoneInput.trim() || null,
+        note: memberNoteInput.trim() || null,
+      });
+      memberDraftKeyRef.current = makeMemberDraftKey();
+      setMemberCodeInput("");
+      setMemberIdentityNoInput("");
+      setMemberFullNameInput("");
+      setMemberPhoneInput("");
+      setMemberNoteInput("");
+      setMembers((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
+      setMembersSearched(true);
+      setStatus({
+        tone: "success",
+        text: `Member kandidat ${created.memberCode} (${created.fullName}) tersimpan.`,
+      });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        onSessionExpired();
+        return;
+      }
+      setMemberFormError(
+        error instanceof Error ? error.message : "Gagal menyimpan member kandidat.",
+      );
+    } finally {
+      memberCreateLockRef.current = false;
+      setMemberCreating(false);
+    }
+  }
+
+  async function handleToggleMemberStatus(member: MemberPublicSummary) {
+    if (!dataSource.setMemberStatus || memberStatusBusyId !== null) return;
+    const nextActive = !member.active;
+    const reasonCode: MemberStatusReasonCode = nextActive ? "ADMIN_ACTIVATED" : memberReasonCode;
+    setMemberStatusBusyId(member.id);
+    setMembersError(null);
+    try {
+      const updated = await dataSource.setMemberStatus(member.id, {
+        active: nextActive,
+        reasonCode,
+      });
+      setMembers((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setStatus({
+        tone: "info",
+        text: `Status member ${updated.memberCode} diubah menjadi ${updated.active ? "Aktif" : "Nonaktif"}.`,
+      });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        onSessionExpired();
+        return;
+      }
+      setMembersError(
+        error instanceof Error ? error.message : "Gagal memperbarui status member.",
+      );
+    } finally {
+      setMemberStatusBusyId(null);
+    }
+  }
 
   useEffect(() => {
     if (!resetTarget) return;
@@ -473,6 +642,18 @@ export function AccountsPage({
             <IconShield size={18} />
             <span>Keamanan</span>
           </button>
+          {canManageMembers && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "members"}
+              className={activeTab === "members" ? "admin-tab admin-tab--active" : "admin-tab"}
+              onClick={() => setActiveTab("members")}
+            >
+              <IconUsers size={18} />
+              <span>Member (Kandidat)</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -826,6 +1007,248 @@ export function AccountsPage({
             </div>
           </div>
         </form>
+      )}
+
+      {/* TAB MEMBER KANDIDAT (ADMIN SAJA — V2-WP-031) */}
+      {canManageMembers && activeTab === "members" && (
+        <section aria-label="Master member kandidat V2-WP-031" style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+          <StatusMessage
+            tone="warning"
+            text="Kandidat sandbox V2-WP-031 (SEBAGIAN): BIZ-12..16 & VAL-02 masih PENDING. Jangan aktifkan untuk toko; data PII tidak disimpan di localStorage."
+          />
+
+          {dataSource.createMember && (
+            <form className="admin-card" onSubmit={(e) => void handleCreateMember(e)} noValidate>
+              <div className="admin-card__header">
+                <div>
+                  <h2 className="admin-card__title">Tambah Member Kandidat</h2>
+                  <p className="admin-card__desc">
+                    Kode member mempertahankan nol awal (mis. 00123). Kebijakan poin & kredit final menunggu BIZ-12..16.
+                  </p>
+                </div>
+              </div>
+              <div className="form-grid">
+                <div>
+                  <label htmlFor="member-code-input" className="field-label">Kode Member</label>
+                  <input
+                    id="member-code-input"
+                    className="input"
+                    value={memberCodeInput}
+                    onChange={(e) => {
+                      setMemberCodeInput(e.target.value);
+                      memberDraftKeyRef.current = makeMemberDraftKey();
+                    }}
+                    placeholder="Contoh: 00123"
+                    disabled={memberCreating}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="member-fullname-input" className="field-label">Nama Lengkap</label>
+                  <input
+                    id="member-fullname-input"
+                    className="input"
+                    value={memberFullNameInput}
+                    onChange={(e) => {
+                      setMemberFullNameInput(e.target.value);
+                      memberDraftKeyRef.current = makeMemberDraftKey();
+                    }}
+                    placeholder="Contoh: Budi Santoso"
+                    disabled={memberCreating}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="member-group-select" className="field-label">Kelompok (Kandidat)</label>
+                  <select
+                    id="member-group-select"
+                    className="input"
+                    value={memberGroupInput}
+                    onChange={(e) => {
+                      const nextGroup = e.target.value as MemberGroupCode;
+                      setMemberGroupInput(nextGroup);
+                      setMemberCreditEligibleInput(nextGroup !== "UMUM_PENDING_BIZ12");
+                      memberDraftKeyRef.current = makeMemberDraftKey();
+                    }}
+                    disabled={memberCreating}
+                  >
+                    <option value="DOSEN">DOSEN (kandidat)</option>
+                    <option value="KARYAWAN">KARYAWAN (kandidat)</option>
+                    <option value="UMUM_PENDING_BIZ12">UMUM_PENDING_BIZ12</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="member-identity-input" className="field-label">NIP / NIDN / Identitas (opsional)</label>
+                  <input
+                    id="member-identity-input"
+                    className="input"
+                    value={memberIdentityNoInput}
+                    onChange={(e) => {
+                      setMemberIdentityNoInput(e.target.value);
+                      memberDraftKeyRef.current = makeMemberDraftKey();
+                    }}
+                    placeholder="Tidak tampil di audit/lookup"
+                    disabled={memberCreating}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="member-phone-input" className="field-label">No. Telepon (opsional)</label>
+                  <input
+                    id="member-phone-input"
+                    className="input"
+                    value={memberPhoneInput}
+                    onChange={(e) => {
+                      setMemberPhoneInput(e.target.value);
+                      memberDraftKeyRef.current = makeMemberDraftKey();
+                    }}
+                    placeholder="Disimpan lokal, tidak di audit"
+                    disabled={memberCreating}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="member-note-input" className="field-label">Catatan (opsional)</label>
+                  <input
+                    id="member-note-input"
+                    className="input"
+                    value={memberNoteInput}
+                    onChange={(e) => {
+                      setMemberNoteInput(e.target.value);
+                      memberDraftKeyRef.current = makeMemberDraftKey();
+                    }}
+                    disabled={memberCreating}
+                  />
+                </div>
+              </div>
+              <label className="checkbox-row" style={{ marginTop: "8px" }}>
+                <input
+                  type="checkbox"
+                  checked={memberCreditEligibleInput}
+                  onChange={(e) => {
+                    setMemberCreditEligibleInput(e.target.checked);
+                    memberDraftKeyRef.current = makeMemberDraftKey();
+                  }}
+                  disabled={memberCreating}
+                />
+                <span>Layak transaksi kredit kandidat (menunggu BIZ-12..16)</span>
+              </label>
+              {memberFormError && <p className="field-error" role="alert">{memberFormError}</p>}
+              <div style={{ marginTop: "12px", display: "flex", justifyContent: "flex-end" }}>
+                <Button type="submit" variant="primary" disabled={memberCreating}>
+                  {memberCreating ? "Menyimpan…" : "Simpan Member Kandidat"}
+                </Button>
+              </div>
+            </form>
+          )}
+
+          {dataSource.lookupMembers && (
+            <div className="admin-card">
+              <div className="admin-card__header">
+                <div>
+                  <h2 className="admin-card__title">Cari & Kelola Status Member</h2>
+                  <p className="admin-card__desc">
+                    Pencarian kode exact mempertahankan nol awal; nama yang sama ditampilkan terpisah dengan ID.
+                  </p>
+                </div>
+              </div>
+              <form
+                onSubmit={(e) => void handleSearchMembers(e)}
+                style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-end" }}
+              >
+                <div>
+                  <label htmlFor="admin-member-mode" className="field-label">Mode Cari</label>
+                  <select
+                    id="admin-member-mode"
+                    className="input"
+                    value={memberSearchMode}
+                    onChange={(e) => setMemberSearchMode(e.target.value as "q" | "code")}
+                  >
+                    <option value="q">Nama / Parsial</option>
+                    <option value="code">Kode Persis (nol awal)</option>
+                  </select>
+                </div>
+                <div style={{ flex: "1 1 220px" }}>
+                  <label htmlFor="admin-member-search" className="field-label">Kata kunci</label>
+                  <input
+                    id="admin-member-search"
+                    className="input"
+                    value={memberSearch}
+                    onChange={(e) => setMemberSearch(e.target.value)}
+                    placeholder={memberSearchMode === "code" ? "Mis. 00123" : "Mis. Budi"}
+                  />
+                </div>
+                {dataSource.setMemberStatus && (
+                  <div>
+                    <label htmlFor="admin-member-reason" className="field-label">Kode Alasan Nonaktif</label>
+                    <select
+                      id="admin-member-reason"
+                      className="input"
+                      value={memberReasonCode}
+                      onChange={(e) => setMemberReasonCode(e.target.value as MemberStatusReasonCode)}
+                    >
+                      {MEMBER_REASON_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <Button type="submit" variant="secondary" disabled={membersLoading}>
+                  <IconSearch size={16} />
+                  <span>{membersLoading ? "Mencari…" : "Cari Member"}</span>
+                </Button>
+              </form>
+
+              {membersError && <p className="field-error" role="alert" style={{ marginTop: "8px" }}>{membersError}</p>}
+
+              {membersSearched && !membersLoading && members.length === 0 && !membersError && (
+                <p className="muted" style={{ marginTop: "12px" }}>Tidak ada member kandidat yang cocok.</p>
+              )}
+
+              {members.length > 0 && (
+                <div className="table-wrap" style={{ marginTop: "12px" }}>
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>ID</th>
+                        <th>Kode</th>
+                        <th>Nama</th>
+                        <th>Kelompok</th>
+                        <th>Status</th>
+                        <th>Kredit</th>
+                        {dataSource.setMemberStatus && <th>Aksi</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {members.map((member) => (
+                        <tr key={member.id}>
+                          <td>#{member.id}</td>
+                          <td><code>{member.memberCode}</code></td>
+                          <td>{member.fullName}</td>
+                          <td>{MEMBER_GROUP_LABELS[member.memberGroup]}</td>
+                          <td>{member.active ? "Aktif" : "Nonaktif"}</td>
+                          <td>{member.creditEligible ? "Layak (kandidat)" : "Tidak"}</td>
+                          {dataSource.setMemberStatus && (
+                            <td>
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                disabled={memberStatusBusyId === member.id}
+                                onClick={() => void handleToggleMemberStatus(member)}
+                              >
+                                {memberStatusBusyId === member.id
+                                  ? "Memproses…"
+                                  : member.active
+                                    ? "Nonaktifkan"
+                                    : "Aktifkan"}
+                              </Button>
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
       )}
 
       {confirmPasswordChange && <ConfirmDialog title="Konfirmasi perubahan sandi" message="Ubah sandi akun ini dan akhiri semua sesi aktif?" confirmLabel="Ya, ubah sandi" onCancel={() => setConfirmPasswordChange(false)} onConfirm={() => { setConfirmPasswordChange(false); void changePassword(); }} />}

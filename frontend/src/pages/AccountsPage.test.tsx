@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/errors";
@@ -330,4 +330,69 @@ it("AUDIT-07 batal dan reset tidak mengubah sandi", async () => {
  expect(changePassword).not.toHaveBeenCalled(); expect((screen.getByLabelText("Sandi baru") as HTMLInputElement).value).toBe(next);
  await user.click(screen.getByRole("button", { name: "Reset" }));
  expect((screen.getByLabelText("Sandi lama") as HTMLInputElement).value).toBe(""); expect((screen.getByLabelText("Sandi baru") as HTMLInputElement).value).toBe(""); expect((screen.getByLabelText("Konfirmasi sandi baru") as HTMLInputElement).value).toBe(""); expect(changePassword).not.toHaveBeenCalled();
+});
+
+it("V2-WP-031 ADMIN mengelola master member kandidat tanpa menyimpan PII ke localStorage; non-ADMIN ditolak", async () => {
+  localStorage.clear();
+  const createdMember = {
+    id: 11,
+    memberCode: "00123",
+    fullName: "Budi Santoso",
+    memberGroup: "DOSEN" as const,
+    active: true,
+    creditEligible: true,
+    createdAtMs: 1_700_000_000_000,
+    updatedAtMs: 1_700_000_000_000,
+  };
+  const createMember = vi.fn().mockResolvedValue(createdMember);
+  const lookupMembers = vi.fn().mockResolvedValue([createdMember]);
+  const setMemberStatus = vi.fn().mockResolvedValue({ ...createdMember, active: false });
+
+  // Fail-closed: saat candidateMemberEnabled tidak true, tab Member (Kandidat) tersembunyi
+  renderAccounts(makeSource({ createMember, lookupMembers, setMemberStatus }));
+  expect(screen.queryByRole("tab", { name: "Member (Kandidat)" })).toBeNull();
+  cleanup();
+
+  const { user } = renderAccounts(
+    makeSource({ candidateMemberEnabled: true, createMember, lookupMembers, setMemberStatus }),
+  );
+  await user.click(screen.getByRole("tab", { name: "Member (Kandidat)" }));
+  // Select alasan nonaktif mengecualikan ADMIN_ACTIVATED
+  const reasonSelect = screen.getByLabelText("Kode Alasan Nonaktif") as HTMLSelectElement;
+  const reasonValues = Array.from(reasonSelect.options).map((o) => o.value);
+  expect(reasonValues).not.toContain("ADMIN_ACTIVATED");
+  await user.type(screen.getByLabelText("Kode Member"), "00123");
+  await user.type(screen.getByLabelText("Nama Lengkap"), "Budi Santoso");
+  await user.type(screen.getByLabelText("No. Telepon (opsional)"), "081234567890");
+  await user.click(screen.getByRole("button", { name: "Simpan Member Kandidat" }));
+
+  await waitFor(() => expect(createMember).toHaveBeenCalledTimes(1));
+  expect(createMember.mock.calls[0]?.[0]).toMatchObject({
+    memberCode: "00123",
+    fullName: "Budi Santoso",
+    memberGroup: "DOSEN",
+    phone: "081234567890",
+  });
+  expect(JSON.stringify(localStorage)).not.toContain("081234567890");
+  expect(JSON.stringify(localStorage)).not.toContain("Budi Santoso");
+
+  await user.click(screen.getByRole("button", { name: "Nonaktifkan" }));
+  await waitFor(() =>
+    expect(setMemberStatus).toHaveBeenCalledWith(11, {
+      active: false,
+      reasonCode: "ADMIN_DEACTIVATED",
+    }),
+  );
+  cleanup();
+
+  // Kasir (selfServiceOnly) tidak boleh melihat tab Member (Kandidat)
+  render(
+    <AccountsPage
+      dataSource={makeSource({ createMember, lookupMembers, setMemberStatus })}
+      currentUser={{ userId: 2, username: "kasir.demo", displayName: "Kasir", role: "CASHIER" }}
+      onSessionExpired={vi.fn()}
+      selfServiceOnly
+    />,
+  );
+  expect(screen.queryByRole("tab", { name: "Member (Kandidat)" })).toBeNull();
 });
