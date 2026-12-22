@@ -433,3 +433,108 @@ export function createReportService(db: DatabaseSync): ReportService {
     },
   };
 }
+
+export type MemberBillingSummaryRow = {
+  memberId: number;
+  memberCode: string;
+  fullName: string;
+  memberGroup: string;
+  periodKey: string;
+  creditTotalRp: number;
+  repaymentTotalRp: number;
+  salaryDeductionTotalRp: number;
+  cashRepaidRp: number;
+  outstandingRp: number;
+};
+
+/**
+ * Rekap tagihan piutang kandidat per member & periode (V2-WP-033, V2-TASK-123).
+ * Memisahkan tagihan piutang dari penerimaan kas dan tidak memuat PII sensitif.
+ */
+export function queryMemberBillingSummary(
+  db: DatabaseSync,
+  actor: SessionUser,
+  filter: { memberId?: number; periodKey?: string; onlyOutstanding?: boolean } = {},
+): MemberBillingSummaryRow[] {
+  if (actor.role !== "ADMIN" && actor.role !== "CASHIER") {
+    throw new ForbiddenError("Hanya ADMIN atau CASHIER yang boleh melihat rekap tagihan member.");
+  }
+  const isOperational =
+    process.env.POS_DB_PROFILE === "operational" || process.env.NODE_ENV === "production";
+  if (isOperational && process.env.POS_BIZ_15_APPROVED !== "1") {
+    throw new ForbiddenError(
+      "Rekap tagihan member kandidat (V2-WP-033) dinonaktifkan pada profil operasional sampai BIZ-12..16 disahkan tertulis.",
+    );
+  }
+  const hasTables = db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM sqlite_master
+       WHERE type = 'table' AND name IN ('members', 'member_receivable_entries')`,
+    )
+    .get() as { n: number };
+  if (Number(hasTables.n) < 2) {
+    return [];
+  }
+
+  const conditions: string[] = [];
+  const params: Array<string | number> = [];
+  if (filter.memberId !== undefined) {
+    if (!Number.isInteger(filter.memberId) || filter.memberId <= 0) {
+      throw new ValidationError("memberId tidak valid.");
+    }
+    conditions.push("e.member_id = ?");
+    params.push(filter.memberId);
+  }
+  if (filter.periodKey !== undefined && filter.periodKey.trim().length > 0) {
+    conditions.push("e.period_key = ?");
+    params.push(filter.periodKey.trim());
+  }
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+  const havingClause = filter.onlyOutstanding === true ? "HAVING SUM(e.delta_rp) > 0" : "";
+
+  const rows = db
+    .prepare(
+      `SELECT
+         e.member_id,
+         m.member_code,
+         m.full_name,
+         m.member_group,
+         e.period_key,
+         COALESCE(SUM(CASE WHEN e.kind = 'CREDIT_SALE' THEN e.delta_rp ELSE 0 END), 0) AS credit_total_rp,
+         COALESCE(SUM(CASE WHEN e.kind = 'REPAYMENT' THEN -e.delta_rp ELSE 0 END), 0) AS repayment_total_rp,
+         COALESCE(SUM(CASE WHEN e.kind = 'SALARY_DEDUCTION_SETTLEMENT' THEN -e.delta_rp ELSE 0 END), 0) AS salary_deduction_total_rp,
+         COALESCE(SUM(CASE WHEN e.kind = 'REPAYMENT' AND e.payment_channel = 'CASH' THEN -e.delta_rp ELSE 0 END), 0) AS cash_repaid_rp,
+         COALESCE(SUM(e.delta_rp), 0) AS outstanding_rp
+       FROM member_receivable_entries e
+       JOIN members m ON m.id = e.member_id
+       ${whereClause}
+       GROUP BY e.member_id, e.period_key
+       ${havingClause}
+       ORDER BY e.period_key DESC, m.member_code ASC`,
+    )
+    .all(...params) as Array<{
+    member_id: number;
+    member_code: string;
+    full_name: string;
+    member_group: string;
+    period_key: string;
+    credit_total_rp: number;
+    repayment_total_rp: number;
+    salary_deduction_total_rp: number;
+    cash_repaid_rp: number;
+    outstanding_rp: number;
+  }>;
+
+  return rows.map((row) => ({
+    memberId: Number(row.member_id),
+    memberCode: String(row.member_code),
+    fullName: String(row.full_name),
+    memberGroup: String(row.member_group),
+    periodKey: String(row.period_key),
+    creditTotalRp: Number(row.credit_total_rp),
+    repaymentTotalRp: Number(row.repayment_total_rp),
+    salaryDeductionTotalRp: Number(row.salary_deduction_total_rp),
+    cashRepaidRp: Number(row.cash_repaid_rp),
+    outstandingRp: Number(row.outstanding_rp),
+  }));
+}

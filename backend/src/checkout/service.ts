@@ -9,6 +9,7 @@ import { AuthRequiredError, ForbiddenError } from "../auth/errors.ts";
 import { writeAuthAudit } from "../auth/audit.ts";
 import type { SessionUser } from "../auth/session.ts";
 import { getStockBalance, resolveIdentityStockImpact } from "../inventory/ledger.ts";
+import { ensureShiftCashTables, recordShiftReceivableCashIn } from "../shift/service.ts";
 import { writeCheckoutAudit } from "./audit.ts";
 import {
   AttemptAbandonedError,
@@ -258,7 +259,7 @@ export function createCheckoutService(
         "SELECT method_code, amount_rp, evidence_ref, verified_by, verified_at_ms FROM payments WHERE sale_id = ? ORDER BY id",
       )
       .all(sale.id) as PaymentRow[];
-    // V2-WP-032: cek debit alokasi terpisah (jika ada) untuk rekonsiliasi 100% alokasi & campuran alokasi+tunai.
+    // V2-WP-032 & V2-WP-033: cek debit alokasi & piutang kredit terpisah (jika ada) untuk rekonsiliasi.
     const hasAllocTable = db
       .prepare(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'member_allocation_entries'",
@@ -272,12 +273,25 @@ export function createCheckoutService(
           .get(attempt.attempt_key) as { delta_rp: number } | undefined)
       : undefined;
     const allocationDebitedRp = allocDebitRow ? -Number(allocDebitRow.delta_rp) : 0;
-    if (paymentRows.length === 0 && allocationDebitedRp === 0) {
+    const hasRecvTable = db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'member_receivable_entries'",
+      )
+      .get();
+    const recvChargeRow = hasRecvTable
+      ? (db
+          .prepare(
+            "SELECT delta_rp FROM member_receivable_entries WHERE attempt_key = ? AND kind = 'CREDIT_SALE'",
+          )
+          .get(attempt.attempt_key) as { delta_rp: number } | undefined)
+      : undefined;
+    const creditChargedRp = recvChargeRow ? Number(recvChargeRow.delta_rp) : 0;
+    if (paymentRows.length === 0 && allocationDebitedRp === 0 && creditChargedRp === 0) {
       throw new CheckoutError("CONFLICT", 500, "Data pembayaran untuk penjualan tersimpan tidak lengkap.");
     }
-    // NEG-01 & NEG-02: baca seluruh baris pembayaran (tanpa LIMIT 1) dan pastikan SUM(amount_rp) + alokasi === sales.total_rp.
+    // NEG-01 & NEG-02: baca seluruh baris pembayaran (tanpa LIMIT 1) dan pastikan SUM(amount_rp) + alokasi + kredit === sales.total_rp.
     const totalPaidRp = paymentRows.reduce((acc, row) => acc + Number(row.amount_rp), 0);
-    if (totalPaidRp + allocationDebitedRp !== Number(sale.total_rp)) {
+    if (totalPaidRp + allocationDebitedRp + creditChargedRp !== Number(sale.total_rp)) {
       throw new CheckoutError(
         "CONFLICT",
         500,
@@ -1274,6 +1288,7 @@ export function createCheckoutCandidateService(
     },
   };
 }
+
 
 export const MEMBER_GROUP_CODES = ["DOSEN", "KARYAWAN", "UMUM_PENDING_BIZ12"] as const;
 export type MemberGroupCode = (typeof MEMBER_GROUP_CODES)[number];
@@ -2541,6 +2556,1274 @@ export function createAllocationCandidateService(
         }
         throw error;
       }
+    },
+  };
+}
+
+// ============================================================================
+// Kandidat V2-WP-033: Kredit member, piutang, pelunasan, potongan gaji & tagihan
+// Status: SEBAGIAN — BIZ-01, BIZ-12, BIZ-13, BIZ-15, BIZ-16 masih PENDING.
+// Potongan gaji hanya berdasarkan dokumen & bukti konfirmasi (bukan trigger tanggal).
+// ============================================================================
+
+export type ReceivableEntryKind =
+  | "CREDIT_SALE"
+  | "REPAYMENT"
+  | "SALARY_DEDUCTION_SETTLEMENT";
+
+export type ReceivablePaymentChannel = "CASH" | "SALARY_DEDUCTION" | "BANK_PROOF_MANUAL";
+
+export type ConfigureCreditPolicyInput = {
+  memberId: number;
+  creditLimitRp: number;
+  dueDays?: number | null;
+  active?: boolean;
+};
+
+export type CreditPolicyDto = {
+  memberId: number;
+  creditLimitRp: number;
+  dueDays: number | null;
+  active: boolean;
+  updatedBy: number;
+  updatedAtMs: number;
+};
+
+export type CommitCreditCheckoutInput = {
+  attemptKey: string;
+  shiftId: number;
+  memberId: number;
+  periodKey: string;
+  items: Array<{ productId: number; quantity: number }>;
+  creditAmountRp: number;
+  cashReceivedRp?: number;
+  approvedTotalRp?: number;
+  approvedUnitPrices?: Array<{ productId: number; unitPriceRp: number }>;
+};
+
+export type CommitCreditCheckoutResult = {
+  saleId: number;
+  saleNo: string;
+  attemptKey: string;
+  requestHash: string;
+  status: "COMMITTED";
+  totalRp: number;
+  committedAtMs: number;
+  memberId: number;
+  periodKey: string;
+  creditChargedRp: number;
+  receivableBalanceAfterRp: number;
+  dueAtMs: number | null;
+  cashRemainderRp: number;
+  cashReceivedRp: number;
+  changeRp: number;
+  cashInflowFromCreditRp: 0;
+  duplicate: boolean;
+};
+
+export type RepayReceivableInput = {
+  repaymentKey: string;
+  memberId: number;
+  periodKey: string;
+  amountRp: number;
+  paymentChannel: "CASH" | "BANK_PROOF_MANUAL";
+  shiftId?: number;
+  evidenceRef?: string;
+};
+
+export type SettleSalaryDeductionInput = {
+  settlementKey: string;
+  memberId: number;
+  periodKey: string;
+  amountRp: number;
+  documentRef: string;
+  settlementProofConfirmed: boolean;
+};
+
+export type ReceivableEntryResult = {
+  id: number;
+  entryKey: string;
+  memberId: number;
+  periodKey: string;
+  kind: ReceivableEntryKind;
+  deltaRp: number;
+  paymentChannel: ReceivablePaymentChannel | null;
+  evidenceRef: string | null;
+  cashMovementId: number | null;
+  receivableBalanceAfterRp: number;
+  actorId: number;
+  createdAtMs: number;
+  duplicate: boolean;
+};
+
+export type BillingStatementDto = {
+  memberId: number;
+  periodKey: string;
+  creditTotalRp: number;
+  repaymentTotalRp: number;
+  salaryDeductionTotalRp: number;
+  cashRepaidRp: number;
+  outstandingRp: number;
+};
+
+export type MemberTransactionHistoryDto = {
+  memberId: number;
+  sales: Array<{
+    saleId: number;
+    saleNo: string;
+    attemptKey: string;
+    totalRp: number;
+    committedAtMs: number;
+    fundingType: "ALLOCATION" | "CREDIT";
+  }>;
+  allocations: Array<{
+    id: number;
+    periodKey: string;
+    kind: AllocationEntryKind;
+    deltaRp: number;
+    createdAtMs: number;
+  }>;
+  receivables: Array<{
+    id: number;
+    periodKey: string;
+    kind: ReceivableEntryKind;
+    deltaRp: number;
+    paymentChannel: ReceivablePaymentChannel | null;
+    cashMovementId: number | null;
+    createdAtMs: number;
+  }>;
+};
+
+function assertBiz15OperationalGate(): void {
+  const isOperational =
+    process.env.POS_DB_PROFILE === "operational" || process.env.NODE_ENV === "production";
+  if (isOperational && process.env.POS_BIZ_15_APPROVED !== "1") {
+    throw new ForbiddenError(
+      "Fitur kredit & piutang kandidat (V2-WP-033) dinonaktifkan pada profil operasional sampai BIZ-12..16 disahkan tertulis.",
+    );
+  }
+}
+
+/**
+ * DDL idempoten kandidat V2-WP-033 (kebijakan limit kredit & ledger piutang member).
+ * Terpisah dari ledger alokasi bulanan dan kas; tidak menyentuh migrasi 0001..0007.
+ */
+export function ensureCreditCandidateTables(db: DatabaseSync): void {
+  ensureAllocationCandidateTables(db);
+  ensureShiftCashTables(db);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS member_credit_policies (
+      member_id INTEGER PRIMARY KEY REFERENCES members(id),
+      credit_limit_rp INTEGER NOT NULL CHECK (credit_limit_rp >= 0),
+      due_days INTEGER CHECK (due_days IS NULL OR due_days > 0),
+      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+      updated_by INTEGER NOT NULL REFERENCES users(id),
+      updated_at_ms INTEGER NOT NULL
+    ) STRICT;
+
+    CREATE TABLE IF NOT EXISTS member_receivable_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      entry_key TEXT NOT NULL UNIQUE,
+      request_hash BLOB NOT NULL,
+      member_id INTEGER NOT NULL REFERENCES members(id),
+      period_key TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('CREDIT_SALE', 'REPAYMENT', 'SALARY_DEDUCTION_SETTLEMENT')),
+      delta_rp INTEGER NOT NULL CHECK (delta_rp != 0),
+      sale_id INTEGER REFERENCES sales(id),
+      attempt_key TEXT,
+      payment_channel TEXT CHECK (payment_channel IN ('CASH', 'SALARY_DEDUCTION', 'BANK_PROOF_MANUAL')),
+      evidence_ref TEXT,
+      confirmed_by INTEGER REFERENCES users(id),
+      confirmed_at_ms INTEGER,
+      due_at_ms INTEGER,
+      cash_movement_id INTEGER REFERENCES cash_movements(id),
+      actor_id INTEGER NOT NULL REFERENCES users(id),
+      created_at_ms INTEGER NOT NULL
+    ) STRICT;
+
+    CREATE INDEX IF NOT EXISTS idx_member_recv_member_period
+      ON member_receivable_entries(member_id, period_key, id);
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_member_recv_credit_attempt
+      ON member_receivable_entries(attempt_key)
+      WHERE kind = 'CREDIT_SALE' AND attempt_key IS NOT NULL;
+  `);
+}
+
+export function createCreditCandidateService(
+  db: DatabaseSync,
+  options: { now?: () => number } = {},
+) {
+  ensureCreditCandidateTables(db);
+  const now = options.now ?? (() => Date.now());
+
+  const assertDbActor = (
+    actor: SessionUser,
+    allowedRoles: readonly ("ADMIN" | "CASHIER")[],
+    forbiddenMessage: string,
+  ): void => {
+    if (!actor || !Number.isInteger(actor.userId) || actor.userId <= 0) {
+      throw new AuthRequiredError();
+    }
+    const row = db
+      .prepare("SELECT id, role, active FROM users WHERE id = ?")
+      .get(actor.userId) as { id: number; role: string; active: number } | undefined;
+    if (!row || row.active !== 1) {
+      throw new AuthRequiredError();
+    }
+    if (!allowedRoles.includes(row.role as "ADMIN" | "CASHIER")) {
+      throw new ForbiddenError(forbiddenMessage);
+    }
+  };
+
+  const readTotalReceivable = (memberId: number): number => {
+    const row = db
+      .prepare(
+        `SELECT COALESCE(SUM(delta_rp), 0) AS outstanding_rp
+         FROM member_receivable_entries WHERE member_id = ?`,
+      )
+      .get(memberId) as { outstanding_rp: number };
+    return Number(row.outstanding_rp);
+  };
+
+  const readPeriodReceivable = (memberId: number, periodKey: string): number => {
+    const row = db
+      .prepare(
+        `SELECT COALESCE(SUM(delta_rp), 0) AS outstanding_rp
+         FROM member_receivable_entries WHERE member_id = ? AND period_key = ?`,
+      )
+      .get(memberId, periodKey) as { outstanding_rp: number };
+    return Number(row.outstanding_rp);
+  };
+
+  const readReceivableUpToEntry = (memberId: number, entryId: number): number => {
+    const row = db
+      .prepare(
+        `SELECT COALESCE(SUM(delta_rp), 0) AS outstanding_rp
+         FROM member_receivable_entries WHERE member_id = ? AND id <= ?`,
+      )
+      .get(memberId, entryId) as { outstanding_rp: number };
+    return Number(row.outstanding_rp);
+  };
+
+  return {
+    configureCreditPolicy(actor: SessionUser, input: ConfigureCreditPolicyInput): CreditPolicyDto {
+      assertDbActor(actor, ["ADMIN"], "Hanya ADMIN yang boleh mengatur batas kredit member.");
+      assertBiz15OperationalGate();
+      if (!Number.isInteger(input.memberId) || input.memberId <= 0) {
+        throw new ValidationError("memberId tidak valid.", "memberId");
+      }
+      if (!Number.isSafeInteger(input.creditLimitRp) || input.creditLimitRp < 0) {
+        throw new ValidationError("creditLimitRp harus bilangan bulat non-negatif.", "creditLimitRp");
+      }
+      const dueDays = input.dueDays === undefined ? null : input.dueDays;
+      if (dueDays !== null && (!Number.isSafeInteger(dueDays) || dueDays <= 0)) {
+        throw new ValidationError("dueDays harus bilangan bulat positif atau null.", "dueDays");
+      }
+      if (input.active !== undefined && typeof input.active !== "boolean") {
+        throw new ValidationError("active wajib boolean.", "active");
+      }
+      const active = input.active !== undefined ? input.active : true;
+
+      const member = db
+        .prepare("SELECT id, active, credit_eligible FROM members WHERE id = ?")
+        .get(input.memberId) as { id: number; active: number; credit_eligible: number } | undefined;
+      if (!member) {
+        throw new NotFoundError("Member tidak ditemukan.");
+      }
+      if (member.active !== 1 || member.credit_eligible !== 1) {
+        throw new CheckoutError(
+          "CONFLICT",
+          409,
+          "Member nonaktif atau belum layak kredit tidak dapat diberi kebijakan limit.",
+        );
+      }
+
+      const nowMs = now();
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        db.prepare(
+          `INSERT INTO member_credit_policies (member_id, credit_limit_rp, due_days, active, updated_by, updated_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(member_id) DO UPDATE SET
+             credit_limit_rp = excluded.credit_limit_rp,
+             due_days = excluded.due_days,
+             active = excluded.active,
+             updated_by = excluded.updated_by,
+             updated_at_ms = excluded.updated_at_ms`,
+        ).run(input.memberId, input.creditLimitRp, dueDays, active ? 1 : 0, actor.userId, nowMs);
+
+        writeAuthAudit(db, {
+          actorId: actor.userId,
+          action: "MEMBER_UPDATED",
+          entityType: "members",
+          entityId: input.memberId,
+          details: {
+            kind: "CREDIT_POLICY_CONFIGURED",
+            creditLimitRp: input.creditLimitRp,
+            dueDays,
+            active,
+          },
+          nowMs,
+        });
+        db.exec("COMMIT");
+        return {
+          memberId: input.memberId,
+          creditLimitRp: input.creditLimitRp,
+          dueDays,
+          active,
+          updatedBy: actor.userId,
+          updatedAtMs: nowMs,
+        };
+      } catch (error) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          /* Pertahankan error asli. */
+        }
+        throw error;
+      }
+    },
+
+    commitCreditCheckout(
+      actor: SessionUser,
+      input: CommitCreditCheckoutInput,
+    ): CommitCreditCheckoutResult {
+      assertDbActor(
+        actor,
+        ["CASHIER"],
+        "Hanya CASHIER yang boleh melakukan checkout kredit member.",
+      );
+      assertBiz15OperationalGate();
+
+      const attemptKey = assertAttemptKey(input.attemptKey);
+      if (!Number.isInteger(input.shiftId) || input.shiftId <= 0) {
+        throw new ValidationError("shiftId tidak valid.", "shiftId");
+      }
+      if (!Number.isInteger(input.memberId) || input.memberId <= 0) {
+        throw new ValidationError("memberId tidak valid.", "memberId");
+      }
+      const periodKey = validatePeriodKey(input.periodKey);
+      if (!Array.isArray(input.items) || input.items.length === 0) {
+        throw new ValidationError("items wajib diisi.", "items");
+      }
+      if (!Number.isSafeInteger(input.creditAmountRp) || input.creditAmountRp <= 0) {
+        throw new ValidationError("creditAmountRp harus bilangan bulat positif.", "creditAmountRp");
+      }
+      const normalizedCashReceivedRp =
+        input.cashReceivedRp === undefined ? 0 : input.cashReceivedRp;
+      if (!Number.isSafeInteger(normalizedCashReceivedRp) || normalizedCashReceivedRp < 0) {
+        throw new ValidationError(
+          "cashReceivedRp harus bilangan bulat non-negatif.",
+          "cashReceivedRp",
+        );
+      }
+      if (
+        input.approvedTotalRp !== undefined &&
+        (!Number.isSafeInteger(input.approvedTotalRp) || input.approvedTotalRp < 0)
+      ) {
+        throw new ValidationError("approvedTotalRp tidak valid.", "approvedTotalRp");
+      }
+      if (
+        input.approvedTotalRp === undefined &&
+        (!Array.isArray(input.approvedUnitPrices) || input.approvedUnitPrices.length === 0)
+      ) {
+        throw new ValidationError(
+          "approvedTotalRp atau approvedUnitPrices lengkap wajib diisi.",
+          "approvedTotalRp",
+        );
+      }
+
+      const rawItems = input.items.map((item) => {
+        if (
+          !item ||
+          !Number.isInteger(item.productId) ||
+          item.productId <= 0 ||
+          !Number.isSafeInteger(item.quantity) ||
+          item.quantity <= 0
+        ) {
+          throw new ValidationError("Item keranjang tidak valid.", "items");
+        }
+        return { productId: item.productId, quantity: item.quantity };
+      });
+      const aggregated = new Map<number, number>();
+      for (const item of rawItems) {
+        const nextQty = (aggregated.get(item.productId) ?? 0) + item.quantity;
+        if (!Number.isSafeInteger(nextQty)) {
+          throw new ValidationError("Kuantitas item melebihi batas aman.", "items");
+        }
+        aggregated.set(item.productId, nextQty);
+      }
+      const normalizedItems = Array.from(aggregated.entries())
+        .sort(([a], [b]) => a - b)
+        .map(([productId, quantity]) => ({ productId, quantity }));
+
+      const canonical = JSON.stringify({
+        shiftId: input.shiftId,
+        cashierId: actor.userId,
+        memberId: input.memberId,
+        periodKey,
+        items: normalizedItems,
+        creditAmountRp: input.creditAmountRp,
+        cashReceivedRp: normalizedCashReceivedRp,
+        approvedTotalRp: input.approvedTotalRp ?? null,
+        approvedUnitPrices: input.approvedUnitPrices
+          ? [...input.approvedUnitPrices].sort((a, b) => a.productId - b.productId)
+          : null,
+      });
+      const requestHash = createHash("sha256").update(canonical).digest();
+      const hashHex = requestHash.toString("hex");
+
+      const loadCommittedCredit = (): CommitCreditCheckoutResult | null => {
+        const sale = db
+          .prepare(
+            `SELECT id, sale_no, attempt_key, committed_at_ms, total_rp
+             FROM sales WHERE attempt_key = ?`,
+          )
+          .get(attemptKey) as SaleRow | undefined;
+        if (!sale) return null;
+        const recvEntry = db
+          .prepare(
+            `SELECT id, member_id, period_key, delta_rp, due_at_ms
+             FROM member_receivable_entries
+             WHERE attempt_key = ? AND kind = 'CREDIT_SALE'`,
+          )
+          .get(attemptKey) as
+          | {
+              id: number;
+              member_id: number;
+              period_key: string;
+              delta_rp: number;
+              due_at_ms: number | null;
+            }
+          | undefined;
+        if (!recvEntry) return null;
+        const cashPayment = db
+          .prepare(`SELECT amount_rp FROM payments WHERE sale_id = ? AND method_code = 'CASH'`)
+          .get(sale.id) as { amount_rp: number } | undefined;
+        const quoteRow = db
+          .prepare(`SELECT cash_received_rp, change_rp FROM checkout_attempt_quotes WHERE attempt_key = ?`)
+          .get(attemptKey) as { cash_received_rp: number | null; change_rp: number | null } | undefined;
+        return {
+          saleId: sale.id,
+          saleNo: sale.sale_no,
+          attemptKey: sale.attempt_key,
+          requestHash: hashHex,
+          status: "COMMITTED",
+          totalRp: Number(sale.total_rp),
+          committedAtMs: Number(sale.committed_at_ms),
+          memberId: recvEntry.member_id,
+          periodKey: recvEntry.period_key,
+          creditChargedRp: Number(recvEntry.delta_rp),
+          receivableBalanceAfterRp: readReceivableUpToEntry(recvEntry.member_id, recvEntry.id),
+          dueAtMs: recvEntry.due_at_ms === null ? null : Number(recvEntry.due_at_ms),
+          cashRemainderRp: cashPayment ? Number(cashPayment.amount_rp) : 0,
+          cashReceivedRp: Number(quoteRow?.cash_received_rp ?? 0),
+          changeRp: Number(quoteRow?.change_rp ?? 0),
+          cashInflowFromCreditRp: 0,
+          duplicate: true,
+        };
+      };
+
+      const existingAttempt = db
+        .prepare(
+          `SELECT attempt_key, request_hash, abandoned_at_ms
+           FROM checkout_attempts WHERE attempt_key = ?`,
+        )
+        .get(attemptKey) as
+        | { attempt_key: string; request_hash: Uint8Array; abandoned_at_ms: number | null }
+        | undefined;
+      if (existingAttempt) {
+        if (!Buffer.from(existingAttempt.request_hash).equals(requestHash)) {
+          throw new IdempotencyConflictError();
+        }
+        if (existingAttempt.abandoned_at_ms !== null) {
+          throw new AttemptAbandonedError();
+        }
+        const committed = loadCommittedCredit();
+        if (committed) {
+          return committed;
+        }
+        throw new IdempotencyConflictError("attemptKey sedang/belum selesai diproses.");
+      }
+
+      const nowMs = now();
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const shift = db
+          .prepare(`SELECT id, cashier_id, closed_at_ms FROM shifts WHERE id = ?`)
+          .get(input.shiftId) as
+          | { id: number; cashier_id: number; closed_at_ms: number | null }
+          | undefined;
+        if (!shift || shift.closed_at_ms !== null || shift.cashier_id !== actor.userId) {
+          throw new ShiftNotActiveError();
+        }
+
+        const member = db
+          .prepare(`SELECT id, active, credit_eligible FROM members WHERE id = ?`)
+          .get(input.memberId) as
+          | { id: number; active: number; credit_eligible: number }
+          | undefined;
+        if (!member) {
+          throw new NotFoundError("Member tidak ditemukan.");
+        }
+        if (member.active !== 1 || member.credit_eligible !== 1) {
+          throw new CheckoutError(
+            "CONFLICT",
+            409,
+            "Member nonaktif atau belum layak kredit tidak boleh melakukan transaksi kredit.",
+          );
+        }
+
+        const policy = db
+          .prepare(
+            `SELECT credit_limit_rp, due_days, active FROM member_credit_policies WHERE member_id = ?`,
+          )
+          .get(input.memberId) as
+          | { credit_limit_rp: number; due_days: number | null; active: number }
+          | undefined;
+        if (!policy || policy.active !== 1) {
+          throw new CheckoutError(
+            "CONFLICT",
+            409,
+            "Kebijakan batas kredit member belum tersedia atau nonaktif.",
+          );
+        }
+
+        // NEG-01: cek batas kredit di dalam write transaction (tolak bila melampaui limit).
+        const currentOutstanding = readTotalReceivable(input.memberId);
+        if (currentOutstanding + input.creditAmountRp > Number(policy.credit_limit_rp)) {
+          throw new CheckoutError(
+            "CONFLICT",
+            409,
+            "Transaksi kredit melebihi batas kredit member.",
+          );
+        }
+
+        let totalRp = 0;
+        const resolvedLines: Array<{
+          productId: number;
+          sku: string;
+          name: string;
+          quantity: number;
+          unitPriceRp: number;
+          lineTotalRp: number;
+        }> = [];
+        for (const item of normalizedItems) {
+          const product = db
+            .prepare(`SELECT id, sku, name, price_rp, active FROM products WHERE id = ?`)
+            .get(item.productId) as
+            | { id: number; sku: string; name: string; price_rp: number; active: number }
+            | undefined;
+          if (!product || product.active !== 1) {
+            throw new ValidationError("Produk tidak ditemukan atau nonaktif.", "items");
+          }
+          const stock = getStockBalance(db, product.id);
+          const available = stock ? stock.onHand : 0;
+          if (available < item.quantity) {
+            throw new InsufficientStockError(`Stok ${product.name} tidak mencukupi.`);
+          }
+          const lineTotalRp = product.price_rp * item.quantity;
+          if (!Number.isSafeInteger(lineTotalRp)) {
+            throw new ValidationError("Total baris belanja melebihi batas aman.", "items");
+          }
+          const nextTotalRp = totalRp + lineTotalRp;
+          if (!Number.isSafeInteger(nextTotalRp)) {
+            throw new ValidationError("Total belanja melebihi batas aman.", "items");
+          }
+          totalRp = nextTotalRp;
+          resolvedLines.push({
+            productId: product.id,
+            sku: product.sku,
+            name: product.name,
+            quantity: item.quantity,
+            unitPriceRp: product.price_rp,
+            lineTotalRp,
+          });
+        }
+
+        if (input.approvedUnitPrices !== undefined) {
+          const approvedMap = new Map(
+            input.approvedUnitPrices.map((p) => [p.productId, p.unitPriceRp]),
+          );
+          for (const line of resolvedLines) {
+            const approvedUnit = approvedMap.get(line.productId);
+            if (approvedUnit === undefined) {
+              throw new ValidationError(
+                `Snapshot harga disetujui untuk ${line.name} wajib disertakan.`,
+                "approvedUnitPrices",
+              );
+            }
+            if (approvedUnit !== line.unitPriceRp) {
+              throw new PriceChangedError(
+                `Harga ${line.name} berubah dari nilai yang disetujui.`,
+              );
+            }
+          }
+        }
+        if (input.approvedTotalRp !== undefined && input.approvedTotalRp !== totalRp) {
+          throw new PriceChangedError(
+            "Total belanja berubah dari nilai yang disetujui. Silakan periksa harga terbaru.",
+          );
+        }
+
+        if (input.creditAmountRp > totalRp) {
+          throw new ValidationError(
+            "creditAmountRp tidak boleh melebihi total belanja.",
+            "creditAmountRp",
+          );
+        }
+        const cashRemainderRp = totalRp - input.creditAmountRp;
+        const cashReceivedRp = normalizedCashReceivedRp;
+        if (cashRemainderRp === 0 && cashReceivedRp > 0) {
+          throw new ValidationError(
+            "Pembayaran tunai positif tidak diperbolehkan saat total sudah tertutup kredit penuh.",
+            "cashReceivedRp",
+          );
+        }
+        if (cashRemainderRp > 0 && cashReceivedRp < cashRemainderRp) {
+          throw new ValidationError(
+            "cashReceivedRp wajib mencukupi sisa pembayaran tunai.",
+            "cashReceivedRp",
+          );
+        }
+        const changeRp = cashRemainderRp === 0 ? 0 : cashReceivedRp - cashRemainderRp;
+        const dueAtMs =
+          policy.due_days !== null ? nowMs + Number(policy.due_days) * 86_400_000 : null;
+
+        db.prepare(
+          `INSERT INTO checkout_attempts (attempt_key, shift_id, cashier_id, request_hash, prepared_at_ms)
+           VALUES (?, ?, ?, ?, ?)`,
+        ).run(attemptKey, input.shiftId, actor.userId, requestHash, nowMs);
+        db.prepare(
+          `INSERT INTO checkout_attempt_quotes (attempt_key, quote_json, cash_received_rp, change_rp)
+           VALUES (?, ?, ?, ?)`,
+        ).run(
+          attemptKey,
+          JSON.stringify({
+            shiftId: input.shiftId,
+            cashierId: actor.userId,
+            memberId: input.memberId,
+            periodKey,
+            items: resolvedLines,
+            totalRp,
+            creditAmountRp: input.creditAmountRp,
+            cashRemainderRp,
+          }),
+          cashReceivedRp,
+          changeRp,
+        );
+
+        const saleNo = `CRD-${nowMs}-${hashHex.slice(0, 8).toUpperCase()}`;
+        const saleInsert = db
+          .prepare(
+            `INSERT INTO sales (sale_no, attempt_key, committed_at_ms, total_rp)
+             VALUES (?, ?, ?, ?)`,
+          )
+          .run(saleNo, attemptKey, nowMs, totalRp);
+        const saleId = Number(saleInsert.lastInsertRowid);
+
+        for (const line of resolvedLines) {
+          const siInsert = db
+            .prepare(
+              `INSERT INTO sale_items
+               (sale_id, product_id, sku_snapshot, name_snapshot, quantity, unit_price_rp, line_total_rp)
+               VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            )
+            .run(
+              saleId,
+              line.productId,
+              line.sku,
+              line.name,
+              line.quantity,
+              line.unitPriceRp,
+              line.lineTotalRp,
+            );
+          db.prepare(
+            `INSERT INTO inventory_movements (product_id, kind, delta, sale_item_id, actor_id, created_at_ms)
+             VALUES (?, 'SALE', ?, ?, ?, ?)`,
+          ).run(line.productId, -line.quantity, Number(siInsert.lastInsertRowid), actor.userId, nowMs);
+        }
+
+        if (cashRemainderRp > 0) {
+          db.prepare(
+            `INSERT INTO payments (sale_id, method_code, amount_rp, evidence_ref, verified_by, verified_at_ms)
+             VALUES (?, 'CASH', ?, NULL, NULL, NULL)`,
+          ).run(saleId, cashRemainderRp);
+        }
+
+        // V2-TASK-099/115: porsi kredit tercatat di member_receivable_entries (BUKAN kas masuk).
+        const recvInsert = db
+          .prepare(
+            `INSERT INTO member_receivable_entries (
+               entry_key, request_hash, member_id, period_key, kind, delta_rp,
+               sale_id, attempt_key, payment_channel, evidence_ref, confirmed_by,
+               confirmed_at_ms, due_at_ms, cash_movement_id, actor_id, created_at_ms
+             ) VALUES (?, ?, ?, ?, 'CREDIT_SALE', ?, ?, ?, NULL, NULL, NULL, NULL, ?, NULL, ?, ?)`,
+          )
+          .run(
+            `credit:${attemptKey}`,
+            requestHash,
+            input.memberId,
+            periodKey,
+            input.creditAmountRp,
+            saleId,
+            attemptKey,
+            dueAtMs,
+            actor.userId,
+            nowMs,
+          );
+        const recvEntryId = Number(recvInsert.lastInsertRowid);
+
+        writeCheckoutAudit(db, {
+          actorId: actor.userId,
+          action: "CHECKOUT_COMMITTED",
+          entityType: "sales",
+          entityId: saleId,
+          details: {
+            saleNo,
+            totalRp,
+            memberId: input.memberId,
+            periodKey,
+            creditChargedRp: input.creditAmountRp,
+            cashRemainderRp,
+            cashInflowFromCreditRp: 0,
+          },
+          nowMs,
+        });
+
+        const balanceAfterRp = readReceivableUpToEntry(input.memberId, recvEntryId);
+        db.exec("COMMIT");
+        return {
+          saleId,
+          saleNo,
+          attemptKey,
+          requestHash: hashHex,
+          status: "COMMITTED",
+          totalRp,
+          committedAtMs: nowMs,
+          memberId: input.memberId,
+          periodKey,
+          creditChargedRp: input.creditAmountRp,
+          receivableBalanceAfterRp: balanceAfterRp,
+          dueAtMs,
+          cashRemainderRp,
+          cashReceivedRp,
+          changeRp,
+          cashInflowFromCreditRp: 0,
+          duplicate: false,
+        };
+      } catch (error) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          /* Pertahankan error asli. */
+        }
+        throw error;
+      }
+    },
+
+    repayReceivable(actor: SessionUser, input: RepayReceivableInput): ReceivableEntryResult {
+      const allowedRoles: readonly ("ADMIN" | "CASHIER")[] =
+        input.paymentChannel === "CASH" ? ["CASHIER"] : ["ADMIN"];
+      assertDbActor(
+        actor,
+        allowedRoles,
+        input.paymentChannel === "CASH"
+          ? "Pelunasan tunai ke laci shift hanya untuk CASHIER."
+          : "Pelunasan bukti transfer non-tunai hanya untuk ADMIN.",
+      );
+      assertBiz15OperationalGate();
+
+      const repaymentKey = assertAttemptKey(input.repaymentKey);
+      if (!Number.isInteger(input.memberId) || input.memberId <= 0) {
+        throw new ValidationError("memberId tidak valid.", "memberId");
+      }
+      const periodKey = validatePeriodKey(input.periodKey);
+      if (!Number.isSafeInteger(input.amountRp) || input.amountRp <= 0) {
+        throw new ValidationError("amountRp harus bilangan bulat positif.", "amountRp");
+      }
+      if (input.paymentChannel !== "CASH" && input.paymentChannel !== "BANK_PROOF_MANUAL") {
+        throw new ValidationError("paymentChannel tidak valid.", "paymentChannel");
+      }
+      const evidenceRef =
+        typeof input.evidenceRef === "string" && input.evidenceRef.trim().length > 0
+          ? input.evidenceRef.trim()
+          : null;
+      if (input.paymentChannel === "CASH" && (!Number.isInteger(input.shiftId) || input.shiftId! <= 0)) {
+        throw new ValidationError("shiftId aktif wajib diisi untuk pelunasan tunai.", "shiftId");
+      }
+      if (input.paymentChannel === "BANK_PROOF_MANUAL" && !evidenceRef) {
+        throw new ValidationError("evidenceRef wajib diisi untuk bukti transfer.", "evidenceRef");
+      }
+
+      const canonical = JSON.stringify({
+        memberId: input.memberId,
+        periodKey,
+        amountRp: input.amountRp,
+        paymentChannel: input.paymentChannel,
+        shiftId: input.shiftId ?? null,
+        evidenceRef,
+      });
+      const requestHash = createHash("sha256").update(canonical).digest();
+
+      const existing = db
+        .prepare(
+          `SELECT id, entry_key, request_hash, member_id, period_key, kind, delta_rp,
+                  payment_channel, evidence_ref, cash_movement_id, actor_id, created_at_ms
+           FROM member_receivable_entries WHERE entry_key = ?`,
+        )
+        .get(repaymentKey) as
+        | {
+            id: number;
+            entry_key: string;
+            request_hash: Uint8Array;
+            member_id: number;
+            period_key: string;
+            kind: ReceivableEntryKind;
+            delta_rp: number;
+            payment_channel: ReceivablePaymentChannel | null;
+            evidence_ref: string | null;
+            cash_movement_id: number | null;
+            actor_id: number;
+            created_at_ms: number;
+          }
+        | undefined;
+      if (existing) {
+        if (!Buffer.from(existing.request_hash).equals(requestHash)) {
+          throw new IdempotencyConflictError("repaymentKey sudah dipakai dengan payload berbeda.");
+        }
+        return {
+          id: existing.id,
+          entryKey: existing.entry_key,
+          memberId: existing.member_id,
+          periodKey: existing.period_key,
+          kind: existing.kind,
+          deltaRp: Number(existing.delta_rp),
+          paymentChannel: existing.payment_channel,
+          evidenceRef: existing.evidence_ref,
+          cashMovementId: existing.cash_movement_id,
+          receivableBalanceAfterRp: readReceivableUpToEntry(existing.member_id, existing.id),
+          actorId: existing.actor_id,
+          createdAtMs: existing.created_at_ms,
+          duplicate: true,
+        };
+      }
+
+      const nowMs = now();
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const member = db
+          .prepare("SELECT id FROM members WHERE id = ?")
+          .get(input.memberId) as { id: number } | undefined;
+        if (!member) {
+          throw new NotFoundError("Member tidak ditemukan.");
+        }
+
+        // NEG-02: tolak overpay pada periode target agar saldo piutang periode tidak pernah negatif.
+        const periodOutstanding = readPeriodReceivable(input.memberId, periodKey);
+        if (input.amountRp > periodOutstanding) {
+          throw new CheckoutError(
+            "CONFLICT",
+            409,
+            "Nominal pelunasan melebihi saldo piutang member pada periode target.",
+          );
+        }
+
+        // NEG-02: pelunasan tunai wajib mencatat kas masuk (CASH_IN) di shift aktif secara atomik.
+        let cashMovementId: number | null = null;
+        if (input.paymentChannel === "CASH") {
+          cashMovementId = recordShiftReceivableCashIn(db, {
+            attemptKey: `recv-repay:${repaymentKey}`,
+            shiftId: input.shiftId!,
+            cashierId: actor.userId,
+            amountRp: input.amountRp,
+            referenceCode: repaymentKey,
+            nowMs,
+          });
+        }
+
+        const insertRes = db
+          .prepare(
+            `INSERT INTO member_receivable_entries (
+               entry_key, request_hash, member_id, period_key, kind, delta_rp,
+               sale_id, attempt_key, payment_channel, evidence_ref, confirmed_by,
+               confirmed_at_ms, due_at_ms, cash_movement_id, actor_id, created_at_ms
+             ) VALUES (?, ?, ?, ?, 'REPAYMENT', ?, NULL, NULL, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+          )
+          .run(
+            repaymentKey,
+            requestHash,
+            input.memberId,
+            periodKey,
+            -input.amountRp,
+            input.paymentChannel,
+            evidenceRef,
+            actor.userId,
+            nowMs,
+            cashMovementId,
+            actor.userId,
+            nowMs,
+          );
+        const entryId = Number(insertRes.lastInsertRowid);
+
+        writeAuthAudit(db, {
+          actorId: actor.userId,
+          action: "MEMBER_UPDATED",
+          entityType: "members",
+          entityId: input.memberId,
+          details: {
+            kind: "RECEIVABLE_REPAYMENT",
+            repaymentKey,
+            periodKey,
+            amountRp: input.amountRp,
+            paymentChannel: input.paymentChannel,
+            cashMovementId,
+          },
+          nowMs,
+        });
+
+        const balanceAfter = readReceivableUpToEntry(input.memberId, entryId);
+        db.exec("COMMIT");
+        return {
+          id: entryId,
+          entryKey: repaymentKey,
+          memberId: input.memberId,
+          periodKey,
+          kind: "REPAYMENT",
+          deltaRp: -input.amountRp,
+          paymentChannel: input.paymentChannel,
+          evidenceRef,
+          cashMovementId,
+          receivableBalanceAfterRp: balanceAfter,
+          actorId: actor.userId,
+          createdAtMs: nowMs,
+          duplicate: false,
+        };
+      } catch (error) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          /* Pertahankan error asli. */
+        }
+        throw error;
+      }
+    },
+
+    settleSalaryDeduction(
+      actor: SessionUser,
+      input: SettleSalaryDeductionInput,
+    ): ReceivableEntryResult {
+      assertDbActor(
+        actor,
+        ["ADMIN"],
+        "Hanya ADMIN yang boleh mengonfirmasi pelunasan potongan gaji.",
+      );
+      assertBiz15OperationalGate();
+
+      const settlementKey = assertAttemptKey(input.settlementKey);
+      if (!Number.isInteger(input.memberId) || input.memberId <= 0) {
+        throw new ValidationError("memberId tidak valid.", "memberId");
+      }
+      const periodKey = validatePeriodKey(input.periodKey);
+      if (!Number.isSafeInteger(input.amountRp) || input.amountRp <= 0) {
+        throw new ValidationError("amountRp harus bilangan bulat positif.", "amountRp");
+      }
+      const documentRef = typeof input.documentRef === "string" ? input.documentRef.trim() : "";
+      if (!documentRef) {
+        throw new ValidationError("documentRef bukti potongan gaji wajib diisi.", "documentRef");
+      }
+      // V2-TASK-125: bukti belum terkonfirmasi tidak boleh melunasi piutang.
+      if (input.settlementProofConfirmed !== true) {
+        throw new ValidationError(
+          "Pelunasan potongan gaji memerlukan konfirmasi bukti penerimaan (settlementProofConfirmed=true).",
+          "settlementProofConfirmed",
+        );
+      }
+
+      const canonical = JSON.stringify({
+        memberId: input.memberId,
+        periodKey,
+        amountRp: input.amountRp,
+        documentRef,
+        settlementProofConfirmed: true,
+      });
+      const requestHash = createHash("sha256").update(canonical).digest();
+
+      const existing = db
+        .prepare(
+          `SELECT id, entry_key, request_hash, member_id, period_key, kind, delta_rp,
+                  payment_channel, evidence_ref, cash_movement_id, actor_id, created_at_ms
+           FROM member_receivable_entries WHERE entry_key = ?`,
+        )
+        .get(settlementKey) as
+        | {
+            id: number;
+            entry_key: string;
+            request_hash: Uint8Array;
+            member_id: number;
+            period_key: string;
+            kind: ReceivableEntryKind;
+            delta_rp: number;
+            payment_channel: ReceivablePaymentChannel | null;
+            evidence_ref: string | null;
+            cash_movement_id: number | null;
+            actor_id: number;
+            created_at_ms: number;
+          }
+        | undefined;
+      if (existing) {
+        if (!Buffer.from(existing.request_hash).equals(requestHash)) {
+          throw new IdempotencyConflictError("settlementKey sudah dipakai dengan payload berbeda.");
+        }
+        return {
+          id: existing.id,
+          entryKey: existing.entry_key,
+          memberId: existing.member_id,
+          periodKey: existing.period_key,
+          kind: existing.kind,
+          deltaRp: Number(existing.delta_rp),
+          paymentChannel: existing.payment_channel,
+          evidenceRef: existing.evidence_ref,
+          cashMovementId: existing.cash_movement_id,
+          receivableBalanceAfterRp: readReceivableUpToEntry(existing.member_id, existing.id),
+          actorId: existing.actor_id,
+          createdAtMs: existing.created_at_ms,
+          duplicate: true,
+        };
+      }
+
+      const nowMs = now();
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const member = db
+          .prepare("SELECT id FROM members WHERE id = ?")
+          .get(input.memberId) as { id: number } | undefined;
+        if (!member) {
+          throw new NotFoundError("Member tidak ditemukan.");
+        }
+        const periodOutstanding = readPeriodReceivable(input.memberId, periodKey);
+        if (input.amountRp > periodOutstanding) {
+          throw new CheckoutError(
+            "CONFLICT",
+            409,
+            "Nominal potongan gaji melebihi saldo piutang member pada periode target.",
+          );
+        }
+
+        const insertRes = db
+          .prepare(
+            `INSERT INTO member_receivable_entries (
+               entry_key, request_hash, member_id, period_key, kind, delta_rp,
+               sale_id, attempt_key, payment_channel, evidence_ref, confirmed_by,
+               confirmed_at_ms, due_at_ms, cash_movement_id, actor_id, created_at_ms
+             ) VALUES (?, ?, ?, ?, 'SALARY_DEDUCTION_SETTLEMENT', ?, NULL, NULL, 'SALARY_DEDUCTION', ?, ?, ?, NULL, NULL, ?, ?)`,
+          )
+          .run(
+            settlementKey,
+            requestHash,
+            input.memberId,
+            periodKey,
+            -input.amountRp,
+            documentRef,
+            actor.userId,
+            nowMs,
+            actor.userId,
+            nowMs,
+          );
+        const entryId = Number(insertRes.lastInsertRowid);
+
+        writeAuthAudit(db, {
+          actorId: actor.userId,
+          action: "MEMBER_UPDATED",
+          entityType: "members",
+          entityId: input.memberId,
+          details: {
+            kind: "SALARY_DEDUCTION_SETTLEMENT",
+            settlementKey,
+            periodKey,
+            amountRp: input.amountRp,
+            documentRef,
+          },
+          nowMs,
+        });
+
+        const balanceAfter = readReceivableUpToEntry(input.memberId, entryId);
+        db.exec("COMMIT");
+        return {
+          id: entryId,
+          entryKey: settlementKey,
+          memberId: input.memberId,
+          periodKey,
+          kind: "SALARY_DEDUCTION_SETTLEMENT",
+          deltaRp: -input.amountRp,
+          paymentChannel: "SALARY_DEDUCTION",
+          evidenceRef: documentRef,
+          cashMovementId: null,
+          receivableBalanceAfterRp: balanceAfter,
+          actorId: actor.userId,
+          createdAtMs: nowMs,
+          duplicate: false,
+        };
+      } catch (error) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          /* Pertahankan error asli. */
+        }
+        throw error;
+      }
+    },
+
+    getBillingStatement(
+      actor: SessionUser,
+      query: { memberId: number; periodKey: string },
+    ): BillingStatementDto {
+      assertDbActor(
+        actor,
+        ["ADMIN", "CASHIER"],
+        "Hanya ADMIN atau CASHIER yang boleh membaca rekap tagihan member.",
+      );
+      assertBiz15OperationalGate();
+      if (!Number.isInteger(query.memberId) || query.memberId <= 0) {
+        throw new ValidationError("memberId tidak valid.", "memberId");
+      }
+      const periodKey = validatePeriodKey(query.periodKey);
+      const row = db
+        .prepare(
+          `SELECT
+             COALESCE(SUM(CASE WHEN kind = 'CREDIT_SALE' THEN delta_rp ELSE 0 END), 0) AS credit_total_rp,
+             COALESCE(SUM(CASE WHEN kind = 'REPAYMENT' THEN -delta_rp ELSE 0 END), 0) AS repayment_total_rp,
+             COALESCE(SUM(CASE WHEN kind = 'SALARY_DEDUCTION_SETTLEMENT' THEN -delta_rp ELSE 0 END), 0) AS salary_deduction_total_rp,
+             COALESCE(SUM(CASE WHEN kind = 'REPAYMENT' AND payment_channel = 'CASH' THEN -delta_rp ELSE 0 END), 0) AS cash_repaid_rp,
+             COALESCE(SUM(delta_rp), 0) AS outstanding_rp
+           FROM member_receivable_entries
+           WHERE member_id = ? AND period_key = ?`,
+        )
+        .get(query.memberId, periodKey) as {
+        credit_total_rp: number;
+        repayment_total_rp: number;
+        salary_deduction_total_rp: number;
+        cash_repaid_rp: number;
+        outstanding_rp: number;
+      };
+      return {
+        memberId: query.memberId,
+        periodKey,
+        creditTotalRp: Number(row.credit_total_rp),
+        repaymentTotalRp: Number(row.repayment_total_rp),
+        salaryDeductionTotalRp: Number(row.salary_deduction_total_rp),
+        cashRepaidRp: Number(row.cash_repaid_rp),
+        outstandingRp: Number(row.outstanding_rp),
+      };
+    },
+
+    getMemberTransactionHistory(
+      actor: SessionUser,
+      query: { memberId: number },
+    ): MemberTransactionHistoryDto {
+      assertDbActor(
+        actor,
+        ["ADMIN", "CASHIER"],
+        "Hanya ADMIN atau CASHIER yang boleh membaca riwayat transaksi member.",
+      );
+      assertBiz15OperationalGate();
+      if (!Number.isInteger(query.memberId) || query.memberId <= 0) {
+        throw new ValidationError("memberId tidak valid.", "memberId");
+      }
+      const member = db
+        .prepare("SELECT id FROM members WHERE id = ?")
+        .get(query.memberId) as { id: number } | undefined;
+      if (!member) {
+        throw new NotFoundError("Member tidak ditemukan.");
+      }
+
+      const allocations = db
+        .prepare(
+          `SELECT id, period_key, kind, delta_rp, sale_id, attempt_key, created_at_ms
+           FROM member_allocation_entries WHERE member_id = ? ORDER BY id ASC`,
+        )
+        .all(query.memberId) as Array<{
+        id: number;
+        period_key: string;
+        kind: AllocationEntryKind;
+        delta_rp: number;
+        sale_id: number | null;
+        attempt_key: string | null;
+        created_at_ms: number;
+      }>;
+
+      const receivables = db
+        .prepare(
+          `SELECT id, period_key, kind, delta_rp, sale_id, attempt_key, payment_channel, cash_movement_id, created_at_ms
+           FROM member_receivable_entries WHERE member_id = ? ORDER BY id ASC`,
+        )
+        .all(query.memberId) as Array<{
+        id: number;
+        period_key: string;
+        kind: ReceivableEntryKind;
+        delta_rp: number;
+        sale_id: number | null;
+        attempt_key: string | null;
+        payment_channel: ReceivablePaymentChannel | null;
+        cash_movement_id: number | null;
+        created_at_ms: number;
+      }>;
+
+      const sales = db
+        .prepare(
+          `SELECT s.id AS sale_id, s.sale_no, s.attempt_key, s.total_rp, s.committed_at_ms,
+                  CASE
+                    WHEN EXISTS (
+                      SELECT 1 FROM member_receivable_entries r
+                      WHERE r.sale_id = s.id AND r.member_id = ?
+                    ) THEN 'CREDIT'
+                    ELSE 'ALLOCATION'
+                  END AS funding_type
+           FROM sales s
+           WHERE s.id IN (
+             SELECT sale_id FROM member_allocation_entries WHERE member_id = ? AND sale_id IS NOT NULL
+             UNION
+             SELECT sale_id FROM member_receivable_entries WHERE member_id = ? AND sale_id IS NOT NULL
+           )
+           ORDER BY s.id ASC`,
+        )
+        .all(query.memberId, query.memberId, query.memberId) as Array<{
+        sale_id: number;
+        sale_no: string;
+        attempt_key: string;
+        total_rp: number;
+        committed_at_ms: number;
+        funding_type: "ALLOCATION" | "CREDIT";
+      }>;
+
+      return {
+        memberId: query.memberId,
+        sales: sales.map((s) => ({
+          saleId: Number(s.sale_id),
+          saleNo: String(s.sale_no),
+          attemptKey: String(s.attempt_key),
+          totalRp: Number(s.total_rp),
+          committedAtMs: Number(s.committed_at_ms),
+          fundingType: s.funding_type,
+        })),
+        allocations: allocations.map((a) => ({
+          id: Number(a.id),
+          periodKey: String(a.period_key),
+          kind: a.kind,
+          deltaRp: Number(a.delta_rp),
+          createdAtMs: Number(a.created_at_ms),
+        })),
+        receivables: receivables.map((r) => ({
+          id: Number(r.id),
+          periodKey: String(r.period_key),
+          kind: r.kind,
+          deltaRp: Number(r.delta_rp),
+          paymentChannel: r.payment_channel,
+          cashMovementId: r.cash_movement_id === null ? null : Number(r.cash_movement_id),
+          createdAtMs: Number(r.created_at_ms),
+        })),
+      };
     },
   };
 }

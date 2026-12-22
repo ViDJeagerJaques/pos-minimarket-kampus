@@ -384,11 +384,7 @@ function toDto(row: {
   };
 }
 
-export function createShiftService(db: DatabaseSync, deps: { now?: () => number } = {}): ShiftService {
-  const now = deps.now ?? (() => Date.now());
-
-  // Kandidat V2-WP-035: inisialisasi tabel ledger kas, approval, dan alokasi
-  // saat pembuatan service agar jalur baca (getCashLedgerSummary) tetap murni read-only.
+export function ensureShiftCashTables(db: DatabaseSync): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS cash_expense_approvals (
       id INTEGER PRIMARY KEY,
@@ -472,6 +468,53 @@ export function createShiftService(db: DatabaseSync, deps: { now?: () => number 
       SELECT RAISE(ABORT, 'Alokasi pembayaran supplier bersifat immutable dan tidak boleh dihapus.');
     END;
   `);
+}
+
+/**
+ * Mencatat kas masuk shift saat pelunasan tunai piutang member (V2-WP-033).
+ * Dipanggil di dalam transaksi write yang sama agar tidak pernah terjadi pelunasan
+ * tunai tanpa mutasi cash_movements shift aktif (NEG-02).
+ */
+export function recordShiftReceivableCashIn(
+  db: DatabaseSync,
+  params: {
+    attemptKey: string;
+    shiftId: number;
+    cashierId: number;
+    amountRp: number;
+    referenceCode: string;
+    nowMs: number;
+  },
+): number {
+  ensureShiftCashTables(db);
+  const shift = db
+    .prepare("SELECT id, cashier_id, closed_at_ms FROM shifts WHERE id = ?")
+    .get(params.shiftId) as { id: number; cashier_id: number; closed_at_ms: number | null } | undefined;
+  if (!shift || shift.closed_at_ms !== null || Number(shift.cashier_id) !== params.cashierId) {
+    throw new ShiftClosedError("Shift tidak aktif atau bukan milik kasir yang bertugas.");
+  }
+  const res = db
+    .prepare(
+      `INSERT INTO cash_movements (
+         attempt_key, shift_id, direction, category, amount_rp,
+         reason, reference_code, approval_id, supplier_id, receipt_id, invoice_id,
+         recorded_by, approved_by, recorded_at_ms
+       ) VALUES (?, ?, 'CASH_IN', 'OPERATIONAL', ?, 'PELUNASAN_PIUTANG_MEMBER', ?, NULL, NULL, NULL, NULL, ?, NULL, ?)`,
+    )
+    .run(
+      params.attemptKey,
+      params.shiftId,
+      params.amountRp,
+      params.referenceCode,
+      params.cashierId,
+      params.nowMs,
+    );
+  return Number(res.lastInsertRowid);
+}
+
+export function createShiftService(db: DatabaseSync, deps: { now?: () => number } = {}): ShiftService {
+  const now = deps.now ?? (() => Date.now());
+  ensureShiftCashTables(db);
 
   function assertActiveRole(actor: SessionUser, allowedRoles: readonly string[], forbiddenMsg: string): void {
     const row = db
