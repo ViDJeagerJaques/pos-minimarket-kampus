@@ -1570,6 +1570,32 @@ test("V2-WP-033 kredit, piutang, pelunasan tunai ke kas shift, potongan gaji ber
       p1Price * 2,
     );
 
+    // CodeRabbit #1: pelunasan / potongan gaji lintas periode (2026-11 saldo 0) ditolak 409
+    assert.throws(
+      () =>
+        creditSvc.repayReceivable(cashier, {
+          repaymentKey: "repay-wrong-period",
+          memberId: member.id,
+          periodKey: "2026-11",
+          amountRp: p1Price,
+          paymentChannel: "CASH",
+          shiftId: shift.id,
+        }),
+      (err: unknown) => err instanceof CheckoutError && err.httpStatus === 409,
+    );
+    assert.throws(
+      () =>
+        creditSvc.settleSalaryDeduction(admin, {
+          settlementKey: "sal-wrong-period",
+          memberId: member.id,
+          periodKey: "2026-11",
+          amountRp: p1Price,
+          documentRef: "DOC-GAJI-11",
+          settlementProofConfirmed: true,
+        }),
+      (err: unknown) => err instanceof CheckoutError && err.httpStatus === 409,
+    );
+
     // V2-TASK-117 & NEG-02: pelunasan cicilan tunai sah -> kurangi piutang + catat CASH_IN di cash_movements
     const repay1 = creditSvc.repayReceivable(cashier, {
       repaymentKey: "repay-cash-1",
@@ -1657,7 +1683,7 @@ test("V2-WP-033 kredit, piutang, pelunasan tunai ke kas shift, potongan gaji ber
     assert.equal(history.allocations.length, 1);
     assert.equal(history.receivables.length, 3);
 
-    // Gate BIZ-15 fail-closed pada profil operasional
+    // Gate BIZ-15 fail-closed pada profil operasional (baik getBillingStatement maupun queryMemberBillingSummary)
     const prevProfile = process.env.POS_DB_PROFILE;
     const prevBiz15 = process.env.POS_BIZ_15_APPROVED;
     try {
@@ -1666,6 +1692,15 @@ test("V2-WP-033 kredit, piutang, pelunasan tunai ke kas shift, potongan gaji ber
       assert.throws(
         () => creditSvc.getBillingStatement(cashier, { memberId: member.id, periodKey: "2026-12" }),
         (err: unknown) => err instanceof ForbiddenError,
+      );
+      assert.throws(
+        () => queryMemberBillingSummary(db, admin, { memberId: member.id, periodKey: "2026-12" }),
+        (err: unknown) => err instanceof ForbiddenError,
+      );
+      process.env.POS_BIZ_15_APPROVED = "1";
+      assert.equal(
+        queryMemberBillingSummary(db, admin, { memberId: member.id, periodKey: "2026-12" }).length,
+        1,
       );
     } finally {
       if (prevProfile === undefined) delete process.env.POS_DB_PROFILE;

@@ -2786,6 +2786,16 @@ export function createCreditCandidateService(
     return Number(row.outstanding_rp);
   };
 
+  const readPeriodReceivable = (memberId: number, periodKey: string): number => {
+    const row = db
+      .prepare(
+        `SELECT COALESCE(SUM(delta_rp), 0) AS outstanding_rp
+         FROM member_receivable_entries WHERE member_id = ? AND period_key = ?`,
+      )
+      .get(memberId, periodKey) as { outstanding_rp: number };
+    return Number(row.outstanding_rp);
+  };
+
   const readReceivableUpToEntry = (memberId: number, entryId: number): number => {
     const row = db
       .prepare(
@@ -3410,13 +3420,13 @@ export function createCreditCandidateService(
           throw new NotFoundError("Member tidak ditemukan.");
         }
 
-        // NEG-02: tolak overpay agar saldo piutang tidak pernah negatif.
-        const currentOutstanding = readTotalReceivable(input.memberId);
-        if (input.amountRp > currentOutstanding) {
+        // NEG-02: tolak overpay pada periode target agar saldo piutang periode tidak pernah negatif.
+        const periodOutstanding = readPeriodReceivable(input.memberId, periodKey);
+        if (input.amountRp > periodOutstanding) {
           throw new CheckoutError(
             "CONFLICT",
             409,
-            "Nominal pelunasan melebihi saldo piutang member.",
+            "Nominal pelunasan melebihi saldo piutang member pada periode target.",
           );
         }
 
@@ -3592,12 +3602,12 @@ export function createCreditCandidateService(
         if (!member) {
           throw new NotFoundError("Member tidak ditemukan.");
         }
-        const currentOutstanding = readTotalReceivable(input.memberId);
-        if (input.amountRp > currentOutstanding) {
+        const periodOutstanding = readPeriodReceivable(input.memberId, periodKey);
+        if (input.amountRp > periodOutstanding) {
           throw new CheckoutError(
             "CONFLICT",
             409,
-            "Nominal potongan gaji melebihi saldo piutang member.",
+            "Nominal potongan gaji melebihi saldo piutang member pada periode target.",
           );
         }
 

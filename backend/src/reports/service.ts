@@ -459,6 +459,13 @@ export function queryMemberBillingSummary(
   if (actor.role !== "ADMIN" && actor.role !== "CASHIER") {
     throw new ForbiddenError("Hanya ADMIN atau CASHIER yang boleh melihat rekap tagihan member.");
   }
+  const isOperational =
+    process.env.POS_DB_PROFILE === "operational" || process.env.NODE_ENV === "production";
+  if (isOperational && process.env.POS_BIZ_15_APPROVED !== "1") {
+    throw new ForbiddenError(
+      "Rekap tagihan member kandidat (V2-WP-033) dinonaktifkan pada profil operasional sampai BIZ-12..16 disahkan tertulis.",
+    );
+  }
   const hasTables = db
     .prepare(
       `SELECT COUNT(*) AS n FROM sqlite_master
