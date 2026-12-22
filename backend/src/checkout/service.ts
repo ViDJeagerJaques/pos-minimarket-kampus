@@ -2140,8 +2140,7 @@ export function createAllocationCandidateService(
       );
       assertBiz13OperationalGate();
 
-      const attemptKey = typeof input.attemptKey === "string" ? input.attemptKey.trim() : "";
-      if (!attemptKey) throw new ValidationError("attemptKey wajib diisi.", "attemptKey");
+      const attemptKey = assertAttemptKey(input.attemptKey);
       if (!Number.isInteger(input.shiftId) || input.shiftId <= 0) {
         throw new ValidationError("shiftId tidak valid.", "shiftId");
       }
@@ -2171,6 +2170,15 @@ export function createAllocationCandidateService(
         (!Number.isSafeInteger(input.approvedTotalRp) || input.approvedTotalRp < 0)
       ) {
         throw new ValidationError("approvedTotalRp tidak valid.", "approvedTotalRp");
+      }
+      if (
+        input.approvedTotalRp === undefined &&
+        (!Array.isArray(input.approvedUnitPrices) || input.approvedUnitPrices.length === 0)
+      ) {
+        throw new ValidationError(
+          "approvedTotalRp atau approvedUnitPrices lengkap wajib diisi.",
+          "approvedTotalRp",
+        );
       }
 
       const rawItems = input.items.map((item) => {
@@ -2334,7 +2342,14 @@ export function createAllocationCandidateService(
             throw new InsufficientStockError(`Stok ${product.name} tidak mencukupi.`);
           }
           const lineTotalRp = product.price_rp * item.quantity;
-          totalRp += lineTotalRp;
+          if (!Number.isSafeInteger(lineTotalRp)) {
+            throw new ValidationError("Total baris belanja melebihi batas aman.", "items");
+          }
+          const nextTotalRp = totalRp + lineTotalRp;
+          if (!Number.isSafeInteger(nextTotalRp)) {
+            throw new ValidationError("Total belanja melebihi batas aman.", "items");
+          }
+          totalRp = nextTotalRp;
           resolvedLines.push({
             productId: product.id,
             sku: product.sku,
@@ -2351,7 +2366,13 @@ export function createAllocationCandidateService(
           );
           for (const line of resolvedLines) {
             const approvedUnit = approvedMap.get(line.productId);
-            if (approvedUnit !== undefined && approvedUnit !== line.unitPriceRp) {
+            if (approvedUnit === undefined) {
+              throw new ValidationError(
+                `Snapshot harga disetujui untuk ${line.name} wajib disertakan.`,
+                "approvedUnitPrices",
+              );
+            }
+            if (approvedUnit !== line.unitPriceRp) {
               throw new PriceChangedError(
                 `Harga ${line.name} berubah dari nilai yang disetujui.`,
               );
@@ -2372,6 +2393,12 @@ export function createAllocationCandidateService(
         }
         const cashRemainderRp = totalRp - input.allocationAmountRp;
         const cashReceivedRp = normalizedCashReceivedRp;
+        if (cashRemainderRp === 0 && cashReceivedRp > 0) {
+          throw new ValidationError(
+            "Pembayaran tunai positif tidak diperbolehkan saat total sudah tertutup alokasi penuh.",
+            "cashReceivedRp",
+          );
+        }
         if (cashRemainderRp > 0 && cashReceivedRp < cashRemainderRp) {
           throw new ValidationError(
             "cashReceivedRp wajib mencukupi sisa pembayaran tunai.",

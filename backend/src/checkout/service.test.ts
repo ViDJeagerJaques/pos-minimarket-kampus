@@ -1385,6 +1385,51 @@ test("V2-WP-032 kandidat alokasi bulanan: top-up idempoten, saldo terpisah dari 
 
     const remainingAfterMixed = expectedRemaining - 500;
 
+    // Ronde 2 #1: attemptKey > 128 karakter ditolak ValidationError (assertAttemptKey)
+    assert.throws(
+      () =>
+        allocSvc.commitAllocationCheckout(cashier, {
+          attemptKey: "a".repeat(129),
+          shiftId: shift.id,
+          memberId: member.id,
+          periodKey: "2026-12",
+          items: [{ productId: 1, quantity: 1 }],
+          allocationAmountRp: p1Price,
+          approvedTotalRp: p1Price,
+        }),
+      (err: unknown) => err instanceof ValidationError,
+    );
+
+    // Ronde 2 #3: menghilangkan kedua field persetujuan (approvedTotalRp & approvedUnitPrices) ditolak
+    assert.throws(
+      () =>
+        allocSvc.commitAllocationCheckout(cashier, {
+          attemptKey: "alc-co-no-approval",
+          shiftId: shift.id,
+          memberId: member.id,
+          periodKey: "2026-12",
+          items: [{ productId: 1, quantity: 1 }],
+          allocationAmountRp: p1Price,
+        }),
+      (err: unknown) => err instanceof ValidationError,
+    );
+
+    // Ronde 2 #2: alokasi penuh + cashReceivedRp > 0 ditolak ValidationError (tidak diabaikan diam-diam)
+    assert.throws(
+      () =>
+        allocSvc.commitAllocationCheckout(cashier, {
+          attemptKey: "alc-co-over-cash",
+          shiftId: shift.id,
+          memberId: member.id,
+          periodKey: "2026-12",
+          items: [{ productId: 1, quantity: 1 }],
+          allocationAmountRp: p1Price,
+          cashReceivedRp: 500,
+          approvedTotalRp: p1Price,
+        }),
+      (err: unknown) => err instanceof ValidationError,
+    );
+
     // NEG-01: gagal stok di tengah transaksi rollback utuh; saldo alokasi tetap remainingAfterMixed
     assert.throws(
       () =>
@@ -1396,6 +1441,7 @@ test("V2-WP-032 kandidat alokasi bulanan: top-up idempoten, saldo terpisah dari 
           items: [{ productId: 2, quantity: 99 }],
           allocationAmountRp: remainingAfterMixed,
           cashReceivedRp: 999_999,
+          approvedTotalRp: 999_999,
         }),
       (err: unknown) => err instanceof InsufficientStockError,
     );
@@ -1414,6 +1460,7 @@ test("V2-WP-032 kandidat alokasi bulanan: top-up idempoten, saldo terpisah dari 
           periodKey: "2026-12",
           items: [{ productId: 1, quantity: 2 }],
           allocationAmountRp: p1Price * 2,
+          approvedTotalRp: p1Price * 2,
         }),
       (err: unknown) => err instanceof CheckoutError && err.httpStatus === 409,
     );
