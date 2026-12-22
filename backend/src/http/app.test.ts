@@ -18,7 +18,7 @@ import { createSessionStore, type SessionStore } from "../auth/session.ts";
 import { hashPassword } from "../auth/password.ts";
 import { createCatalogService } from "../catalog/service.ts";
 import { createReceivingService } from "../receiving/service.ts";
-import { createCheckoutService } from "../checkout/service.ts";
+import { createCheckoutService, createMemberCandidateService } from "../checkout/service.ts";
 import { createShiftService } from "../shift/service.ts";
 import { createSecurityLogger, type SecurityLogger } from "../security/securityLog.ts";
 import {
@@ -1349,6 +1349,108 @@ test("NEG-01 (AUTH-V2-18/19): SYSTEM_ADMIN hanya health/backup/recovery dan waji
     } else {
       process.env.POS_BIZ_21_APPROVED = prevBiz21;
     }
+    await running?.close();
+    db?.close();
+    database?.cleanup();
+  }
+});
+
+test("HTTP V2-WP-030 kandidat member: RBAC, OBS-15 lookup, NEG-01 nonaktif ditolak, gate BIZ-12 fail-closed", async () => {
+  let database: ReturnType<typeof createTempDatabase> | undefined;
+  let db: DatabaseSync | undefined;
+  let running: RunningServer | undefined;
+  const prevProfile = process.env.POS_DB_PROFILE;
+  const prevBiz12 = process.env.POS_BIZ_12_APPROVED;
+  try {
+    database = createTempDatabase();
+    db = database.open();
+    migrateFresh(database);
+    const now = () => FIXED_NOW;
+    const adminPassword = makeRuntimePassword("admin-m");
+    const cashierPassword = makeRuntimePassword("cashier-m");
+    db.prepare(
+      `INSERT INTO users (id, username, password_hash, role, active, created_at_ms)
+       VALUES (1, 'admin.m', ?, 'ADMIN', 1, ?),
+              (2, 'cashier.m', ?, 'CASHIER', 1, ?)`,
+    ).run(hashPassword(adminPassword), FIXED_NOW, hashPassword(cashierPassword), FIXED_NOW);
+
+    const sessions = createSessionStore(db, { secret: makeRuntimeSecret(), ttlMs: 60_000, now });
+    const securityLog = createSecurityLogger({ sink: () => {}, now });
+    const auth = createAuthService(db, { sessions, securityLog, now });
+    const memberCandidate = createMemberCandidateService(db, { now });
+
+    running = await startHttpServer({
+      auth,
+      sessions,
+      securityLog,
+      memberCandidate,
+      now,
+      port: 0,
+    });
+    const base = running.url;
+    const adminToken = ((await login(base, "admin.m", adminPassword)).json as { data: { token: string } }).data.token;
+    const cashierToken = ((await login(base, "cashier.m", cashierPassword)).json as { data: { token: string } }).data.token;
+
+    // CASHIER dilarang membuat master member -> 403
+    const forbiddenCreate = await call(base, "/members", {
+      method: "POST",
+      token: cashierToken,
+      payload: JSON.stringify({
+        memberKey: "http-mem-forbid",
+        memberCode: "007",
+        fullName: "Kasir Coba",
+        memberGroup: "KARYAWAN",
+      }),
+    });
+    assert.equal(forbiddenCreate.status, 403);
+
+    // ADMIN buat member -> 201, PII tidak ada di response
+    const createdRes = await call(base, "/members", {
+      method: "POST",
+      token: adminToken,
+      payload: JSON.stringify({
+        memberKey: "http-mem-1",
+        memberCode: "0077",
+        identityNo: "19900077",
+        fullName: "Siti Aminah",
+        memberGroup: "KARYAWAN",
+        phone: "0899999999",
+      }),
+    });
+    assert.equal(createdRes.status, 201);
+    const createdMember = (createdRes.json as { data: { id: number; memberCode: string } }).data;
+    assert.equal(createdMember.memberCode, "0077");
+    assert.equal("phone" in createdMember, false);
+
+    // CASHIER lookup pakai leading zero -> ketemu 1
+    const lookupRes = await call(base, "/members/lookup?code=0077", { token: cashierToken });
+    assert.equal(lookupRes.status, 200);
+    assert.equal((lookupRes.json as { data: unknown[] }).data.length, 1);
+
+    // ADMIN nonaktifkan -> CASHIER credit-eligibility ditolak 409
+    const deactivateRes = await call(base, `/members/${createdMember.id}/status`, {
+      method: "POST",
+      token: adminToken,
+      payload: JSON.stringify({ active: false, reasonCode: "ADMIN_DEACTIVATED" }),
+    });
+    assert.equal(deactivateRes.status, 200);
+    const creditCheck = await call(base, `/members/${createdMember.id}/credit-eligibility`, {
+      method: "POST",
+      token: cashierToken,
+      payload: JSON.stringify({}),
+    });
+    assert.equal(creditCheck.status, 409);
+
+    // Gate BIZ-12 fail-closed pada profil operasional
+    process.env.POS_DB_PROFILE = "operational";
+    delete process.env.POS_BIZ_12_APPROVED;
+    const blockedLookup = await call(base, "/members/lookup?code=0077", { token: cashierToken });
+    assert.equal(blockedLookup.status, 403);
+  } finally {
+    if (prevProfile === undefined) delete process.env.POS_DB_PROFILE;
+    else process.env.POS_DB_PROFILE = prevProfile;
+    if (prevBiz12 === undefined) delete process.env.POS_BIZ_12_APPROVED;
+    else process.env.POS_BIZ_12_APPROVED = prevBiz12;
     await running?.close();
     db?.close();
     database?.cleanup();

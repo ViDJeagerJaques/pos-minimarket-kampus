@@ -14,6 +14,10 @@ export const AUTH_AUDIT_ACTIONS = [
   "EMERGENCY_RECOVERY_ISSUED",
   "EMERGENCY_RECOVERY_CONSUMED",
   "EMERGENCY_RECOVERY_REVOKED",
+  "MEMBER_CREATED",
+  "MEMBER_UPDATED",
+  "MEMBER_STATUS_CHANGED",
+  "MEMBER_LOOKUP_REJECTED",
 ] as const;
 
 export type AuthAuditAction = (typeof AUTH_AUDIT_ACTIONS)[number];
@@ -47,7 +51,7 @@ function sanitizeDetails(details: AuthAuditDetails): string {
 export type AuthAuditEntry = {
   actorId: number;
   action: AuthAuditAction;
-  entityType: "users" | "emergency_recovery_tokens";
+  entityType: "users" | "emergency_recovery_tokens" | "members";
   entityId: number;
   details: AuthAuditDetails;
   nowMs: number;
