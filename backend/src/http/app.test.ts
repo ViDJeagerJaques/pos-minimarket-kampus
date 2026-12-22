@@ -1431,7 +1431,7 @@ test("HTTP V2-WP-030 kandidat member: RBAC, OBS-15 lookup, NEG-01 nonaktif ditol
     const deactivateRes = await call(base, `/members/${createdMember.id}/status`, {
       method: "POST",
       token: adminToken,
-      payload: JSON.stringify({ active: false, reason: "Nonaktif uji" }),
+      payload: JSON.stringify({ active: false, reasonCode: "ADMIN_DEACTIVATED" }),
     });
     assert.equal(deactivateRes.status, 200);
     const creditCheck = await call(base, `/members/${createdMember.id}/credit-eligibility`, {

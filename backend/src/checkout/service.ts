@@ -1278,10 +1278,21 @@ export type CreateMemberCandidateInput = {
   note?: string | null;
 };
 
+export const MEMBER_STATUS_REASON_CODES = [
+  "ADMIN_ACTIVATED",
+  "ADMIN_DEACTIVATED",
+  "RESIGNED",
+  "GRADUATED",
+  "POLICY_REVIEW",
+  "DATA_CORRECTION",
+  "OTHER",
+] as const;
+export type MemberStatusReasonCode = (typeof MEMBER_STATUS_REASON_CODES)[number];
+
 export type SetMemberStatusInput = {
   active: boolean;
   creditEligible?: boolean;
-  reason?: string;
+  reasonCode?: MemberStatusReasonCode;
 };
 
 export type LookupMembersQuery = {
@@ -1373,12 +1384,28 @@ export function createMemberCandidateService(
       )
       .get(memberId) as MemberRow | undefined;
 
+  const assertDbMemberActor = (
+    actor: SessionUser,
+    allowedRoles: readonly ("ADMIN" | "CASHIER")[],
+    forbiddenMessage: string,
+  ): void => {
+    if (!actor || !Number.isInteger(actor.userId) || actor.userId <= 0) {
+      throw new AuthRequiredError();
+    }
+    const row = db
+      .prepare("SELECT id, role, active FROM users WHERE id = ?")
+      .get(actor.userId) as { id: number; role: string; active: number } | undefined;
+    if (!row || row.active !== 1) {
+      throw new AuthRequiredError();
+    }
+    if (!allowedRoles.includes(row.role as "ADMIN" | "CASHIER")) {
+      throw new ForbiddenError(forbiddenMessage);
+    }
+  };
+
   return {
     createMember(actor: SessionUser, input: CreateMemberCandidateInput): MemberPublicSummary {
-      if (!actor) throw new AuthRequiredError();
-      if (actor.role !== "ADMIN") {
-        throw new ForbiddenError("Hanya ADMIN yang boleh membuat master member kandidat.");
-      }
+      assertDbMemberActor(actor, ["ADMIN"], "Hanya ADMIN yang boleh membuat master member kandidat.");
       assertBiz12OperationalGate();
 
       const memberKey = typeof input.memberKey === "string" ? input.memberKey.trim() : "";
@@ -1390,10 +1417,16 @@ export function createMemberCandidateService(
           : null;
       const fullName = typeof input.fullName === "string" ? input.fullName.trim() : "";
       const memberGroup = input.memberGroup;
-      const active = input.active !== undefined ? Boolean(input.active) : true;
+      if (input.active !== undefined && typeof input.active !== "boolean") {
+        throw new ValidationError("active wajib boolean.");
+      }
+      if (input.creditEligible !== undefined && typeof input.creditEligible !== "boolean") {
+        throw new ValidationError("creditEligible wajib boolean.");
+      }
+      const active = input.active !== undefined ? input.active : true;
       const creditEligible =
         input.creditEligible !== undefined
-          ? Boolean(input.creditEligible)
+          ? input.creditEligible
           : memberGroup !== "UMUM_PENDING_BIZ12";
       const phone =
         typeof input.phone === "string" && input.phone.trim().length > 0
@@ -1418,6 +1451,8 @@ export function createMemberCandidateService(
         memberGroup,
         active,
         creditEligible,
+        phone,
+        note,
       });
       const requestHash = createHash("sha256").update(canonical).digest();
 
@@ -1515,16 +1550,22 @@ export function createMemberCandidateService(
       memberId: number,
       input: SetMemberStatusInput,
     ): MemberPublicSummary {
-      if (!actor) throw new AuthRequiredError();
-      if (actor.role !== "ADMIN") {
-        throw new ForbiddenError("Hanya ADMIN yang boleh mengubah status member.");
-      }
+      assertDbMemberActor(actor, ["ADMIN"], "Hanya ADMIN yang boleh mengubah status member.");
       assertBiz12OperationalGate();
       if (!Number.isInteger(memberId) || memberId <= 0) {
         throw new ValidationError("memberId tidak valid.");
       }
       if (typeof input.active !== "boolean") {
         throw new ValidationError("active wajib boolean.");
+      }
+      if (input.creditEligible !== undefined && typeof input.creditEligible !== "boolean") {
+        throw new ValidationError("creditEligible wajib boolean.");
+      }
+      if (
+        input.reasonCode !== undefined &&
+        !MEMBER_STATUS_REASON_CODES.includes(input.reasonCode)
+      ) {
+        throw new ValidationError("reasonCode status member tidak valid.");
       }
 
       const existing = getMemberRowById(memberId);
@@ -1534,15 +1575,12 @@ export function createMemberCandidateService(
 
       const nextActive = input.active ? 1 : 0;
       const nextCreditEligible =
-        typeof input.creditEligible === "boolean"
+        input.creditEligible !== undefined
           ? input.creditEligible
             ? 1
             : 0
           : existing.credit_eligible;
-      const reason =
-        typeof input.reason === "string" && input.reason.trim().length > 0
-          ? input.reason.trim().slice(0, 120)
-          : null;
+      const reasonCode = input.reasonCode ?? null;
       const nowMs = now();
 
       db.exec("BEGIN IMMEDIATE");
@@ -1562,7 +1600,7 @@ export function createMemberCandidateService(
             memberCode: existing.member_code,
             active: nextActive === 1,
             creditEligible: nextCreditEligible === 1,
-            reason,
+            reasonCode,
           },
           nowMs,
         });
@@ -1581,10 +1619,11 @@ export function createMemberCandidateService(
     },
 
     lookupMembers(actor: SessionUser, query: LookupMembersQuery): MemberPublicSummary[] {
-      if (!actor) throw new AuthRequiredError();
-      if (actor.role !== "ADMIN" && actor.role !== "CASHIER") {
-        throw new ForbiddenError("Hanya ADMIN atau CASHIER yang boleh mencari member.");
-      }
+      assertDbMemberActor(
+        actor,
+        ["ADMIN", "CASHIER"],
+        "Hanya ADMIN atau CASHIER yang boleh mencari member.",
+      );
       assertBiz12OperationalGate();
 
       const code = typeof query.code === "string" ? query.code.trim() : "";
@@ -1630,10 +1669,11 @@ export function createMemberCandidateService(
     },
 
     assertMemberEligibleForCredit(actor: SessionUser, memberId: number): MemberPublicSummary {
-      if (!actor) throw new AuthRequiredError();
-      if (actor.role !== "ADMIN" && actor.role !== "CASHIER") {
-        throw new ForbiddenError("Peran tidak diizinkan memeriksa kelayakan member.");
-      }
+      assertDbMemberActor(
+        actor,
+        ["ADMIN", "CASHIER"],
+        "Peran tidak diizinkan memeriksa kelayakan member.",
+      );
       assertBiz12OperationalGate();
       if (!Number.isInteger(memberId) || memberId <= 0) {
         throw new ValidationError("memberId tidak valid.");

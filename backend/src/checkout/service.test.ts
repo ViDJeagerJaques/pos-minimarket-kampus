@@ -941,6 +941,58 @@ test("V2-WP-030 kandidat member: idempoten, OBS-15 leading zero & disambiguasi n
       (err: unknown) => err instanceof IdempotencyConflictError,
     );
 
+    // Retry memberKey sama dengan phone atau note berbeda -> 409 IdempotencyConflictError
+    assert.throws(
+      () =>
+        svc.createMember(admin, {
+          memberKey: "mem-key-1",
+          memberCode: "00123",
+          identityNo: "0001999001",
+          fullName: "Budi Santoso",
+          memberGroup: "DOSEN",
+          phone: "081111111111",
+          note: "Dosen Tetap PII rahasia",
+        }),
+      (err: unknown) => err instanceof IdempotencyConflictError,
+    );
+    assert.throws(
+      () =>
+        svc.createMember(admin, {
+          memberKey: "mem-key-1",
+          memberCode: "00123",
+          identityNo: "0001999001",
+          fullName: "Budi Santoso",
+          memberGroup: "DOSEN",
+          phone: "081234567890",
+          note: "Catatan diubah",
+        }),
+      (err: unknown) => err instanceof IdempotencyConflictError,
+    );
+
+    // Non-boolean active / creditEligible ditolak ValidationError
+    assert.throws(
+      () =>
+        svc.createMember(admin, {
+          memberKey: "mem-key-bad-bool",
+          memberCode: "00888",
+          fullName: "Bad Bool",
+          memberGroup: "DOSEN",
+          active: "false" as unknown as boolean,
+        }),
+      (err: unknown) => err instanceof ValidationError,
+    );
+    assert.throws(
+      () =>
+        svc.createMember(admin, {
+          memberKey: "mem-key-bad-bool-2",
+          memberCode: "00889",
+          fullName: "Bad Bool 2",
+          memberGroup: "DOSEN",
+          creditEligible: "true" as unknown as boolean,
+        }),
+      (err: unknown) => err instanceof ValidationError,
+    );
+
     // NEG-01: identitas / memberCode duplikat ditolak 409
     assert.throws(
       () =>
@@ -988,10 +1040,28 @@ test("V2-WP-030 kandidat member: idempoten, OBS-15 leading zero & disambiguasi n
       ["00123", "123"],
     );
 
+    // Non-boolean creditEligible atau reasonCode bebas ditolak ValidationError
+    assert.throws(
+      () =>
+        svc.setMemberStatus(admin, m1.id, {
+          active: false,
+          creditEligible: "false" as unknown as boolean,
+        }),
+      (err: unknown) => err instanceof ValidationError,
+    );
+    assert.throws(
+      () =>
+        svc.setMemberStatus(admin, m1.id, {
+          active: false,
+          reasonCode: "PII bebas 081234" as unknown as "RESIGNED",
+        }),
+      (err: unknown) => err instanceof ValidationError,
+    );
+
     // NEG-01: nonaktifkan m1 -> tidak boleh dipakai untuk transaksi kredit/member
     const deactivated = svc.setMemberStatus(admin, m1.id, {
       active: false,
-      reason: "Resign",
+      reasonCode: "RESIGNED",
     });
     assert.equal(deactivated.active, false);
     assert.throws(
@@ -1031,6 +1101,24 @@ test("V2-WP-030 kandidat member: idempoten, OBS-15 leading zero & disambiguasi n
       if (prevBiz12 === undefined) delete process.env.POS_BIZ_12_APPROVED;
       else process.env.POS_BIZ_12_APPROVED = prevBiz12;
     }
+
+    // Token/SessionUser basi: ADMIN diturunkan ke CASHIER atau dinonaktifkan di DB ditolak
+    db.prepare("UPDATE users SET role = 'CASHIER' WHERE id = ?").run(admin.userId);
+    assert.throws(
+      () =>
+        svc.createMember(admin, {
+          memberKey: "mem-key-demoted",
+          memberCode: "00777",
+          fullName: "Demoted Admin",
+          memberGroup: "KARYAWAN",
+        }),
+      (err: unknown) => err instanceof ForbiddenError,
+    );
+    db.prepare("UPDATE users SET active = 0 WHERE id = ?").run(admin.userId);
+    assert.throws(
+      () => svc.lookupMembers(admin, { code: "123" }),
+      (err: unknown) => err instanceof AuthRequiredError,
+    );
   } finally {
     db.close();
     database.cleanup();
