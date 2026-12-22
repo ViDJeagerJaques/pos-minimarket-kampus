@@ -25,6 +25,7 @@ import {
 } from "./errors.ts";
 import {
   computeCheckoutHash,
+  createAllocationCandidateService,
   createCheckoutCandidateService,
   createCheckoutService,
   createMemberCandidateService,
@@ -1176,6 +1177,160 @@ test("V2-WP-030 kandidat member: idempoten, OBS-15 leading zero & disambiguasi n
       () => svc.lookupMembers(admin, { code: "123" }),
       (err: unknown) => err instanceof AuthRequiredError,
     );
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-WP-032 kandidat alokasi bulanan: top-up idempoten, saldo terpisah dari piutang, NEG-01 (rollback/tanpa minus) & NEG-02 (retry tanpa debit ganda)", () => {
+  const { database, db, admin, cashier, shift } = setup();
+  try {
+    const memberSvc = createMemberCandidateService(db, { now: () => FIXED_NOW });
+    const allocSvc = createAllocationCandidateService(db, { now: () => FIXED_NOW });
+
+    const member = memberSvc.createMember(admin, {
+      memberKey: "alloc-mem-1",
+      memberCode: "00501",
+      fullName: "Dosen Alokasi",
+      memberGroup: "DOSEN",
+    });
+
+    // V2-TASK-113: CASHIER dilarang top-up alokasi -> ForbiddenError
+    assert.throws(
+      () =>
+        allocSvc.topUpAllocation(cashier, {
+          topUpKey: "topup-forbid",
+          memberId: member.id,
+          periodKey: "2026-12",
+          amountRp: 50_000,
+          fundingSource: "SUBSIDI_KAMPUS",
+          approvalRef: "APP-01",
+        }),
+      (err: unknown) => err instanceof ForbiddenError,
+    );
+
+    const p1Price = (db.prepare("SELECT price_rp FROM products WHERE id = 1").get() as { price_rp: number }).price_rp;
+    const initialTopUp = p1Price * 2 + 500;
+    const expectedRemaining = initialTopUp - p1Price;
+
+    // Top-up sah + replay idempoten tidak menggandakan saldo
+    const topup1 = allocSvc.topUpAllocation(admin, {
+      topUpKey: "topup-2026-12-1",
+      memberId: member.id,
+      periodKey: "2026-12",
+      amountRp: initialTopUp,
+      fundingSource: "SUBSIDI_KAMPUS",
+      approvalRef: "APP-2026-12-01",
+    });
+    assert.equal(topup1.duplicate, false);
+    assert.equal(topup1.balanceAfterRp, initialTopUp);
+
+    const topup1Replay = allocSvc.topUpAllocation(admin, {
+      topUpKey: "topup-2026-12-1",
+      memberId: member.id,
+      periodKey: "2026-12",
+      amountRp: initialTopUp,
+      fundingSource: "SUBSIDI_KAMPUS",
+      approvalRef: "APP-2026-12-01",
+    });
+    assert.equal(topup1Replay.duplicate, true);
+    assert.equal(topup1Replay.balanceAfterRp, initialTopUp);
+
+    // Top-up key sama dengan nominal berbeda -> IdempotencyConflictError
+    assert.throws(
+      () =>
+        allocSvc.topUpAllocation(admin, {
+          topUpKey: "topup-2026-12-1",
+          memberId: member.id,
+          periodKey: "2026-12",
+          amountRp: initialTopUp + 1_000,
+          fundingSource: "SUBSIDI_KAMPUS",
+          approvalRef: "APP-2026-12-01",
+        }),
+      (err: unknown) => err instanceof IdempotencyConflictError,
+    );
+
+    // V2-TASK-101: checkout produk 1 (qty 1) dibayar penuh alokasi
+    const co1 = allocSvc.commitAllocationCheckout(cashier, {
+      attemptKey: "alc-co-1",
+      shiftId: shift.id,
+      memberId: member.id,
+      periodKey: "2026-12",
+      items: [{ productId: 1, quantity: 1 }],
+      allocationAmountRp: p1Price,
+    });
+    assert.equal(co1.duplicate, false);
+    assert.equal(co1.receivableCreated, false);
+    assert.equal(co1.allocationDebitedRp, p1Price);
+    assert.equal(co1.allocationBalanceAfterRp, expectedRemaining);
+
+    // NEG-02: retry identik TIDAK memotong saldo alokasi dua kali
+    const co1Retry = allocSvc.commitAllocationCheckout(cashier, {
+      attemptKey: "alc-co-1",
+      shiftId: shift.id,
+      memberId: member.id,
+      periodKey: "2026-12",
+      items: [{ productId: 1, quantity: 1 }],
+      allocationAmountRp: p1Price,
+    });
+    assert.equal(co1Retry.duplicate, true);
+    assert.equal(co1Retry.saleId, co1.saleId);
+    assert.equal(co1Retry.allocationBalanceAfterRp, expectedRemaining);
+
+    // NEG-01: gagal stok di tengah transaksi rollback utuh; saldo alokasi tetap expectedRemaining
+    assert.throws(
+      () =>
+        allocSvc.commitAllocationCheckout(cashier, {
+          attemptKey: "alc-co-rollback-stock",
+          shiftId: shift.id,
+          memberId: member.id,
+          periodKey: "2026-12",
+          items: [{ productId: 2, quantity: 99 }],
+          allocationAmountRp: expectedRemaining,
+          cashReceivedRp: 999_999,
+        }),
+      (err: unknown) => err instanceof InsufficientStockError,
+    );
+    assert.equal(
+      allocSvc.getAllocationBalance(cashier, { memberId: member.id, periodKey: "2026-12" }).balanceRp,
+      expectedRemaining,
+    );
+
+    // NEG-01: saldo alokasi kurang (expectedRemaining < p1Price * 2) ditolak 409; saldo tidak negatif
+    assert.throws(
+      () =>
+        allocSvc.commitAllocationCheckout(cashier, {
+          attemptKey: "alc-co-insufficient-alloc",
+          shiftId: shift.id,
+          memberId: member.id,
+          periodKey: "2026-12",
+          items: [{ productId: 1, quantity: 2 }],
+          allocationAmountRp: p1Price * 2,
+        }),
+      (err: unknown) => err instanceof CheckoutError && err.httpStatus === 409,
+    );
+    assert.equal(
+      allocSvc.getAllocationBalance(cashier, { memberId: member.id, periodKey: "2026-12" }).balanceRp,
+      expectedRemaining,
+    );
+
+    // Gate BIZ-13 fail-closed pada profil operasional
+    const prevProfile = process.env.POS_DB_PROFILE;
+    const prevBiz13 = process.env.POS_BIZ_13_APPROVED;
+    try {
+      process.env.POS_DB_PROFILE = "operational";
+      delete process.env.POS_BIZ_13_APPROVED;
+      assert.throws(
+        () => allocSvc.getAllocationBalance(cashier, { memberId: member.id, periodKey: "2026-12" }),
+        (err: unknown) => err instanceof ForbiddenError,
+      );
+    } finally {
+      if (prevProfile === undefined) delete process.env.POS_DB_PROFILE;
+      else process.env.POS_DB_PROFILE = prevProfile;
+      if (prevBiz13 === undefined) delete process.env.POS_BIZ_13_APPROVED;
+      else process.env.POS_BIZ_13_APPROVED = prevBiz13;
+    }
   } finally {
     db.close();
     database.cleanup();
