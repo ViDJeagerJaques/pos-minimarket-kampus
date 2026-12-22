@@ -13,6 +13,7 @@ import {
   migrateFresh,
 } from "../../db/test/helpers.ts";
 import { getStockBalance } from "../inventory/ledger.ts";
+import { queryMemberBillingSummary } from "../reports/service.ts";
 import { createShiftService } from "../shift/service.ts";
 import {
   AttemptAbandonedError,
@@ -28,6 +29,7 @@ import {
   createAllocationCandidateService,
   createCheckoutCandidateService,
   createCheckoutService,
+  createCreditCandidateService,
   createMemberCandidateService,
   validateEdcManualPayment,
   validateLineDiscount,
@@ -1484,6 +1486,192 @@ test("V2-WP-032 kandidat alokasi bulanan: top-up idempoten, saldo terpisah dari 
       else process.env.POS_DB_PROFILE = prevProfile;
       if (prevBiz13 === undefined) delete process.env.POS_BIZ_13_APPROVED;
       else process.env.POS_BIZ_13_APPROVED = prevBiz13;
+    }
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-WP-033 kredit, piutang, pelunasan tunai ke kas shift, potongan gaji berbukti, NEG-01 (limit) & NEG-02 (kas/overpay)", () => {
+  const { database, db, admin, cashier, shift } = setup();
+  try {
+    const memberSvc = createMemberCandidateService(db, { now: () => FIXED_NOW });
+    const allocSvc = createAllocationCandidateService(db, { now: () => FIXED_NOW });
+    const creditSvc = createCreditCandidateService(db, { now: () => FIXED_NOW });
+    const checkoutSvc = createCheckoutService(db, { now: () => FIXED_NOW });
+
+    const p1Price = (db.prepare("SELECT price_rp FROM products WHERE id = 1").get() as { price_rp: number }).price_rp;
+    const member = memberSvc.createMember(admin, {
+      memberKey: "crd-mem-1",
+      memberCode: "00601",
+      fullName: "Karyawan Kredit",
+      memberGroup: "KARYAWAN",
+      creditEligible: true,
+    });
+
+    // V2-TASK-121: limit kredit eksplisit (p1Price * 2)
+    const policy = creditSvc.configureCreditPolicy(admin, {
+      memberId: member.id,
+      creditLimitRp: p1Price * 2,
+      dueDays: 30,
+    });
+    assert.equal(policy.creditLimitRp, p1Price * 2);
+
+    // V2-TASK-099 + V2-TASK-115: transaksi kredit menghasilkan piutang, BUKAN kas masuk
+    const crd1 = creditSvc.commitCreditCheckout(cashier, {
+      attemptKey: "crd-co-1",
+      shiftId: shift.id,
+      memberId: member.id,
+      periodKey: "2026-12",
+      items: [{ productId: 1, quantity: 2 }],
+      creditAmountRp: p1Price * 2,
+      approvedTotalRp: p1Price * 2,
+    });
+    assert.equal(crd1.cashInflowFromCreditRp, 0);
+    assert.equal(crd1.receivableBalanceAfterRp, p1Price * 2);
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS n FROM payments WHERE sale_id = ?").get(crd1.saleId)!.n,
+      0,
+    );
+    // getStatus checkoutSvc merekonsiliasi penjualan kredit
+    const crdStatus = checkoutSvc.getStatus(cashier, "crd-co-1");
+    assert.equal(crdStatus.status, "COMMITTED");
+
+    // NEG-01: transaksi kredit melebihi limit ditolak 409 tanpa mutasi
+    assert.throws(
+      () =>
+        creditSvc.commitCreditCheckout(cashier, {
+          attemptKey: "crd-co-over-limit",
+          shiftId: shift.id,
+          memberId: member.id,
+          periodKey: "2026-12",
+          items: [{ productId: 1, quantity: 1 }],
+          creditAmountRp: p1Price,
+          approvedTotalRp: p1Price,
+        }),
+      (err: unknown) => err instanceof CheckoutError && err.httpStatus === 409,
+    );
+
+    // NEG-02: pelunasan tunai pada shift tidak aktif ditolak dan piutang tetap utuh
+    assert.throws(
+      () =>
+        creditSvc.repayReceivable(cashier, {
+          repaymentKey: "repay-bad-shift",
+          memberId: member.id,
+          periodKey: "2026-12",
+          amountRp: p1Price,
+          paymentChannel: "CASH",
+          shiftId: 99999,
+        }),
+    );
+    assert.equal(
+      creditSvc.getBillingStatement(cashier, { memberId: member.id, periodKey: "2026-12" }).outstandingRp,
+      p1Price * 2,
+    );
+
+    // V2-TASK-117 & NEG-02: pelunasan cicilan tunai sah -> kurangi piutang + catat CASH_IN di cash_movements
+    const repay1 = creditSvc.repayReceivable(cashier, {
+      repaymentKey: "repay-cash-1",
+      memberId: member.id,
+      periodKey: "2026-12",
+      amountRp: p1Price,
+      paymentChannel: "CASH",
+      shiftId: shift.id,
+    });
+    assert.equal(repay1.receivableBalanceAfterRp, p1Price);
+    assert.ok(repay1.cashMovementId !== null);
+    const cashMove = db
+      .prepare("SELECT direction, amount_rp, shift_id FROM cash_movements WHERE id = ?")
+      .get(repay1.cashMovementId!) as { direction: string; amount_rp: number; shift_id: number };
+    assert.equal(cashMove.direction, "CASH_IN");
+    assert.equal(cashMove.amount_rp, p1Price);
+    assert.equal(cashMove.shift_id, shift.id);
+
+    // Replay pelunasan tidak menggandakan pengurangan piutang
+    const repay1Replay = creditSvc.repayReceivable(cashier, {
+      repaymentKey: "repay-cash-1",
+      memberId: member.id,
+      periodKey: "2026-12",
+      amountRp: p1Price,
+      paymentChannel: "CASH",
+      shiftId: shift.id,
+    });
+    assert.equal(repay1Replay.duplicate, true);
+    assert.equal(repay1Replay.receivableBalanceAfterRp, p1Price);
+
+    // NEG-02: overpay ditolak 409 agar saldo piutang tidak negatif
+    assert.throws(
+      () =>
+        creditSvc.repayReceivable(cashier, {
+          repaymentKey: "repay-overpay",
+          memberId: member.id,
+          periodKey: "2026-12",
+          amountRp: p1Price + 100,
+          paymentChannel: "CASH",
+          shiftId: shift.id,
+        }),
+      (err: unknown) => err instanceof CheckoutError && err.httpStatus === 409,
+    );
+
+    // V2-TASK-125: potongan gaji tanpa konfirmasi bukti ditolak 422; dengan bukti mengurangi piutang
+    assert.throws(
+      () =>
+        creditSvc.settleSalaryDeduction(admin, {
+          settlementKey: "sal-unconfirmed",
+          memberId: member.id,
+          periodKey: "2026-12",
+          amountRp: p1Price,
+          documentRef: "DOC-GAJI-12",
+          settlementProofConfirmed: false,
+        }),
+      (err: unknown) => err instanceof ValidationError,
+    );
+    const sal1 = creditSvc.settleSalaryDeduction(admin, {
+      settlementKey: "sal-confirmed-1",
+      memberId: member.id,
+      periodKey: "2026-12",
+      amountRp: p1Price,
+      documentRef: "DOC-GAJI-12",
+      settlementProofConfirmed: true,
+    });
+    assert.equal(sal1.receivableBalanceAfterRp, 0);
+
+    // V2-TASK-123 & V2-TASK-119: rekap tagihan & riwayat lintas ledger terpisah
+    const billingRows = queryMemberBillingSummary(db, admin, { memberId: member.id, periodKey: "2026-12" });
+    assert.equal(billingRows.length, 1);
+    assert.equal(billingRows[0]!.outstandingRp, 0);
+    assert.equal(billingRows[0]!.cashRepaidRp, p1Price);
+    assert.equal(billingRows[0]!.salaryDeductionTotalRp, p1Price);
+
+    allocSvc.topUpAllocation(admin, {
+      topUpKey: "crd-alloc-topup",
+      memberId: member.id,
+      periodKey: "2026-12",
+      amountRp: 10_000,
+      fundingSource: "SUBSIDI",
+      approvalRef: "APP-01",
+    });
+    const history = creditSvc.getMemberTransactionHistory(cashier, { memberId: member.id });
+    assert.equal(history.sales.length, 1);
+    assert.equal(history.allocations.length, 1);
+    assert.equal(history.receivables.length, 3);
+
+    // Gate BIZ-15 fail-closed pada profil operasional
+    const prevProfile = process.env.POS_DB_PROFILE;
+    const prevBiz15 = process.env.POS_BIZ_15_APPROVED;
+    try {
+      process.env.POS_DB_PROFILE = "operational";
+      delete process.env.POS_BIZ_15_APPROVED;
+      assert.throws(
+        () => creditSvc.getBillingStatement(cashier, { memberId: member.id, periodKey: "2026-12" }),
+        (err: unknown) => err instanceof ForbiddenError,
+      );
+    } finally {
+      if (prevProfile === undefined) delete process.env.POS_DB_PROFILE;
+      else process.env.POS_DB_PROFILE = prevProfile;
+      if (prevBiz15 === undefined) delete process.env.POS_BIZ_15_APPROVED;
+      else process.env.POS_BIZ_15_APPROVED = prevBiz15;
     }
   } finally {
     db.close();
