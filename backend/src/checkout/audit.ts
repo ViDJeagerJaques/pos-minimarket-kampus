@@ -3,12 +3,13 @@ import type { DatabaseSync } from "node:sqlite";
 const ALLOWED_CHECKOUT_AUDIT_ACTIONS = new Set<string>([
   "CHECKOUT_COMMITTED",
   "QRIS_MANUAL_CONFIRMED",
+  "ALLOCATION_TOP_UP",
 ]);
 
 export type CheckoutAuditEntry = {
   actorId: number;
-  action: "CHECKOUT_COMMITTED" | "QRIS_MANUAL_CONFIRMED";
-  entityType: "sales";
+  action: "CHECKOUT_COMMITTED" | "QRIS_MANUAL_CONFIRMED" | "ALLOCATION_TOP_UP";
+  entityType: "sales" | "member_allocation_entries";
   entityId: number;
   details: Record<string, unknown>;
   nowMs: number;

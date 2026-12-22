@@ -25,6 +25,7 @@ import {
 } from "./errors.ts";
 import {
   computeCheckoutHash,
+  createAllocationCandidateService,
   createCheckoutCandidateService,
   createCheckoutService,
   createMemberCandidateService,
@@ -1176,6 +1177,314 @@ test("V2-WP-030 kandidat member: idempoten, OBS-15 leading zero & disambiguasi n
       () => svc.lookupMembers(admin, { code: "123" }),
       (err: unknown) => err instanceof AuthRequiredError,
     );
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-WP-032 kandidat alokasi bulanan: top-up idempoten, saldo terpisah dari piutang, NEG-01 (rollback/tanpa minus) & NEG-02 (retry tanpa debit ganda)", () => {
+  const { database, db, admin, cashier, shift } = setup();
+  try {
+    const memberSvc = createMemberCandidateService(db, { now: () => FIXED_NOW });
+    const allocSvc = createAllocationCandidateService(db, { now: () => FIXED_NOW });
+
+    const member = memberSvc.createMember(admin, {
+      memberKey: "alloc-mem-1",
+      memberCode: "00501",
+      fullName: "Dosen Alokasi",
+      memberGroup: "DOSEN",
+    });
+
+    // V2-TASK-113: CASHIER dilarang top-up alokasi -> ForbiddenError
+    assert.throws(
+      () =>
+        allocSvc.topUpAllocation(cashier, {
+          topUpKey: "topup-forbid",
+          memberId: member.id,
+          periodKey: "2026-12",
+          amountRp: 50_000,
+          fundingSource: "SUBSIDI_KAMPUS",
+          approvalRef: "APP-01",
+        }),
+      (err: unknown) => err instanceof ForbiddenError,
+    );
+
+    const p1Price = (db.prepare("SELECT price_rp FROM products WHERE id = 1").get() as { price_rp: number }).price_rp;
+    const initialTopUp = p1Price * 2 + 500;
+    const expectedRemaining = initialTopUp - p1Price;
+
+    // Top-up sah + replay idempoten tidak menggandakan saldo
+    const topup1 = allocSvc.topUpAllocation(admin, {
+      topUpKey: "topup-2026-12-1",
+      memberId: member.id,
+      periodKey: "2026-12",
+      amountRp: initialTopUp,
+      fundingSource: "SUBSIDI_KAMPUS",
+      approvalRef: "APP-2026-12-01",
+    });
+    assert.equal(topup1.duplicate, false);
+    assert.equal(topup1.balanceAfterRp, initialTopUp);
+
+    const topup1Replay = allocSvc.topUpAllocation(admin, {
+      topUpKey: "topup-2026-12-1",
+      memberId: member.id,
+      periodKey: "2026-12",
+      amountRp: initialTopUp,
+      fundingSource: "SUBSIDI_KAMPUS",
+      approvalRef: "APP-2026-12-01",
+    });
+    assert.equal(topup1Replay.duplicate, true);
+    assert.equal(topup1Replay.balanceAfterRp, initialTopUp);
+
+    // Top-up key sama dengan nominal berbeda -> IdempotencyConflictError
+    assert.throws(
+      () =>
+        allocSvc.topUpAllocation(admin, {
+          topUpKey: "topup-2026-12-1",
+          memberId: member.id,
+          periodKey: "2026-12",
+          amountRp: initialTopUp + 1_000,
+          fundingSource: "SUBSIDI_KAMPUS",
+          approvalRef: "APP-2026-12-01",
+        }),
+      (err: unknown) => err instanceof IdempotencyConflictError,
+    );
+
+    // V2-TASK-101: checkout produk 1 (qty 1) dibayar penuh alokasi + approvedTotalRp cocok
+    const co1 = allocSvc.commitAllocationCheckout(cashier, {
+      attemptKey: "alc-co-1",
+      shiftId: shift.id,
+      memberId: member.id,
+      periodKey: "2026-12",
+      items: [{ productId: 1, quantity: 1 }],
+      allocationAmountRp: p1Price,
+      approvedTotalRp: p1Price,
+    });
+    assert.equal(co1.duplicate, false);
+    assert.equal(co1.receivableCreated, false);
+    assert.equal(co1.allocationDebitedRp, p1Price);
+    assert.equal(co1.allocationBalanceAfterRp, expectedRemaining);
+
+    // Temuan #1: audit top-up memakai action ALLOCATION_TOP_UP & entity_type member_allocation_entries
+    const topupAudit = db
+      .prepare(
+        `SELECT action, entity_type, entity_id FROM audit_log
+         WHERE entity_type = 'member_allocation_entries' AND CAST(entity_id AS INTEGER) = ?`,
+      )
+      .get(topup1.id) as { action: string; entity_type: string; entity_id: string | number } | undefined;
+    assert.equal(topupAudit?.action, "ALLOCATION_TOP_UP");
+    assert.equal(topupAudit?.entity_type, "member_allocation_entries");
+    assert.equal(Number(topupAudit?.entity_id), topup1.id);
+
+    // Temuan #2: approvedTotalRp mismatch ditolak PriceChangedError
+    assert.throws(
+      () =>
+        allocSvc.commitAllocationCheckout(cashier, {
+          attemptKey: "alc-co-price-mismatch",
+          shiftId: shift.id,
+          memberId: member.id,
+          periodKey: "2026-12",
+          items: [{ productId: 1, quantity: 1 }],
+          allocationAmountRp: p1Price,
+          approvedTotalRp: p1Price + 500,
+        }),
+      (err: unknown) => err instanceof PriceChangedError,
+    );
+
+    // Temuan #3: cashReceivedRp undefined vs 0 setara saat tanpa sisa tunai; nilai berbeda konflik
+    const co1ZeroExplicit = allocSvc.commitAllocationCheckout(cashier, {
+      attemptKey: "alc-co-1",
+      shiftId: shift.id,
+      memberId: member.id,
+      periodKey: "2026-12",
+      items: [{ productId: 1, quantity: 1 }],
+      allocationAmountRp: p1Price,
+      cashReceivedRp: 0,
+      approvedTotalRp: p1Price,
+    });
+    assert.equal(co1ZeroExplicit.duplicate, true);
+    assert.throws(
+      () =>
+        allocSvc.commitAllocationCheckout(cashier, {
+          attemptKey: "alc-co-1",
+          shiftId: shift.id,
+          memberId: member.id,
+          periodKey: "2026-12",
+          items: [{ productId: 1, quantity: 1 }],
+          allocationAmountRp: p1Price,
+          cashReceivedRp: 1000,
+          approvedTotalRp: p1Price,
+        }),
+      (err: unknown) => err instanceof IdempotencyConflictError,
+    );
+
+    // NEG-02: retry identik TIDAK memotong saldo alokasi dua kali
+    const co1Retry = allocSvc.commitAllocationCheckout(cashier, {
+      attemptKey: "alc-co-1",
+      shiftId: shift.id,
+      memberId: member.id,
+      periodKey: "2026-12",
+      items: [{ productId: 1, quantity: 1 }],
+      allocationAmountRp: p1Price,
+      approvedTotalRp: p1Price,
+    });
+    assert.equal(co1Retry.duplicate, true);
+    assert.equal(co1Retry.saleId, co1.saleId);
+    assert.equal(co1Retry.allocationBalanceAfterRp, expectedRemaining);
+
+    // Temuan #5: getStatus dari CheckoutService mendukung sale 100% alokasi maupun campuran alokasi+tunai
+    const checkoutSvc = createCheckoutService(db, { now: () => FIXED_NOW });
+    const statusFullAlloc = checkoutSvc.getStatus(cashier, "alc-co-1");
+    assert.equal(statusFullAlloc.status, "COMMITTED");
+    if (statusFullAlloc.status === "COMMITTED") {
+      assert.equal(statusFullAlloc.totalRp, p1Price);
+    }
+
+    // Transaksi campuran alokasi (500) + tunai (p1Price - 500)
+    const coMixed = allocSvc.commitAllocationCheckout(cashier, {
+      attemptKey: "alc-co-mixed",
+      shiftId: shift.id,
+      memberId: member.id,
+      periodKey: "2026-12",
+      items: [{ productId: 1, quantity: 1 }],
+      allocationAmountRp: 500,
+      cashReceivedRp: p1Price - 500,
+      approvedTotalRp: p1Price,
+    });
+    assert.equal(coMixed.cashRemainderRp, p1Price - 500);
+    const statusMixed = checkoutSvc.getStatus(cashier, "alc-co-mixed");
+    assert.equal(statusMixed.status, "COMMITTED");
+    if (statusMixed.status === "COMMITTED") {
+      assert.equal(statusMixed.totalRp, p1Price);
+      assert.equal(statusMixed.payment.amountRp, p1Price - 500);
+    }
+
+    // Temuan #4: replay topUp1 setelah ada debit tetap mengembalikan saldo historis saat topUp1 (initialTopUp)
+    const topup1AfterDebit = allocSvc.topUpAllocation(admin, {
+      topUpKey: "topup-2026-12-1",
+      memberId: member.id,
+      periodKey: "2026-12",
+      amountRp: initialTopUp,
+      fundingSource: "SUBSIDI_KAMPUS",
+      approvalRef: "APP-2026-12-01",
+    });
+    assert.equal(topup1AfterDebit.duplicate, true);
+    assert.equal(topup1AfterDebit.balanceAfterRp, initialTopUp);
+    // Replay co1 setelah coMixed tetap mengembalikan saldo historis co1 (expectedRemaining)
+    const co1AfterMixed = allocSvc.commitAllocationCheckout(cashier, {
+      attemptKey: "alc-co-1",
+      shiftId: shift.id,
+      memberId: member.id,
+      periodKey: "2026-12",
+      items: [{ productId: 1, quantity: 1 }],
+      allocationAmountRp: p1Price,
+      approvedTotalRp: p1Price,
+    });
+    assert.equal(co1AfterMixed.allocationBalanceAfterRp, expectedRemaining);
+
+    const remainingAfterMixed = expectedRemaining - 500;
+
+    // Ronde 2 #1: attemptKey > 128 karakter ditolak ValidationError (assertAttemptKey)
+    assert.throws(
+      () =>
+        allocSvc.commitAllocationCheckout(cashier, {
+          attemptKey: "a".repeat(129),
+          shiftId: shift.id,
+          memberId: member.id,
+          periodKey: "2026-12",
+          items: [{ productId: 1, quantity: 1 }],
+          allocationAmountRp: p1Price,
+          approvedTotalRp: p1Price,
+        }),
+      (err: unknown) => err instanceof ValidationError,
+    );
+
+    // Ronde 2 #3: menghilangkan kedua field persetujuan (approvedTotalRp & approvedUnitPrices) ditolak
+    assert.throws(
+      () =>
+        allocSvc.commitAllocationCheckout(cashier, {
+          attemptKey: "alc-co-no-approval",
+          shiftId: shift.id,
+          memberId: member.id,
+          periodKey: "2026-12",
+          items: [{ productId: 1, quantity: 1 }],
+          allocationAmountRp: p1Price,
+        }),
+      (err: unknown) => err instanceof ValidationError,
+    );
+
+    // Ronde 2 #2: alokasi penuh + cashReceivedRp > 0 ditolak ValidationError (tidak diabaikan diam-diam)
+    assert.throws(
+      () =>
+        allocSvc.commitAllocationCheckout(cashier, {
+          attemptKey: "alc-co-over-cash",
+          shiftId: shift.id,
+          memberId: member.id,
+          periodKey: "2026-12",
+          items: [{ productId: 1, quantity: 1 }],
+          allocationAmountRp: p1Price,
+          cashReceivedRp: 500,
+          approvedTotalRp: p1Price,
+        }),
+      (err: unknown) => err instanceof ValidationError,
+    );
+
+    // NEG-01: gagal stok di tengah transaksi rollback utuh; saldo alokasi tetap remainingAfterMixed
+    assert.throws(
+      () =>
+        allocSvc.commitAllocationCheckout(cashier, {
+          attemptKey: "alc-co-rollback-stock",
+          shiftId: shift.id,
+          memberId: member.id,
+          periodKey: "2026-12",
+          items: [{ productId: 2, quantity: 99 }],
+          allocationAmountRp: remainingAfterMixed,
+          cashReceivedRp: 999_999,
+          approvedTotalRp: 999_999,
+        }),
+      (err: unknown) => err instanceof InsufficientStockError,
+    );
+    assert.equal(
+      allocSvc.getAllocationBalance(cashier, { memberId: member.id, periodKey: "2026-12" }).balanceRp,
+      remainingAfterMixed,
+    );
+
+    // NEG-01: saldo alokasi kurang (remainingAfterMixed < p1Price * 2) ditolak 409; saldo tidak negatif
+    assert.throws(
+      () =>
+        allocSvc.commitAllocationCheckout(cashier, {
+          attemptKey: "alc-co-insufficient-alloc",
+          shiftId: shift.id,
+          memberId: member.id,
+          periodKey: "2026-12",
+          items: [{ productId: 1, quantity: 2 }],
+          allocationAmountRp: p1Price * 2,
+          approvedTotalRp: p1Price * 2,
+        }),
+      (err: unknown) => err instanceof CheckoutError && err.httpStatus === 409,
+    );
+    assert.equal(
+      allocSvc.getAllocationBalance(cashier, { memberId: member.id, periodKey: "2026-12" }).balanceRp,
+      remainingAfterMixed,
+    );
+
+    // Gate BIZ-13 fail-closed pada profil operasional
+    const prevProfile = process.env.POS_DB_PROFILE;
+    const prevBiz13 = process.env.POS_BIZ_13_APPROVED;
+    try {
+      process.env.POS_DB_PROFILE = "operational";
+      delete process.env.POS_BIZ_13_APPROVED;
+      assert.throws(
+        () => allocSvc.getAllocationBalance(cashier, { memberId: member.id, periodKey: "2026-12" }),
+        (err: unknown) => err instanceof ForbiddenError,
+      );
+    } finally {
+      if (prevProfile === undefined) delete process.env.POS_DB_PROFILE;
+      else process.env.POS_DB_PROFILE = prevProfile;
+      if (prevBiz13 === undefined) delete process.env.POS_BIZ_13_APPROVED;
+      else process.env.POS_BIZ_13_APPROVED = prevBiz13;
+    }
   } finally {
     db.close();
     database.cleanup();
