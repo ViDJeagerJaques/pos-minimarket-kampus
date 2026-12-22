@@ -258,12 +258,26 @@ export function createCheckoutService(
         "SELECT method_code, amount_rp, evidence_ref, verified_by, verified_at_ms FROM payments WHERE sale_id = ? ORDER BY id",
       )
       .all(sale.id) as PaymentRow[];
-    if (paymentRows.length === 0) {
+    // V2-WP-032: cek debit alokasi terpisah (jika ada) untuk rekonsiliasi 100% alokasi & campuran alokasi+tunai.
+    const hasAllocTable = db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'member_allocation_entries'",
+      )
+      .get();
+    const allocDebitRow = hasAllocTable
+      ? (db
+          .prepare(
+            "SELECT delta_rp FROM member_allocation_entries WHERE attempt_key = ? AND kind = 'CHECKOUT_DEBIT'",
+          )
+          .get(attempt.attempt_key) as { delta_rp: number } | undefined)
+      : undefined;
+    const allocationDebitedRp = allocDebitRow ? -Number(allocDebitRow.delta_rp) : 0;
+    if (paymentRows.length === 0 && allocationDebitedRp === 0) {
       throw new CheckoutError("CONFLICT", 500, "Data pembayaran untuk penjualan tersimpan tidak lengkap.");
     }
-    // NEG-01 & NEG-02: baca seluruh baris pembayaran (tanpa LIMIT 1) dan pastikan SUM(amount_rp) === sales.total_rp.
+    // NEG-01 & NEG-02: baca seluruh baris pembayaran (tanpa LIMIT 1) dan pastikan SUM(amount_rp) + alokasi === sales.total_rp.
     const totalPaidRp = paymentRows.reduce((acc, row) => acc + Number(row.amount_rp), 0);
-    if (totalPaidRp !== Number(sale.total_rp)) {
+    if (totalPaidRp + allocationDebitedRp !== Number(sale.total_rp)) {
       throw new CheckoutError(
         "CONFLICT",
         500,
@@ -299,7 +313,16 @@ export function createCheckoutService(
         evidenceRef: row.evidence_ref,
       };
     });
-    const payment = payments[0]!;
+    const payment: CommittedPaymentSummary =
+      payments[0] ?? {
+        method: "CASH",
+        amountRp: 0,
+        cashReceivedRp: 0,
+        changeRp: 0,
+        verifiedBy: null,
+        verifiedAtMs: null,
+        evidenceRef: null,
+      };
     const qrisRow = payments.find(
       (p) => p.method === "QRIS_MANUAL" && p.verifiedBy !== null && p.verifiedAtMs !== null,
     );
@@ -1783,6 +1806,8 @@ export type CommitAllocationCheckoutInput = {
   items: Array<{ productId: number; quantity: number }>;
   allocationAmountRp: number;
   cashReceivedRp?: number;
+  approvedTotalRp?: number;
+  approvedUnitPrices?: Array<{ productId: number; unitPriceRp: number }>;
 };
 
 export type CommitAllocationCheckoutResult = {
@@ -1880,6 +1905,17 @@ export function createAllocationCandidateService(
     if (!allowedRoles.includes(row.role as "ADMIN" | "CASHIER")) {
       throw new ForbiddenError(forbiddenMessage);
     }
+  };
+
+  const readBalanceUpToEntry = (memberId: number, periodKey: string, entryId: number): number => {
+    const row = db
+      .prepare(
+        `SELECT COALESCE(SUM(delta_rp), 0) AS balance_rp
+         FROM member_allocation_entries
+         WHERE member_id = ? AND period_key = ? AND id <= ?`,
+      )
+      .get(memberId, periodKey, entryId) as { balance_rp: number };
+    return Number(row.balance_rp);
   };
 
   const readPeriodBalance = (memberId: number, periodKey: string): AllocationBalanceResult => {
@@ -2008,7 +2044,7 @@ export function createAllocationCandidateService(
           attemptKey: existing.attempt_key,
           actorId: existing.actor_id,
           createdAtMs: existing.created_at_ms,
-          balanceAfterRp: readPeriodBalance(existing.member_id, existing.period_key).balanceRp,
+          balanceAfterRp: readBalanceUpToEntry(existing.member_id, existing.period_key, existing.id),
           duplicate: true,
         };
       }
@@ -2052,11 +2088,10 @@ export function createAllocationCandidateService(
 
         writeCheckoutAudit(db, {
           actorId: actor.userId,
-          action: "CHECKOUT_COMMITTED",
-          entityType: "sales",
+          action: "ALLOCATION_TOP_UP",
+          entityType: "member_allocation_entries",
           entityId: entryId,
           details: {
-            kind: "ALLOCATION_TOP_UP",
             memberId: input.memberId,
             periodKey,
             amountRp: input.amountRp,
@@ -2123,6 +2158,20 @@ export function createAllocationCandidateService(
           "allocationAmountRp",
         );
       }
+      const normalizedCashReceivedRp =
+        input.cashReceivedRp === undefined ? 0 : input.cashReceivedRp;
+      if (!Number.isSafeInteger(normalizedCashReceivedRp) || normalizedCashReceivedRp < 0) {
+        throw new ValidationError(
+          "cashReceivedRp harus bilangan bulat non-negatif.",
+          "cashReceivedRp",
+        );
+      }
+      if (
+        input.approvedTotalRp !== undefined &&
+        (!Number.isSafeInteger(input.approvedTotalRp) || input.approvedTotalRp < 0)
+      ) {
+        throw new ValidationError("approvedTotalRp tidak valid.", "approvedTotalRp");
+      }
 
       const rawItems = input.items.map((item) => {
         if (
@@ -2155,6 +2204,11 @@ export function createAllocationCandidateService(
         periodKey,
         items: normalizedItems,
         allocationAmountRp: input.allocationAmountRp,
+        cashReceivedRp: normalizedCashReceivedRp,
+        approvedTotalRp: input.approvedTotalRp ?? null,
+        approvedUnitPrices: input.approvedUnitPrices
+          ? [...input.approvedUnitPrices].sort((a, b) => a.productId - b.productId)
+          : null,
       });
       const requestHash = createHash("sha256").update(canonical).digest();
       const hashHex = requestHash.toString("hex");
@@ -2169,11 +2223,13 @@ export function createAllocationCandidateService(
         if (!sale) return null;
         const allocEntry = db
           .prepare(
-            `SELECT member_id, period_key, delta_rp
+            `SELECT id, member_id, period_key, delta_rp
              FROM member_allocation_entries
              WHERE attempt_key = ? AND kind = 'CHECKOUT_DEBIT'`,
           )
-          .get(attemptKey) as { member_id: number; period_key: string; delta_rp: number } | undefined;
+          .get(attemptKey) as
+          | { id: number; member_id: number; period_key: string; delta_rp: number }
+          | undefined;
         if (!allocEntry) return null;
         const cashPayment = db
           .prepare(
@@ -2195,7 +2251,11 @@ export function createAllocationCandidateService(
           memberId: allocEntry.member_id,
           periodKey: allocEntry.period_key,
           allocationDebitedRp: -Number(allocEntry.delta_rp),
-          allocationBalanceAfterRp: readPeriodBalance(allocEntry.member_id, allocEntry.period_key).balanceRp,
+          allocationBalanceAfterRp: readBalanceUpToEntry(
+            allocEntry.member_id,
+            allocEntry.period_key,
+            allocEntry.id,
+          ),
           cashRemainderRp,
           cashReceivedRp: Number(attemptRow?.cash_received_rp ?? 0),
           changeRp: Number(attemptRow?.change_rp ?? 0),
@@ -2285,6 +2345,25 @@ export function createAllocationCandidateService(
           });
         }
 
+        if (input.approvedUnitPrices !== undefined) {
+          const approvedMap = new Map(
+            input.approvedUnitPrices.map((p) => [p.productId, p.unitPriceRp]),
+          );
+          for (const line of resolvedLines) {
+            const approvedUnit = approvedMap.get(line.productId);
+            if (approvedUnit !== undefined && approvedUnit !== line.unitPriceRp) {
+              throw new PriceChangedError(
+                `Harga ${line.name} berubah dari nilai yang disetujui.`,
+              );
+            }
+          }
+        }
+        if (input.approvedTotalRp !== undefined && input.approvedTotalRp !== totalRp) {
+          throw new PriceChangedError(
+            "Total belanja berubah dari nilai yang disetujui. Silakan periksa harga terbaru.",
+          );
+        }
+
         if (input.allocationAmountRp > totalRp) {
           throw new ValidationError(
             "allocationAmountRp tidak boleh melebihi total belanja.",
@@ -2292,15 +2371,12 @@ export function createAllocationCandidateService(
           );
         }
         const cashRemainderRp = totalRp - input.allocationAmountRp;
-        const cashReceivedRp =
-          cashRemainderRp === 0 ? 0 : Number(input.cashReceivedRp ?? NaN);
-        if (cashRemainderRp > 0) {
-          if (!Number.isSafeInteger(cashReceivedRp) || cashReceivedRp < cashRemainderRp) {
-            throw new ValidationError(
-              "cashReceivedRp wajib mencukupi sisa pembayaran tunai.",
-              "cashReceivedRp",
-            );
-          }
+        const cashReceivedRp = normalizedCashReceivedRp;
+        if (cashRemainderRp > 0 && cashReceivedRp < cashRemainderRp) {
+          throw new ValidationError(
+            "cashReceivedRp wajib mencukupi sisa pembayaran tunai.",
+            "cashReceivedRp",
+          );
         }
         const changeRp = cashRemainderRp === 0 ? 0 : cashReceivedRp - cashRemainderRp;
 
