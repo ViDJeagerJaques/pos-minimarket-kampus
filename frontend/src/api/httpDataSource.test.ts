@@ -1136,4 +1136,48 @@ describe("TASK-021 klien struk & cetak ulang", () => {
     await dataSource.login("admin.lokal", makeTestPassword("admin"));
     await expect(dataSource.listAccounts()).rejects.toThrow(/Role pengguna dari backend tidak dikenal/);
   });
+
+  it("V2-WP-031: createMember, lookupMembers (leading zero), setMemberStatus, dan checkMemberCreditEligibility", async () => {
+    const member = {
+      id: 7,
+      memberCode: "00123",
+      fullName: "Budi Santoso",
+      memberGroup: "DOSEN",
+      active: true,
+      creditEligible: true,
+      createdAtMs: 1_700_000_000_000,
+      updatedAtMs: 1_700_000_000_000,
+    };
+    const { fetchImpl, calls } = stubFetch([
+      loginEnvelope(),
+      meEnvelope(),
+      { status: 201, body: { data: member } },
+      { status: 200, body: { data: [member] } },
+      { status: 200, body: { data: { ...member, active: false } } },
+      { status: 200, body: { data: member } },
+    ]);
+    const dataSource = createHttpDataSource({ baseUrl: "/api/v1", fetchImpl });
+    await dataSource.login("admin.lokal", makeTestPassword("admin"));
+
+    const created = await dataSource.createMember!({
+      memberKey: "m-key-1",
+      memberCode: "00123",
+      fullName: "Budi Santoso",
+      memberGroup: "DOSEN",
+    });
+    expect(created.memberCode).toBe("00123");
+
+    const found = await dataSource.lookupMembers!({ code: "00123", includeInactive: true });
+    expect(found).toHaveLength(1);
+    expect(calls[3]?.url).toContain("/members/lookup?code=00123&includeInactive=true");
+
+    const updated = await dataSource.setMemberStatus!(7, {
+      active: false,
+      reasonCode: "ADMIN_DEACTIVATED",
+    });
+    expect(updated.active).toBe(false);
+
+    const eligible = await dataSource.checkMemberCreditEligibility!(7);
+    expect(eligible.id).toBe(7);
+  });
 });

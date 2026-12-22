@@ -52,17 +52,22 @@ import type {
   CommitCheckoutInput,
   CommitCheckoutResult,
   CreateAccountInput,
+  CreateMemberCandidateInput,
   CreateProductInput,
   DiscountEvaluationResult,
   DiscountRuleDto,
   EvaluateCheckoutDiscountsInput,
   LoginResult,
+  LookupMembersQuery,
   MarkupMarginSimulationResult,
+  MemberGroupCode,
+  MemberPublicSummary,
   PaymentReport,
   PosDataSource,
   PrepareCheckoutInput,
   PrepareCheckoutResult,
   PendingQrisVerification,
+  SetMemberStatusInput,
   PriceProposalDto,
   PrintResult,
   ProductSummary,
@@ -1927,5 +1932,79 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
       }
       return data as unknown as EdcManualValidationResult;
     },
+    async createMember(input: CreateMemberCandidateInput): Promise<MemberPublicSummary> {
+      const data = await request("POST", "/members", input, requireToken());
+      if (!isMemberPublicSummary(data)) {
+        throw invalidResponse("Respons pembuatan member kandidat tidak valid.");
+      }
+      return data;
+    },
+    async lookupMembers(query: LookupMembersQuery): Promise<MemberPublicSummary[]> {
+      const params = new URLSearchParams();
+      if (query.code !== undefined && query.code.trim().length > 0) {
+        params.set("code", query.code.trim());
+      }
+      if (query.q !== undefined && query.q.trim().length > 0) {
+        params.set("q", query.q.trim());
+      }
+      if (query.includeInactive === true) {
+        params.set("includeInactive", "true");
+      }
+      if (query.limit !== undefined) {
+        params.set("limit", String(query.limit));
+      }
+      const data = await request("GET", `/members/lookup?${params.toString()}`, undefined, requireToken());
+      if (!Array.isArray(data) || !data.every(isMemberPublicSummary)) {
+        throw invalidResponse("Respons lookup member kandidat tidak valid.");
+      }
+      return data;
+    },
+    async setMemberStatus(
+      memberId: number,
+      input: SetMemberStatusInput,
+    ): Promise<MemberPublicSummary> {
+      const data = await request("POST", `/members/${memberId}/status`, input, requireToken());
+      if (!isMemberPublicSummary(data)) {
+        throw invalidResponse("Respons pembaruan status member kandidat tidak valid.");
+      }
+      return data;
+    },
+    async checkMemberCreditEligibility(memberId: number): Promise<MemberPublicSummary> {
+      const data = await request(
+        "POST",
+        `/members/${memberId}/credit-eligibility`,
+        {},
+        requireToken(),
+      );
+      if (!isMemberPublicSummary(data)) {
+        throw invalidResponse("Respons cek kelayakan kredit member tidak valid.");
+      }
+      return data;
+    },
   };
+}
+
+const VALID_MEMBER_GROUPS: readonly MemberGroupCode[] = [
+  "DOSEN",
+  "KARYAWAN",
+  "UMUM_PENDING_BIZ12",
+];
+
+function isMemberPublicSummary(value: unknown): value is MemberPublicSummary {
+  if (!isRecord(value)) return false;
+  return (
+    isPositiveInt(value.id) &&
+    typeof value.memberCode === "string" &&
+    value.memberCode.length > 0 &&
+    typeof value.fullName === "string" &&
+    value.fullName.length > 0 &&
+    typeof value.memberGroup === "string" &&
+    VALID_MEMBER_GROUPS.includes(value.memberGroup as MemberGroupCode) &&
+    typeof value.active === "boolean" &&
+    typeof value.creditEligible === "boolean" &&
+    typeof value.createdAtMs === "number" &&
+    Number.isSafeInteger(value.createdAtMs) &&
+    typeof value.updatedAtMs === "number" &&
+    Number.isSafeInteger(value.updatedAtMs)
+  );
 }

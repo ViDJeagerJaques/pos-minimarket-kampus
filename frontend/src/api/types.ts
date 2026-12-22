@@ -737,6 +737,12 @@ export interface PosDataSource {
   candidatePaymentsEnabled?: boolean;
   commitSplitCheckout?: (input: SplitCheckoutInput) => Promise<SplitCheckoutResult>;
   validateEdcManualPayment?: (input: EdcManualValidationInput) => Promise<EdcManualValidationResult>;
+  // Kandidat V2-WP-031 (terhubung ke domain V2-WP-030; opsional agar mock lama tidak rusak)
+  candidateMemberEnabled?: boolean;
+  createMember?: (input: CreateMemberCandidateInput) => Promise<MemberPublicSummary>;
+  lookupMembers?: (query: LookupMembersQuery) => Promise<MemberPublicSummary[]>;
+  setMemberStatus?: (memberId: number, input: SetMemberStatusInput) => Promise<MemberPublicSummary>;
+  checkMemberCreditEligibility?: (memberId: number) => Promise<MemberPublicSummary>;
 }
 
 export interface SupplierQuotationDto {
@@ -1119,4 +1125,56 @@ export interface EdcManualValidationResult {
   referenceCode: string;
   externalStatus: "SUCCEEDED";
   isExternalManual: true;
+}
+
+// ============================================================================
+// Kandidat V2-WP-031 (selaras kontrak domain V2-WP-030)
+// Status: SEBAGIAN — BIZ-12..16 & VAL-02 masih PENDING; jangan aktifkan ke toko.
+// ============================================================================
+
+export type MemberGroupCode = "DOSEN" | "KARYAWAN" | "UMUM_PENDING_BIZ12";
+
+export type MemberStatusReasonCode =
+  | "ADMIN_ACTIVATED"
+  | "ADMIN_DEACTIVATED"
+  | "RESIGNED"
+  | "GRADUATED"
+  | "POLICY_REVIEW"
+  | "DATA_CORRECTION"
+  | "OTHER";
+
+export interface MemberPublicSummary {
+  id: number;
+  memberCode: string;
+  fullName: string;
+  memberGroup: MemberGroupCode;
+  active: boolean;
+  creditEligible: boolean;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface CreateMemberCandidateInput {
+  memberKey: string;
+  memberCode: string;
+  identityNo?: string | null;
+  fullName: string;
+  memberGroup: MemberGroupCode;
+  active?: boolean;
+  creditEligible?: boolean;
+  phone?: string | null;
+  note?: string | null;
+}
+
+export interface SetMemberStatusInput {
+  active: boolean;
+  creditEligible?: boolean;
+  reasonCode?: MemberStatusReasonCode;
+}
+
+export interface LookupMembersQuery {
+  code?: string;
+  q?: string;
+  includeInactive?: boolean;
+  limit?: number;
 }
