@@ -6,6 +6,7 @@ import {
   type CheckoutPaymentMethod,
 } from "../../../shared/checkoutHash.ts";
 import { AuthRequiredError, ForbiddenError } from "../auth/errors.ts";
+import { writeAuthAudit } from "../auth/audit.ts";
 import type { SessionUser } from "../auth/session.ts";
 import { getStockBalance, resolveIdentityStockImpact } from "../inventory/ledger.ts";
 import { writeCheckoutAudit } from "./audit.ts";
@@ -1247,6 +1248,428 @@ export function createCheckoutCandidateService(
         }
         throw error;
       }
+    },
+  };
+}
+
+export const MEMBER_GROUP_CODES = ["DOSEN", "KARYAWAN", "UMUM_PENDING_BIZ12"] as const;
+export type MemberGroupCode = (typeof MEMBER_GROUP_CODES)[number];
+
+export type MemberPublicSummary = {
+  id: number;
+  memberCode: string;
+  fullName: string;
+  memberGroup: MemberGroupCode;
+  active: boolean;
+  creditEligible: boolean;
+  createdAtMs: number;
+  updatedAtMs: number;
+};
+
+export type CreateMemberCandidateInput = {
+  memberKey: string;
+  memberCode: string;
+  identityNo?: string | null;
+  fullName: string;
+  memberGroup: MemberGroupCode;
+  active?: boolean;
+  creditEligible?: boolean;
+  phone?: string | null;
+  note?: string | null;
+};
+
+export type SetMemberStatusInput = {
+  active: boolean;
+  creditEligible?: boolean;
+  reason?: string;
+};
+
+export type LookupMembersQuery = {
+  code?: string;
+  q?: string;
+  includeInactive?: boolean;
+  limit?: number;
+};
+
+type MemberRow = {
+  id: number;
+  member_key: string;
+  request_hash: Uint8Array;
+  member_code: string;
+  identity_no: string | null;
+  full_name: string;
+  member_group: MemberGroupCode;
+  active: number;
+  credit_eligible: number;
+  created_at_ms: number;
+  updated_at_ms: number;
+};
+
+function assertBiz12OperationalGate(): void {
+  const isOperational =
+    process.env.POS_DB_PROFILE === "operational" || process.env.NODE_ENV === "production";
+  if (isOperational && process.env.POS_BIZ_12_APPROVED !== "1") {
+    throw new ForbiddenError(
+      "Fitur member kandidat (V2-WP-030) dinonaktifkan pada profil operasional sampai BIZ-12..16 & VAL-02 disahkan tertulis.",
+    );
+  }
+}
+
+function toMemberPublicSummary(row: MemberRow): MemberPublicSummary {
+  return {
+    id: row.id,
+    memberCode: row.member_code,
+    fullName: row.full_name,
+    memberGroup: row.member_group,
+    active: row.active === 1,
+    creditEligible: row.credit_eligible === 1,
+    createdAtMs: row.created_at_ms,
+    updatedAtMs: row.updated_at_ms,
+  };
+}
+
+/**
+ * DDL idempoten kandidat V2-WP-030 (master member & identifikasi).
+ * Tidak menyentuh migrasi 0001..0007. PII (identity_no, phone, note) hanya disimpan lokal
+ * dan dilarang masuk ke audit_log atau ringkasan lookup publik (NEG-02).
+ */
+export function ensureMemberCandidateTables(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS members (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      member_key TEXT NOT NULL UNIQUE,
+      request_hash BLOB NOT NULL,
+      member_code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      identity_no TEXT UNIQUE COLLATE NOCASE,
+      full_name TEXT NOT NULL,
+      member_group TEXT NOT NULL CHECK (member_group IN ('DOSEN', 'KARYAWAN', 'UMUM_PENDING_BIZ12')),
+      active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+      credit_eligible INTEGER NOT NULL DEFAULT 0 CHECK (credit_eligible IN (0, 1)),
+      phone TEXT,
+      note TEXT,
+      created_by INTEGER NOT NULL REFERENCES users(id),
+      created_at_ms INTEGER NOT NULL,
+      updated_at_ms INTEGER NOT NULL
+    ) STRICT;
+
+    CREATE INDEX IF NOT EXISTS idx_members_full_name ON members(full_name);
+    CREATE INDEX IF NOT EXISTS idx_members_group_active ON members(member_group, active);
+  `);
+}
+
+export function createMemberCandidateService(
+  db: DatabaseSync,
+  options: { now?: () => number } = {},
+) {
+  ensureMemberCandidateTables(db);
+  const now = options.now ?? (() => Date.now());
+
+  const getMemberRowById = (memberId: number): MemberRow | undefined =>
+    db
+      .prepare(
+        `SELECT id, member_key, request_hash, member_code, identity_no, full_name,
+                member_group, active, credit_eligible, created_at_ms, updated_at_ms
+         FROM members WHERE id = ?`,
+      )
+      .get(memberId) as MemberRow | undefined;
+
+  return {
+    createMember(actor: SessionUser, input: CreateMemberCandidateInput): MemberPublicSummary {
+      if (!actor) throw new AuthRequiredError();
+      if (actor.role !== "ADMIN") {
+        throw new ForbiddenError("Hanya ADMIN yang boleh membuat master member kandidat.");
+      }
+      assertBiz12OperationalGate();
+
+      const memberKey = typeof input.memberKey === "string" ? input.memberKey.trim() : "";
+      // Preserve leading zeros on memberCode & identityNo (OBS-15)
+      const memberCode = typeof input.memberCode === "string" ? input.memberCode.trim() : "";
+      const identityNo =
+        typeof input.identityNo === "string" && input.identityNo.trim().length > 0
+          ? input.identityNo.trim()
+          : null;
+      const fullName = typeof input.fullName === "string" ? input.fullName.trim() : "";
+      const memberGroup = input.memberGroup;
+      const active = input.active !== undefined ? Boolean(input.active) : true;
+      const creditEligible =
+        input.creditEligible !== undefined
+          ? Boolean(input.creditEligible)
+          : memberGroup !== "UMUM_PENDING_BIZ12";
+      const phone =
+        typeof input.phone === "string" && input.phone.trim().length > 0
+          ? input.phone.trim()
+          : null;
+      const note =
+        typeof input.note === "string" && input.note.trim().length > 0
+          ? input.note.trim()
+          : null;
+
+      if (!memberKey) throw new ValidationError("memberKey wajib diisi.");
+      if (!memberCode) throw new ValidationError("memberCode wajib diisi.");
+      if (!fullName) throw new ValidationError("fullName wajib diisi.");
+      if (!MEMBER_GROUP_CODES.includes(memberGroup)) {
+        throw new ValidationError("memberGroup tidak valid.");
+      }
+
+      const canonical = JSON.stringify({
+        memberCode,
+        identityNo,
+        fullName,
+        memberGroup,
+        active,
+        creditEligible,
+      });
+      const requestHash = createHash("sha256").update(canonical).digest();
+
+      const existingByKey = db
+        .prepare(
+          `SELECT id, member_key, request_hash, member_code, identity_no, full_name,
+                  member_group, active, credit_eligible, created_at_ms, updated_at_ms
+           FROM members WHERE member_key = ?`,
+        )
+        .get(memberKey) as MemberRow | undefined;
+
+      if (existingByKey) {
+        if (!Buffer.from(existingByKey.request_hash).equals(requestHash)) {
+          throw new IdempotencyConflictError("memberKey sudah dipakai dengan data member berbeda.");
+        }
+        return toMemberPublicSummary(existingByKey);
+      }
+
+      const dupCode = db
+        .prepare(`SELECT id FROM members WHERE member_code = ?`)
+        .get(memberCode) as { id: number } | undefined;
+      if (dupCode) {
+        throw new CheckoutError("CONFLICT", 409, "memberCode sudah terdaftar.");
+      }
+
+      if (identityNo !== null) {
+        const dupIdentity = db
+          .prepare(`SELECT id FROM members WHERE identity_no = ?`)
+          .get(identityNo) as { id: number } | undefined;
+        if (dupIdentity) {
+          throw new CheckoutError("CONFLICT", 409, "identityNo sudah terdaftar.");
+        }
+      }
+
+      const nowMs = now();
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const insertRes = db
+          .prepare(
+            `INSERT INTO members (
+               member_key, request_hash, member_code, identity_no, full_name,
+               member_group, active, credit_eligible, phone, note,
+               created_by, created_at_ms, updated_at_ms
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            memberKey,
+            requestHash,
+            memberCode,
+            identityNo,
+            fullName,
+            memberGroup,
+            active ? 1 : 0,
+            creditEligible ? 1 : 0,
+            phone,
+            note,
+            actor.userId,
+            nowMs,
+            nowMs,
+          );
+        const memberId = Number(insertRes.lastInsertRowid);
+
+        // NEG-02: audit_log hanya mencatat metadata non-PII (tanpa identityNo, phone, note).
+        writeAuthAudit(db, {
+          actorId: actor.userId,
+          action: "MEMBER_CREATED",
+          entityType: "members",
+          entityId: memberId,
+          details: {
+            memberCode,
+            memberGroup,
+            active,
+            creditEligible,
+            hasIdentityNo: identityNo !== null,
+            hasContactOnFile: phone !== null,
+          },
+          nowMs,
+        });
+
+        const created = getMemberRowById(memberId)!;
+        db.exec("COMMIT");
+        return toMemberPublicSummary(created);
+      } catch (error) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          /* Pertahankan error asli. */
+        }
+        throw error;
+      }
+    },
+
+    setMemberStatus(
+      actor: SessionUser,
+      memberId: number,
+      input: SetMemberStatusInput,
+    ): MemberPublicSummary {
+      if (!actor) throw new AuthRequiredError();
+      if (actor.role !== "ADMIN") {
+        throw new ForbiddenError("Hanya ADMIN yang boleh mengubah status member.");
+      }
+      assertBiz12OperationalGate();
+      if (!Number.isInteger(memberId) || memberId <= 0) {
+        throw new ValidationError("memberId tidak valid.");
+      }
+      if (typeof input.active !== "boolean") {
+        throw new ValidationError("active wajib boolean.");
+      }
+
+      const existing = getMemberRowById(memberId);
+      if (!existing) {
+        throw new NotFoundError("Member tidak ditemukan.");
+      }
+
+      const nextActive = input.active ? 1 : 0;
+      const nextCreditEligible =
+        typeof input.creditEligible === "boolean"
+          ? input.creditEligible
+            ? 1
+            : 0
+          : existing.credit_eligible;
+      const reason =
+        typeof input.reason === "string" && input.reason.trim().length > 0
+          ? input.reason.trim().slice(0, 120)
+          : null;
+      const nowMs = now();
+
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        db.prepare(
+          `UPDATE members
+           SET active = ?, credit_eligible = ?, updated_at_ms = ?
+           WHERE id = ?`,
+        ).run(nextActive, nextCreditEligible, nowMs, memberId);
+
+        writeAuthAudit(db, {
+          actorId: actor.userId,
+          action: "MEMBER_STATUS_CHANGED",
+          entityType: "members",
+          entityId: memberId,
+          details: {
+            memberCode: existing.member_code,
+            active: nextActive === 1,
+            creditEligible: nextCreditEligible === 1,
+            reason,
+          },
+          nowMs,
+        });
+
+        const updated = getMemberRowById(memberId)!;
+        db.exec("COMMIT");
+        return toMemberPublicSummary(updated);
+      } catch (error) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          /* Pertahankan error asli. */
+        }
+        throw error;
+      }
+    },
+
+    lookupMembers(actor: SessionUser, query: LookupMembersQuery): MemberPublicSummary[] {
+      if (!actor) throw new AuthRequiredError();
+      if (actor.role !== "ADMIN" && actor.role !== "CASHIER") {
+        throw new ForbiddenError("Hanya ADMIN atau CASHIER yang boleh mencari member.");
+      }
+      assertBiz12OperationalGate();
+
+      const code = typeof query.code === "string" ? query.code.trim() : "";
+      const q = typeof query.q === "string" ? query.q.trim() : "";
+      const includeInactive = query.includeInactive === true;
+      const limit =
+        typeof query.limit === "number" && Number.isInteger(query.limit) && query.limit > 0
+          ? Math.min(query.limit, 50)
+          : 20;
+
+      if (!code && !q) {
+        throw new ValidationError("Parameter pencarian code atau q wajib diisi.");
+      }
+
+      if (code) {
+        // OBS-15: pencocokan persis mempertahankan leading zero ("00123" != "123").
+        const rows = db
+          .prepare(
+            `SELECT id, member_key, request_hash, member_code, identity_no, full_name,
+                    member_group, active, credit_eligible, created_at_ms, updated_at_ms
+             FROM members
+             WHERE member_code = ? AND (? = 1 OR active = 1)
+             ORDER BY id ASC
+             LIMIT ?`,
+          )
+          .all(code, includeInactive ? 1 : 0, limit) as MemberRow[];
+        return rows.map(toMemberPublicSummary);
+      }
+
+      const likePattern = `%${q.toLowerCase()}%`;
+      const rows = db
+        .prepare(
+          `SELECT id, member_key, request_hash, member_code, identity_no, full_name,
+                  member_group, active, credit_eligible, created_at_ms, updated_at_ms
+           FROM members
+           WHERE (LOWER(full_name) LIKE ? OR member_code = ?)
+             AND (? = 1 OR active = 1)
+           ORDER BY full_name ASC, member_code ASC, id ASC
+           LIMIT ?`,
+        )
+        .all(likePattern, q, includeInactive ? 1 : 0, limit) as MemberRow[];
+      return rows.map(toMemberPublicSummary);
+    },
+
+    assertMemberEligibleForCredit(actor: SessionUser, memberId: number): MemberPublicSummary {
+      if (!actor) throw new AuthRequiredError();
+      if (actor.role !== "ADMIN" && actor.role !== "CASHIER") {
+        throw new ForbiddenError("Peran tidak diizinkan memeriksa kelayakan member.");
+      }
+      assertBiz12OperationalGate();
+      if (!Number.isInteger(memberId) || memberId <= 0) {
+        throw new ValidationError("memberId tidak valid.");
+      }
+
+      const row = getMemberRowById(memberId);
+      if (!row) {
+        throw new NotFoundError("Member tidak ditemukan.");
+      }
+
+      if (row.active !== 1 || row.credit_eligible !== 1) {
+        const reason = row.active !== 1 ? "MEMBER_INACTIVE" : "MEMBER_CREDIT_NOT_ELIGIBLE";
+        writeAuthAudit(db, {
+          actorId: actor.userId,
+          action: "MEMBER_LOOKUP_REJECTED",
+          entityType: "members",
+          entityId: row.id,
+          details: {
+            memberCode: row.member_code,
+            memberGroup: row.member_group,
+            active: row.active === 1,
+            creditEligible: row.credit_eligible === 1,
+            reason,
+          },
+          nowMs: now(),
+        });
+        throw new CheckoutError(
+          "CONFLICT",
+          409,
+          row.active !== 1
+            ? "Member nonaktif tidak boleh dipakai untuk transaksi kredit/member."
+            : "Member belum memenuhi syarat kredit/member (menunggu BIZ-12..16).",
+        );
+      }
+
+      return toMemberPublicSummary(row);
     },
   };
 }

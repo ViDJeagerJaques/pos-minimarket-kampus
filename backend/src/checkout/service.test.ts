@@ -27,6 +27,7 @@ import {
   computeCheckoutHash,
   createCheckoutCandidateService,
   createCheckoutService,
+  createMemberCandidateService,
   validateEdcManualPayment,
   validateLineDiscount,
 } from "./service.ts";
@@ -880,6 +881,156 @@ test("V2-WP-027 CodeRabbit: agregasi duplikat productId, cek user aktif/role DB,
     const bigGross = 9_007_199_254_740_991; // Number.MAX_SAFE_INTEGER
     const expected = Number((BigInt(bigGross) * 33n) / 100n);
     assert.equal(validateLineDiscount(bigGross, { kind: "PERCENT", value: 33 }).discountRp, expected);
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-WP-030 kandidat member: idempoten, OBS-15 leading zero & disambiguasi nama, NEG-01 & NEG-02 tanpa PII di audit", () => {
+  const database = createTempDatabase();
+  const db = database.open();
+  migrateFresh(database);
+  try {
+    insertBaseFixture(db);
+    const ids = fixtureIds();
+    const admin: SessionUser = { userId: ids.adminId, username: "admin.fixture", role: "ADMIN" };
+    const cashier: SessionUser = { userId: ids.cashierId, username: "cashier.fixture", role: "CASHIER" };
+    const svc = createMemberCandidateService(db, { now: () => FIXED_NOW });
+
+    // V2-TASK-103 + V2-TASK-107: create idempotent & group DOSEN/KARYAWAN/UMUM_PENDING_BIZ12
+    const m1 = svc.createMember(admin, {
+      memberKey: "mem-key-1",
+      memberCode: "00123",
+      identityNo: "0001999001",
+      fullName: "Budi Santoso",
+      memberGroup: "DOSEN",
+      phone: "081234567890",
+      note: "Dosen Tetap PII rahasia",
+    });
+    assert.equal(m1.memberCode, "00123");
+    assert.equal(m1.memberGroup, "DOSEN");
+    assert.equal(m1.active, true);
+    assert.equal(m1.creditEligible, true);
+    // NEG-02: PII tidak pernah masuk ke summary DTO
+    assert.equal("phone" in m1, false);
+    assert.equal("identityNo" in m1, false);
+    assert.equal("note" in m1, false);
+
+    // Retry identik -> mengembalikan member yang sama
+    const m1Retry = svc.createMember(admin, {
+      memberKey: "mem-key-1",
+      memberCode: "00123",
+      identityNo: "0001999001",
+      fullName: "Budi Santoso",
+      memberGroup: "DOSEN",
+      phone: "081234567890",
+      note: "Dosen Tetap PII rahasia",
+    });
+    assert.equal(m1Retry.id, m1.id);
+
+    // Retry memberKey sama dengan isi berbeda -> 409 IdempotencyConflictError
+    assert.throws(
+      () =>
+        svc.createMember(admin, {
+          memberKey: "mem-key-1",
+          memberCode: "00124",
+          fullName: "Budi Lain",
+          memberGroup: "DOSEN",
+        }),
+      (err: unknown) => err instanceof IdempotencyConflictError,
+    );
+
+    // NEG-01: identitas / memberCode duplikat ditolak 409
+    assert.throws(
+      () =>
+        svc.createMember(admin, {
+          memberKey: "mem-key-dup-code",
+          memberCode: "00123",
+          fullName: "Budi Duplikat",
+          memberGroup: "KARYAWAN",
+        }),
+      (err: unknown) => err instanceof CheckoutError && err.httpStatus === 409,
+    );
+    assert.throws(
+      () =>
+        svc.createMember(admin, {
+          memberKey: "mem-key-dup-id",
+          memberCode: "00999",
+          identityNo: "0001999001",
+          fullName: "Budi Duplikat NIK",
+          memberGroup: "KARYAWAN",
+        }),
+      (err: unknown) => err instanceof CheckoutError && err.httpStatus === 409,
+    );
+
+    // Buat member kedua dengan nama sama ("Budi Santoso") & kode "123" (tanpa leading zero)
+    const m2 = svc.createMember(admin, {
+      memberKey: "mem-key-2",
+      memberCode: "123",
+      identityNo: "0001999002",
+      fullName: "Budi Santoso",
+      memberGroup: "UMUM_PENDING_BIZ12",
+    });
+    assert.equal(m2.creditEligible, false);
+
+    // OBS-15: lookup kode "00123" hanya cocok tepat dengan "00123", tidak tertukar dengan "123"
+    const exactLeadingZero = svc.lookupMembers(cashier, { code: "00123" });
+    assert.equal(exactLeadingZero.length, 1);
+    assert.equal(exactLeadingZero[0]!.id, m1.id);
+    assert.equal(exactLeadingZero[0]!.memberCode, "00123");
+
+    // OBS-15: nama mirip/sama mengembalikan semua kandidat terbedakan oleh id & memberCode
+    const byName = svc.lookupMembers(cashier, { q: "Budi Santoso" });
+    assert.equal(byName.length, 2);
+    assert.deepEqual(
+      byName.map((x) => x.memberCode),
+      ["00123", "123"],
+    );
+
+    // NEG-01: nonaktifkan m1 -> tidak boleh dipakai untuk transaksi kredit/member
+    const deactivated = svc.setMemberStatus(admin, m1.id, {
+      active: false,
+      reason: "Resign",
+    });
+    assert.equal(deactivated.active, false);
+    assert.throws(
+      () => svc.assertMemberEligibleForCredit(cashier, m1.id),
+      (err: unknown) => err instanceof CheckoutError && err.httpStatus === 409,
+    );
+    // m2 (UMUM_PENDING_BIZ12, creditEligible=false) juga ditolak kredit
+    assert.throws(
+      () => svc.assertMemberEligibleForCredit(cashier, m2.id),
+      (err: unknown) => err instanceof CheckoutError && err.httpStatus === 409,
+    );
+
+    // NEG-02: pastikan tidak ada PII (nomor HP, identityNo, note) masuk ke audit_log
+    const auditRows = db
+      .prepare(`SELECT action, details FROM audit_log WHERE entity_type = 'members' ORDER BY id ASC`)
+      .all() as Array<{ action: string; details: string }>;
+    assert.ok(auditRows.length >= 3);
+    for (const row of auditRows) {
+      assert.equal(row.details.includes("081234567890"), false);
+      assert.equal(row.details.includes("0001999001"), false);
+      assert.equal(row.details.includes("Dosen Tetap PII rahasia"), false);
+    }
+
+    // Gate BIZ-12 fail-closed pada profil operasional tanpa POS_BIZ_12_APPROVED=1
+    const prevProfile = process.env.POS_DB_PROFILE;
+    const prevBiz12 = process.env.POS_BIZ_12_APPROVED;
+    try {
+      process.env.POS_DB_PROFILE = "operational";
+      delete process.env.POS_BIZ_12_APPROVED;
+      assert.throws(
+        () => svc.lookupMembers(cashier, { code: "123" }),
+        (err: unknown) => err instanceof ForbiddenError,
+      );
+    } finally {
+      if (prevProfile === undefined) delete process.env.POS_DB_PROFILE;
+      else process.env.POS_DB_PROFILE = prevProfile;
+      if (prevBiz12 === undefined) delete process.env.POS_BIZ_12_APPROVED;
+      else process.env.POS_BIZ_12_APPROVED = prevBiz12;
+    }
   } finally {
     db.close();
     database.cleanup();

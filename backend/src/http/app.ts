@@ -25,7 +25,11 @@ import type { SecurityLogger } from "../security/securityLog.ts";
 import type { ShiftService } from "../shift/service.ts";
 import { ShiftError } from "../shift/errors.ts";
 import { CheckoutError } from "../checkout/errors.ts";
-import type { CheckoutService, createCheckoutCandidateService } from "../checkout/service.ts";
+import type {
+  CheckoutService,
+  createCheckoutCandidateService,
+  createMemberCandidateService,
+} from "../checkout/service.ts";
 import { PrintError } from "../print/errors.ts";
 import type { PrintService } from "../print/service.ts";
 import type { createDemoConfigManager } from "../sync/sheetsDemoConfig.ts";
@@ -60,6 +64,8 @@ export type HttpAppOptions = {
   checkout?: CheckoutService;
   /** Service kandidat V2-WP-027 (split CASH+QRIS & validator EDC manual); gate BIZ-25 fail-closed. */
   checkoutCandidate?: ReturnType<typeof createCheckoutCandidateService>;
+  /** Service kandidat V2-WP-030 (master member & identifikasi); gate BIZ-12 fail-closed. */
+  memberCandidate?: ReturnType<typeof createMemberCandidateService>;
   /** Laporan pembayaran: ADMIN semua, CASHIER transaksi sendiri. */
   reports?: ReportService;
   excelSync?: ReturnType<typeof createExcelSync>;
@@ -1372,6 +1378,78 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
           return {
             data: candidate.validateEdcManualPayment(
               asObject(ctx.body) as Parameters<typeof candidate.validateEdcManualPayment>[0],
+            ),
+          };
+        },
+      },
+    );
+  }
+  if (options.memberCandidate) {
+    const members = options.memberCandidate;
+    const assertBiz12HttpGate = () => {
+      const isOperational =
+        process.env.POS_DB_PROFILE === "operational" || process.env.NODE_ENV === "production";
+      if (isOperational && process.env.POS_BIZ_12_APPROVED !== "1") {
+        throw new ForbiddenError(
+          "Fitur member kandidat (V2-WP-030) dinonaktifkan pada profil operasional sampai BIZ-12..16 & VAL-02 disahkan tertulis.",
+        );
+      }
+    };
+    routes.push(
+      {
+        method: "POST",
+        pattern: /^\/members$/,
+        roles: ["ADMIN"],
+        handler: (ctx) => {
+          assertBiz12HttpGate();
+          const created = members.createMember(
+            ctx.actor as SessionUser,
+            asObject(ctx.body) as Parameters<typeof members.createMember>[1],
+          );
+          return { status: 201, data: created };
+        },
+      },
+      {
+        method: "GET",
+        pattern: /^\/members\/lookup$/,
+        roles: ["ADMIN", "CASHIER"],
+        handler: (ctx) => {
+          assertBiz12HttpGate();
+          return {
+            data: members.lookupMembers(ctx.actor as SessionUser, {
+              code: ctx.searchParams.get("code") ?? undefined,
+              q: ctx.searchParams.get("q") ?? undefined,
+              includeInactive: ctx.searchParams.get("includeInactive") === "true",
+              limit: ctx.searchParams.has("limit") ? Number(ctx.searchParams.get("limit")) : undefined,
+            }),
+          };
+        },
+      },
+      {
+        method: "POST",
+        pattern: /^\/members\/(?<id>\d+)\/status$/,
+        roles: ["ADMIN"],
+        handler: (ctx) => {
+          assertBiz12HttpGate();
+          return {
+            data: members.setMemberStatus(
+              ctx.actor as SessionUser,
+              Number(ctx.params.id),
+              asObject(ctx.body) as Parameters<typeof members.setMemberStatus>[2],
+            ),
+          };
+        },
+      },
+      {
+        method: "POST",
+        pattern: /^\/members\/(?<id>\d+)\/credit-eligibility$/,
+        roles: ["ADMIN", "CASHIER"],
+        handler: (ctx) => {
+          assertBiz12HttpGate();
+          return {
+            data: members.assertMemberEligibleForCredit(
+              ctx.actor as SessionUser,
+              Number(ctx.params.id),
             ),
           };
         },
