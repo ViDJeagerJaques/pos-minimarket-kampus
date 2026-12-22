@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -534,8 +534,23 @@ describe("V2-WP-028 NEG-02: blokir commit split QRIS & validasi EDC saat status 
     const checkMemberCreditEligibility = vi.fn().mockResolvedValue(members[0]);
     const lookupProductByBarcode = vi.fn().mockResolvedValue(null);
 
+    // Fail-closed: saat candidateMemberEnabled tidak true, panel member tidak tampil
+    render(
+      <Harness
+        source={{
+          ...buildSource(),
+          lookupMembers,
+          checkMemberCreditEligibility,
+        }}
+      />,
+    );
+    await screen.findByPlaceholderText(/Arahkan scanner/);
+    expect(screen.queryByLabelText("Lookup member kandidat V2-WP-031")).toBeNull();
+    cleanup();
+
     const ds = {
       ...buildSource(),
+      candidateMemberEnabled: true,
       lookupMembers,
       checkMemberCreditEligibility,
       lookupProductByBarcode,

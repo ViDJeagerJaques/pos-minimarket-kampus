@@ -187,6 +187,7 @@ export function CashierPage({
   const [memberCreditMessage, setMemberCreditMessage] = useState<string | null>(null);
   const [memberCreditError, setMemberCreditError] = useState<string | null>(null);
   const memberLookupSeqRef = useRef(0);
+  const memberSelectSeqRef = useRef(0);
 
   async function handleLookupMembers(event: FormEvent) {
     event.preventDefault();
@@ -225,11 +226,13 @@ export function CashierPage({
   }
 
   async function handleSelectMemberCandidate(member: MemberPublicSummary) {
+    const seq = ++memberSelectSeqRef.current;
     setMemberCreditError(null);
     setMemberCreditMessage(null);
     // NEG-01: tolak member nonaktif atau belum layak kredit sebelum dipilih untuk transaksi kredit
     if (!member.active || !member.creditEligible) {
       setSelectedMember(null);
+      setMemberCreditBusy(false);
       setMemberCreditError(
         !member.active
           ? `Member ${member.memberCode} (${member.fullName}) berstatus NONAKTIF dan tidak boleh dipilih.`
@@ -241,13 +244,13 @@ export function CashierPage({
       setMemberCreditBusy(true);
       try {
         const verified = await dataSource.checkMemberCreditEligibility(member.id);
-        if (!candidateMountedRef.current) return;
+        if (!candidateMountedRef.current || seq !== memberSelectSeqRef.current) return;
         setSelectedMember(verified);
         setMemberCreditMessage(
           `Member terpilih (kandidat): ${verified.memberCode} — ${verified.fullName} [${verified.memberGroup}].`,
         );
       } catch (error) {
-        if (!candidateMountedRef.current) return;
+        if (!candidateMountedRef.current || seq !== memberSelectSeqRef.current) return;
         if (error instanceof ApiError && error.status === 401) {
           onSessionExpired();
           return;
@@ -257,7 +260,7 @@ export function CashierPage({
           error instanceof Error ? error.message : "Member tidak memenuhi syarat kredit.",
         );
       } finally {
-        if (candidateMountedRef.current) {
+        if (candidateMountedRef.current && seq === memberSelectSeqRef.current) {
           setMemberCreditBusy(false);
         }
       }
@@ -2518,7 +2521,7 @@ export function CashierPage({
         </section>
       )}
 
-      {dataSource.lookupMembers && (
+      {dataSource.candidateMemberEnabled === true && dataSource.lookupMembers && (
         <section
           aria-label="Lookup member kandidat V2-WP-031"
           style={{
@@ -2586,9 +2589,13 @@ export function CashierPage({
               <Button
                 type="button"
                 variant="secondary"
+                disabled={memberCreditBusy}
                 onClick={() => {
+                  memberSelectSeqRef.current += 1;
                   setSelectedMember(null);
                   setMemberCreditMessage(null);
+                  setMemberCreditError(null);
+                  setMemberCreditBusy(false);
                 }}
               >
                 Lepas Member

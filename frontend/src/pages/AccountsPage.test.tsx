@@ -348,10 +348,19 @@ it("V2-WP-031 ADMIN mengelola master member kandidat tanpa menyimpan PII ke loca
   const lookupMembers = vi.fn().mockResolvedValue([createdMember]);
   const setMemberStatus = vi.fn().mockResolvedValue({ ...createdMember, active: false });
 
+  // Fail-closed: saat candidateMemberEnabled tidak true, tab Member (Kandidat) tersembunyi
+  renderAccounts(makeSource({ createMember, lookupMembers, setMemberStatus }));
+  expect(screen.queryByRole("tab", { name: "Member (Kandidat)" })).toBeNull();
+  cleanup();
+
   const { user } = renderAccounts(
-    makeSource({ createMember, lookupMembers, setMemberStatus }),
+    makeSource({ candidateMemberEnabled: true, createMember, lookupMembers, setMemberStatus }),
   );
   await user.click(screen.getByRole("tab", { name: "Member (Kandidat)" }));
+  // Select alasan nonaktif mengecualikan ADMIN_ACTIVATED
+  const reasonSelect = screen.getByLabelText("Kode Alasan Nonaktif") as HTMLSelectElement;
+  const reasonValues = Array.from(reasonSelect.options).map((o) => o.value);
+  expect(reasonValues).not.toContain("ADMIN_ACTIVATED");
   await user.type(screen.getByLabelText("Kode Member"), "00123");
   await user.type(screen.getByLabelText("Nama Lengkap"), "Budi Santoso");
   await user.type(screen.getByLabelText("No. Telepon (opsional)"), "081234567890");

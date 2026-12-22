@@ -41,7 +41,6 @@ const MEMBER_GROUP_LABELS: Record<MemberGroupCode, string> = {
 };
 
 const MEMBER_REASON_OPTIONS: Array<{ value: MemberStatusReasonCode; label: string }> = [
-  { value: "ADMIN_ACTIVATED", label: "Diaktifkan Admin" },
   { value: "ADMIN_DEACTIVATED", label: "Dinonaktifkan Admin" },
   { value: "RESIGNED", label: "Mengundurkan Diri" },
   { value: "GRADUATED", label: "Lulus" },
@@ -158,9 +157,11 @@ export function AccountsPage({
   const passwordId = useId();
   const formErrorId = useId();
 
-  // Kandidat V2-WP-031: Master member (ADMIN saja; PII tidak disimpan di localStorage)
+  // Kandidat V2-WP-031: Master member (ADMIN saja; fail-closed wajib candidateMemberEnabled === true; PII tidak di localStorage)
   const canManageMembers =
-    canManageAccounts && Boolean(dataSource.createMember || dataSource.lookupMembers);
+    canManageAccounts &&
+    dataSource.candidateMemberEnabled === true &&
+    Boolean(dataSource.createMember || dataSource.lookupMembers);
   const [memberSearch, setMemberSearch] = useState("");
   const [memberSearchMode, setMemberSearchMode] = useState<"q" | "code">("q");
   const [members, setMembers] = useState<MemberPublicSummary[]>([]);
