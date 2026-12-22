@@ -1312,6 +1312,8 @@ type MemberRow = {
   member_group: MemberGroupCode;
   active: number;
   credit_eligible: number;
+  phone: string | null;
+  note: string | null;
   created_at_ms: number;
   updated_at_ms: number;
 };
@@ -1379,7 +1381,7 @@ export function createMemberCandidateService(
     db
       .prepare(
         `SELECT id, member_key, request_hash, member_code, identity_no, full_name,
-                member_group, active, credit_eligible, created_at_ms, updated_at_ms
+                member_group, active, credit_eligible, phone, note, created_at_ms, updated_at_ms
          FROM members WHERE id = ?`,
       )
       .get(memberId) as MemberRow | undefined;
@@ -1455,17 +1457,32 @@ export function createMemberCandidateService(
         note,
       });
       const requestHash = createHash("sha256").update(canonical).digest();
+      const legacyCanonical = JSON.stringify({
+        memberCode,
+        identityNo,
+        fullName,
+        memberGroup,
+        active,
+        creditEligible,
+      });
+      const legacyRequestHash = createHash("sha256").update(legacyCanonical).digest();
 
       const existingByKey = db
         .prepare(
           `SELECT id, member_key, request_hash, member_code, identity_no, full_name,
-                  member_group, active, credit_eligible, created_at_ms, updated_at_ms
+                  member_group, active, credit_eligible, phone, note, created_at_ms, updated_at_ms
            FROM members WHERE member_key = ?`,
         )
         .get(memberKey) as MemberRow | undefined;
 
       if (existingByKey) {
-        if (!Buffer.from(existingByKey.request_hash).equals(requestHash)) {
+        const storedHash = Buffer.from(existingByKey.request_hash);
+        const matchesCurrent = storedHash.equals(requestHash);
+        const matchesLegacy =
+          storedHash.equals(legacyRequestHash) &&
+          (existingByKey.phone ?? null) === phone &&
+          (existingByKey.note ?? null) === note;
+        if (!matchesCurrent && !matchesLegacy) {
           throw new IdempotencyConflictError("memberKey sudah dipakai dengan data member berbeda.");
         }
         return toMemberPublicSummary(existingByKey);

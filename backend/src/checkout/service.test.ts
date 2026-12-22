@@ -969,6 +969,63 @@ test("V2-WP-030 kandidat member: idempoten, OBS-15 leading zero & disambiguasi n
       (err: unknown) => err instanceof IdempotencyConflictError,
     );
 
+    // Kompatibilitas fingerprint format lama (tanpa phone & note di hash):
+    // retry identik tetap sukses, perubahan phone/note tetap konflik 409.
+    const legacyHash = createHash("sha256")
+      .update(
+        JSON.stringify({
+          memberCode: "00125",
+          identityNo: null,
+          fullName: "Legacy Member",
+          memberGroup: "KARYAWAN",
+          active: true,
+          creditEligible: true,
+        }),
+      )
+      .digest();
+    db.prepare(
+      `INSERT INTO members (
+         member_key, request_hash, member_code, identity_no, full_name,
+         member_group, active, credit_eligible, phone, note,
+         created_by, created_at_ms, updated_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      "mem-key-legacy",
+      legacyHash,
+      "00125",
+      null,
+      "Legacy Member",
+      "KARYAWAN",
+      1,
+      1,
+      "0812000000",
+      "Catatan lama",
+      admin.userId,
+      FIXED_NOW,
+      FIXED_NOW,
+    );
+    const legacyRetry = svc.createMember(admin, {
+      memberKey: "mem-key-legacy",
+      memberCode: "00125",
+      fullName: "Legacy Member",
+      memberGroup: "KARYAWAN",
+      phone: " 0812000000 ",
+      note: " Catatan lama ",
+    });
+    assert.equal(legacyRetry.memberCode, "00125");
+    assert.throws(
+      () =>
+        svc.createMember(admin, {
+          memberKey: "mem-key-legacy",
+          memberCode: "00125",
+          fullName: "Legacy Member",
+          memberGroup: "KARYAWAN",
+          phone: "0812999999",
+          note: "Catatan lama",
+        }),
+      (err: unknown) => err instanceof IdempotencyConflictError,
+    );
+
     // Non-boolean active / creditEligible ditolak ValidationError
     assert.throws(
       () =>
