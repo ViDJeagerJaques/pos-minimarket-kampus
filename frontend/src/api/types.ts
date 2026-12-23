@@ -743,6 +743,25 @@ export interface PosDataSource {
   lookupMembers?: (query: LookupMembersQuery) => Promise<MemberPublicSummary[]>;
   setMemberStatus?: (memberId: number, input: SetMemberStatusInput) => Promise<MemberPublicSummary>;
   checkMemberCreditEligibility?: (memberId: number) => Promise<MemberPublicSummary>;
+  // Kandidat V2-WP-034 (terhubung ke domain V2-WP-032/033; opsional, fail-closed)
+  getAllocationBalance?: (memberId: number, periodKey: string) => Promise<AllocationBalanceDto>;
+  topUpAllocation?: (input: TopUpAllocationInput) => Promise<AllocationEntryDto>;
+  commitAllocationCheckout?: (
+    input: CommitAllocationCheckoutInput,
+  ) => Promise<CommitAllocationCheckoutResultDto>;
+  configureCreditPolicy?: (input: ConfigureCreditPolicyInput) => Promise<CreditPolicyDto>;
+  commitCreditCheckout?: (
+    input: CommitCreditCheckoutInput,
+  ) => Promise<CommitCreditCheckoutResultDto>;
+  repayReceivable?: (input: RepayReceivableInput) => Promise<ReceivableEntryResultDto>;
+  settleSalaryDeduction?: (
+    input: SettleSalaryDeductionInput,
+  ) => Promise<ReceivableEntryResultDto>;
+  getBillingStatement?: (memberId: number, periodKey: string) => Promise<BillingStatementDto>;
+  getMemberTransactionHistory?: (memberId: number) => Promise<MemberTransactionHistoryDto>;
+  getMemberBillingSummary?: (
+    filter?: MemberBillingSummaryFilter,
+  ) => Promise<MemberBillingSummaryRow[]>;
 }
 
 export interface SupplierQuotationDto {
@@ -1177,4 +1196,255 @@ export interface LookupMembersQuery {
   q?: string;
   includeInactive?: boolean;
   limit?: number;
+}
+
+// ============================================================================
+// Kandidat V2-WP-034 (selaras kontrak domain V2-WP-032/033)
+// Status: SEBAGIAN — BIZ-12..16 & VAL-02 masih PENDING; jangan aktifkan ke toko.
+// ============================================================================
+
+export type AllocationEntryKind = "TOP_UP" | "CHECKOUT_DEBIT" | "ADJUSTMENT";
+
+export interface TopUpAllocationInput {
+  topUpKey: string;
+  memberId: number;
+  periodKey: string;
+  amountRp: number;
+  fundingSource: string;
+  approvalRef: string;
+}
+
+export interface AllocationEntryDto {
+  id: number;
+  entryKey: string;
+  memberId: number;
+  periodKey: string;
+  kind: AllocationEntryKind;
+  deltaRp: number;
+  fundingSource: string | null;
+  approvalRef: string | null;
+  saleId: number | null;
+  attemptKey: string | null;
+  actorId: number;
+  createdAtMs: number;
+  balanceAfterRp: number;
+  duplicate: boolean;
+}
+
+export interface AllocationBalanceDto {
+  memberId: number;
+  periodKey: string;
+  topUpTotalRp: number;
+  debitTotalRp: number;
+  adjustmentTotalRp: number;
+  balanceRp: number;
+  /** Selalu false: alokasi tercatat terpisah dari piutang. */
+  receivableCreated: false;
+}
+
+export interface CommitAllocationCheckoutInput {
+  attemptKey: string;
+  shiftId: number;
+  memberId: number;
+  periodKey: string;
+  items: Array<{ productId: number; quantity: number }>;
+  allocationAmountRp: number;
+  cashReceivedRp?: number;
+  approvedTotalRp?: number;
+  approvedUnitPrices?: Array<{ productId: number; unitPriceRp: number }>;
+}
+
+export interface CommitAllocationCheckoutResultDto {
+  saleId: number;
+  saleNo: string;
+  attemptKey: string;
+  requestHash: string;
+  status: "COMMITTED";
+  totalRp: number;
+  committedAtMs: number;
+  memberId: number;
+  periodKey: string;
+  allocationDebitedRp: number;
+  allocationBalanceAfterRp: number;
+  cashRemainderRp: number;
+  cashReceivedRp: number;
+  changeRp: number;
+  /** Selalu false: debit alokasi tidak membuat piutang otomatis. */
+  receivableCreated: false;
+  duplicate: boolean;
+}
+
+export type ReceivableEntryKind =
+  | "CREDIT_SALE"
+  | "REPAYMENT"
+  | "SALARY_DEDUCTION_SETTLEMENT";
+
+export type ReceivablePaymentChannel = "CASH" | "SALARY_DEDUCTION" | "BANK_PROOF_MANUAL";
+
+export interface ConfigureCreditPolicyInput {
+  memberId: number;
+  creditLimitRp: number;
+  dueDays?: number | null;
+  active?: boolean;
+}
+
+export interface CreditPolicyDto {
+  memberId: number;
+  creditLimitRp: number;
+  dueDays: number | null;
+  active: boolean;
+  updatedBy: number;
+  updatedAtMs: number;
+}
+
+export interface CommitCreditCheckoutInput {
+  attemptKey: string;
+  shiftId: number;
+  memberId: number;
+  periodKey: string;
+  items: Array<{ productId: number; quantity: number }>;
+  creditAmountRp: number;
+  cashReceivedRp?: number;
+  approvedTotalRp?: number;
+  approvedUnitPrices?: Array<{ productId: number; unitPriceRp: number }>;
+}
+
+export interface CommitCreditCheckoutResultDto {
+  saleId: number;
+  saleNo: string;
+  attemptKey: string;
+  requestHash: string;
+  status: "COMMITTED";
+  totalRp: number;
+  committedAtMs: number;
+  memberId: number;
+  periodKey: string;
+  creditChargedRp: number;
+  receivableBalanceAfterRp: number;
+  dueAtMs: number | null;
+  cashRemainderRp: number;
+  cashReceivedRp: number;
+  changeRp: number;
+  /** Selalu 0: penjualan kredit tidak menjadi kas masuk. */
+  cashInflowFromCreditRp: 0;
+  duplicate: boolean;
+}
+
+export interface RepayReceivableInput {
+  repaymentKey: string;
+  memberId: number;
+  periodKey: string;
+  amountRp: number;
+  paymentChannel: "CASH" | "BANK_PROOF_MANUAL";
+  shiftId?: number;
+  evidenceRef?: string;
+}
+
+export interface SettleSalaryDeductionInput {
+  settlementKey: string;
+  memberId: number;
+  periodKey: string;
+  amountRp: number;
+  documentRef: string;
+  settlementProofConfirmed: boolean;
+}
+
+export interface ReceivableEntryResultDto {
+  id: number;
+  entryKey: string;
+  memberId: number;
+  periodKey: string;
+  kind: ReceivableEntryKind;
+  deltaRp: number;
+  paymentChannel: ReceivablePaymentChannel | null;
+  evidenceRef: string | null;
+  cashMovementId: number | null;
+  receivableBalanceAfterRp: number;
+  actorId: number;
+  createdAtMs: number;
+  duplicate: boolean;
+}
+
+export interface BillingStatementDto {
+  memberId: number;
+  periodKey: string;
+  creditTotalRp: number;
+  repaymentTotalRp: number;
+  salaryDeductionTotalRp: number;
+  cashRepaidRp: number;
+  outstandingRp: number;
+}
+
+export interface MemberTransactionHistoryDto {
+  memberId: number;
+  sales: Array<{
+    saleId: number;
+    saleNo: string;
+    attemptKey: string;
+    totalRp: number;
+    committedAtMs: number;
+    fundingType: "ALLOCATION" | "CREDIT";
+  }>;
+  allocations: Array<{
+    id: number;
+    periodKey: string;
+    kind: AllocationEntryKind;
+    deltaRp: number;
+    createdAtMs: number;
+  }>;
+  receivables: Array<{
+    id: number;
+    periodKey: string;
+    kind: ReceivableEntryKind;
+    deltaRp: number;
+    paymentChannel: ReceivablePaymentChannel | null;
+    cashMovementId: number | null;
+    createdAtMs: number;
+  }>;
+}
+
+export interface MemberBillingSummaryFilter {
+  memberId?: number;
+  periodKey?: string;
+  onlyOutstanding?: boolean;
+}
+
+export interface MemberBillingSummaryRow {
+  memberId: number;
+  memberCode: string;
+  fullName: string;
+  memberGroup: string;
+  periodKey: string;
+  creditTotalRp: number;
+  repaymentTotalRp: number;
+  salaryDeductionTotalRp: number;
+  cashRepaidRp: number;
+  outstandingRp: number;
+}
+
+/** Bukti pendanaan member (NEG-02): membedakan alokasi, piutang kredit, dan pelunasan kas. */
+export type MemberFundingProofKind =
+  | "ALLOCATION"
+  | "CREDIT"
+  | "REPAYMENT_CASH"
+  | "REPAYMENT_BANK"
+  | "SALARY_DEDUCTION";
+
+export interface MemberFundingProofDto {
+  kind: MemberFundingProofKind;
+  memberId: number;
+  memberCode: string;
+  memberFullName: string;
+  periodKey: string;
+  referenceKey: string;
+  saleId?: number;
+  allocationDebitedRp?: number;
+  creditChargedRp?: number;
+  cashRemainderRp?: number;
+  cashReceivedRp?: number;
+  changeRp?: number;
+  allocationBalanceAfterRp?: number;
+  receivableBalanceAfterRp?: number;
+  amountRp?: number;
+  evidenceRef?: string | null;
 }

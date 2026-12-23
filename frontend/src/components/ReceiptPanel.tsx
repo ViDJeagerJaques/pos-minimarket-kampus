@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "../api/errors";
-import type { PosDataSource, PrintResult, ReceiptView } from "../api/types";
+import type {
+  MemberFundingProofDto,
+  MemberFundingProofKind,
+  PosDataSource,
+  PrintResult,
+  ReceiptView,
+} from "../api/types";
 import { buildDemoTaxInvoiceText } from "../domain/iposFeatures";
 import { IconCopy, IconPrinter, IconReceipt, IconRefresh } from "./AdminIcons";
 import { Button } from "./Button";
@@ -14,6 +20,95 @@ interface ReceiptPanelProps {
   /** Halaman riwayat memuat struk segera setelah saleId dipilih. */
   autoLoad?: boolean;
   collapsiblePreview?: boolean;
+  /** Bukti pendanaan member (V2-WP-034) agar alokasi vs piutang/kas tidak tercampur. */
+  memberFundingProof?: MemberFundingProofDto;
+}
+
+const FUNDING_PROOF_LABEL: Record<MemberFundingProofKind, { title: string; badge: string; note: string }> = {
+  ALLOCATION: {
+    title: "ALOKASI BULANAN — bukan piutang",
+    badge: "Alokasi",
+    note: "Debit alokasi mengurangi saldo alokasi bulanan. Tidak membuat piutang baru dan bukan pelunasan kas piutang.",
+  },
+  CREDIT: {
+    title: "PIUTANG KREDIT — bukan kas masuk",
+    badge: "Piutang",
+    note: "Porsi kredit menambah piutang member; arus kas dari kredit = Rp0. Bukan alokasi bulanan.",
+  },
+  REPAYMENT_CASH: {
+    title: "PELUNASAN PIUTANG TUNAI — kas masuk laci shift",
+    badge: "Kas masuk",
+    note: "Mengurangi sisa piutang dan dicatat sebagai kas masuk shift. Bukan penambahan alokasi bulanan.",
+  },
+  REPAYMENT_BANK: {
+    title: "PELUNASAN PIUTANG TRANSFER — bukti manual",
+    badge: "Transfer",
+    note: "Mengurangi piutang dengan bukti transfer manual; bukan kas fisik laci dan bukan alokasi bulanan.",
+  },
+  SALARY_DEDUCTION: {
+    title: "PELUNASAN POTONGAN GAJI — berbasis dokumen",
+    badge: "Potongan gaji",
+    note: "Mengurangi piutang berdasarkan dokumen potongan gaji terkonfirmasi; bukan kas masuk laci dan bukan alokasi bulanan.",
+  },
+};
+
+/** Komponen bukti pendanaan kandidat V2-WP-034 (NEG-02). */
+export function MemberFundingProofNotice({ proof }: { proof: MemberFundingProofDto }) {
+  const info = FUNDING_PROOF_LABEL[proof.kind];
+  return (
+    <section
+      aria-label="Bukti pendanaan member"
+      style={{
+        padding: "10px",
+        border: "1px solid var(--color-border)",
+        borderRadius: "6px",
+        display: "flex",
+        flexDirection: "column",
+        gap: "4px",
+      }}
+    >
+      <h3 style={{ margin: 0, fontSize: "14px" }}>
+        <span className="cashier-chip cashier-chip--warning">{info.badge}</span> {info.title}
+      </h3>
+      <p style={{ margin: 0, fontSize: "12.5px" }} data-testid="funding-proof-kind">
+        Jenis bukti: <strong>{proof.kind}</strong> — {info.note}
+      </p>
+      <p className="muted" style={{ margin: 0, fontSize: "12px" }}>
+        Member #{proof.memberId} — {proof.memberCode} — {proof.memberFullName} · Periode {proof.periodKey} · Referensi{" "}
+        <code>{proof.referenceKey}</code>
+        {proof.saleId !== undefined ? <> · Sale #{proof.saleId}</> : null}
+      </p>
+      {proof.allocationDebitedRp !== undefined && (
+        <p style={{ margin: 0, fontSize: "12.5px" }}>
+          Debit alokasi: <MoneyText amountRp={proof.allocationDebitedRp} /> · Saldo alokasi sesudah:{" "}
+          <MoneyText amountRp={proof.allocationBalanceAfterRp ?? 0} />
+        </p>
+      )}
+      {proof.creditChargedRp !== undefined && (
+        <p style={{ margin: 0, fontSize: "12.5px" }}>
+          Porsi piutang kredit: <MoneyText amountRp={proof.creditChargedRp} /> · Saldo piutang sesudah:{" "}
+          <MoneyText amountRp={proof.receivableBalanceAfterRp ?? 0} />
+        </p>
+      )}
+      {proof.amountRp !== undefined && (
+        <p style={{ margin: 0, fontSize: "12.5px" }}>
+          Nominal bukti: <MoneyText amountRp={proof.amountRp} /> · Sisa piutang sesudah:{" "}
+          <MoneyText amountRp={proof.receivableBalanceAfterRp ?? 0} />
+        </p>
+      )}
+      {(proof.cashRemainderRp !== undefined || proof.cashReceivedRp !== undefined || proof.changeRp !== undefined) && (
+        <p className="muted" style={{ margin: 0, fontSize: "12px" }}>
+          Porsi tunai: sisa <MoneyText amountRp={proof.cashRemainderRp ?? 0} /> · diterima{" "}
+          <MoneyText amountRp={proof.cashReceivedRp ?? 0} /> · kembalian <MoneyText amountRp={proof.changeRp ?? 0} />
+        </p>
+      )}
+      {proof.evidenceRef ? (
+        <p className="muted" style={{ margin: 0, fontSize: "12px" }}>
+          Referensi bukti: <code>{proof.evidenceRef}</code>
+        </p>
+      ) : null}
+    </section>
+  );
 }
 
 /**
@@ -21,7 +116,7 @@ interface ReceiptPanelProps {
  * Kegagalan cetak hanya mengubah status panel; tidak pernah membuat sale baru.
  * Teks struk dapat disalin/dicatat manual bila printer belum tersedia.
  */
-export function ReceiptPanel({ dataSource, saleId, onSessionExpired, autoLoad = false, collapsiblePreview = false }: ReceiptPanelProps) {
+export function ReceiptPanel({ dataSource, saleId, onSessionExpired, autoLoad = false, collapsiblePreview = false, memberFundingProof }: ReceiptPanelProps) {
   const [view, setView] = useState<ReceiptView | null>(null);
   const [printResult, setPrintResult] = useState<PrintResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -110,8 +205,9 @@ export function ReceiptPanel({ dataSource, saleId, onSessionExpired, autoLoad = 
     <section className="receipt-panel" aria-label="Struk transaksi tersimpan">
       <p className="muted" style={{ fontSize: "12.5px", margin: "0 0 10px" }}>
         Struk virtual DEMO dari transaksi tersimpan. Printer thermal fisik belum diuji (VAL-04 / V2-WP-045); ini
-        bukan bukti pembayaran.
+        bukan bukti pembayaran. Struk ini hanya memuat porsi tunai/QRIS; alokasi bulanan dan piutang member dibuktikan terpisah.
       </p>
+      {memberFundingProof && <MemberFundingProofNotice proof={memberFundingProof} />}
       {collapsiblePreview && <Button variant="secondary" aria-expanded={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>{previewOpen ? "Tutup pratinjau struk" : "Lihat pratinjau struk"}</Button>}
       {(!collapsiblePreview || previewOpen) && view && (
         <p className="receipt-panel__summary" style={{ margin: "0 0 10px" }}>

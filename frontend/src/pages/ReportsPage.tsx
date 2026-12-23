@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ApiError } from "../api/errors";
-import type { PaymentReport, PosDataSource, SessionUser, SheetsSyncStatus } from "../api/types";
+import type {
+  AllocationBalanceDto,
+  MemberBillingSummaryRow,
+  MemberFundingProofDto,
+  PaymentReport,
+  PosDataSource,
+  SessionUser,
+  SheetsSyncStatus,
+} from "../api/types";
 import {
   IconEye,
   IconEyeOff,
@@ -20,6 +28,7 @@ import {
   toDateInputValue,
 } from "../components/DailyReportPanel";
 import { MoneyText } from "../components/MoneyText";
+import { MemberFundingProofNotice } from "../components/ReceiptPanel";
 import { StatusMessage, type StatusTone } from "../components/StatusMessage";
 import { StockReportPanel } from "../components/StockReportPanel";
 import { buildExcelWorkbook } from "../domain/excel";
@@ -32,9 +41,28 @@ interface ReportsPageProps {
   initialTab?: ReportTab;
 }
 
-export type ReportTab = "payments" | "sales" | "stock" | "sync";
+export type ReportTab = "payments" | "sales" | "stock" | "sync" | "member-billing";
 type Status = { tone: StatusTone; text: string };
 type ManualDataset = "daily" | "payments" | "stock";
+
+function parseReportRupiah(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function createReportKey(prefix: string): string {
+  const random =
+    typeof globalThis.crypto !== "undefined" && typeof globalThis.crypto.randomUUID === "function"
+      ? globalThis.crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return `${prefix}_${random}`;
+}
+
+function isReportPeriodKey(value: string): boolean {
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(value.trim());
+}
 
 function formatTime(ms: number): string {
   const date = new Date(ms);
@@ -50,11 +78,385 @@ function formatTime(ms: number): string {
  */
 export function ReportsPage({
   dataSource,
-  currentUser: _currentUser,
+  currentUser,
   onSessionExpired,
   initialTab = "payments",
 }: ReportsPageProps) {
   const [activeTab, setActiveTab] = useState<ReportTab>(initialTab);
+  const candidateBillingEnabled =
+    dataSource.candidateMemberEnabled === true &&
+    typeof dataSource.getMemberBillingSummary === "function";
+  const isAdmin = currentUser.role === "ADMIN";
+
+  // Kandidat V2-WP-034: rekap tagihan, operasi admin alokasi/kredit/pelunasan kandidat (fail-closed).
+  const [memberBillingRows, setMemberBillingRows] = useState<MemberBillingSummaryRow[]>([]);
+  const [memberBillingLoading, setMemberBillingLoading] = useState(false);
+  const [memberBillingError, setMemberBillingError] = useState<string | null>(null);
+  const [memberBillingMessage, setMemberBillingMessage] = useState<string | null>(null);
+  const [memberBillingFilterId, setMemberBillingFilterId] = useState("");
+  const [memberBillingFilterPeriod, setMemberBillingFilterPeriod] = useState("");
+  const [memberBillingOnlyOutstanding, setMemberBillingOnlyOutstanding] = useState(false);
+  const memberBillingSeqRef = useRef(0);
+  const [operatingMemberId, setOperatingMemberId] = useState("");
+  const [operatingPeriod, setOperatingPeriod] = useState("");
+  const [operatingOutstandingRp, setOperatingOutstandingRp] = useState<number | null>(null);
+  const [operatingMemberLabel, setOperatingMemberLabel] = useState("");
+  const [candidateFundingProof, setCandidateFundingProof] = useState<MemberFundingProofDto | null>(null);
+  const [candidateActionBusy, setCandidateActionBusy] = useState(false);
+  const [candidateActionError, setCandidateActionError] = useState<string | null>(null);
+  const [candidateActionMessage, setCandidateActionMessage] = useState<string | null>(null);
+  const [allocationBalance, setAllocationBalance] = useState<AllocationBalanceDto | null>(null);
+  const [topUpAmount, setTopUpAmount] = useState("");
+  const [topUpFundingSource, setTopUpFundingSource] = useState("");
+  const [topUpApprovalRef, setTopUpApprovalRef] = useState("");
+  const [creditLimit, setCreditLimit] = useState("");
+  const [creditDueDays, setCreditDueDays] = useState("");
+  const [creditActive, setCreditActive] = useState(true);
+  const [bankRepaymentAmount, setBankRepaymentAmount] = useState("");
+  const [bankRepaymentEvidenceRef, setBankRepaymentEvidenceRef] = useState("");
+  const [salaryAmount, setSalaryAmount] = useState("");
+  const [salaryDocumentRef, setSalaryDocumentRef] = useState("");
+  const [salaryProofConfirmed, setSalaryProofConfirmed] = useState(false);
+
+  async function loadMemberBilling(filter?: {
+    memberId?: number;
+    periodKey?: string;
+    onlyOutstanding?: boolean;
+  }): Promise<void> {
+    if (!dataSource.getMemberBillingSummary) return;
+    const seq = ++memberBillingSeqRef.current;
+    setMemberBillingLoading(true);
+    setMemberBillingError(null);
+    try {
+      const rows = await dataSource.getMemberBillingSummary(
+        filter ?? {
+          memberId:
+            memberBillingFilterId.trim() === "" ? undefined : Number(memberBillingFilterId.trim()),
+          periodKey:
+            memberBillingFilterPeriod.trim() === ""
+              ? undefined
+              : memberBillingFilterPeriod.trim(),
+          onlyOutstanding: memberBillingOnlyOutstanding,
+        },
+      );
+      if (seq !== memberBillingSeqRef.current) return;
+      setMemberBillingRows(rows);
+      const targetId = operatingMemberId.trim();
+      const targetPeriod = operatingPeriod.trim();
+      if (targetId !== "" && targetPeriod !== "") {
+        const targetRow = rows.find(
+          (row) => row.memberId === Number(targetId) && row.periodKey === targetPeriod,
+        );
+        if (targetRow) {
+          setOperatingOutstandingRp(targetRow.outstandingRp);
+          setOperatingMemberLabel(`${targetRow.memberCode} — ${targetRow.fullName}`);
+        }
+      }
+    } catch (error) {
+      if (seq !== memberBillingSeqRef.current) return;
+      if (error instanceof ApiError && error.isSessionExpired) {
+        onSessionExpired();
+        return;
+      }
+      setMemberBillingError(
+        error instanceof Error ? error.message : "Rekap tagihan member gagal dimuat.",
+      );
+    } finally {
+      if (seq === memberBillingSeqRef.current) setMemberBillingLoading(false);
+    }
+  }
+
+  async function handleLoadMemberBilling(): Promise<void> {
+    const rawId = memberBillingFilterId.trim();
+    if (rawId !== "" && (!/^\d+$/.test(rawId) || !Number.isSafeInteger(Number(rawId)) || Number(rawId) <= 0)) {
+      setMemberBillingError("Filter ID member harus bilangan bulat positif atau dikosongkan.");
+      return;
+    }
+    const rawPeriod = memberBillingFilterPeriod.trim();
+    if (rawPeriod !== "" && !isReportPeriodKey(rawPeriod)) {
+      setMemberBillingError("Filter periode harus format YYYY-MM atau dikosongkan.");
+      return;
+    }
+    setMemberBillingMessage(null);
+    await loadMemberBilling();
+  }
+
+  function selectBillingRow(row: MemberBillingSummaryRow): void {
+    setOperatingMemberId(String(row.memberId));
+    setOperatingPeriod(row.periodKey);
+    setOperatingOutstandingRp(row.outstandingRp);
+    setOperatingMemberLabel(`${row.memberCode} — ${row.fullName}`);
+    setAllocationBalance(null);
+    setCandidateFundingProof(null);
+    setCandidateActionError(null);
+    setCandidateActionMessage(null);
+  }
+
+  function validateOperatingTarget(): { memberId: number; periodKey: string } | null {
+    const rawId = operatingMemberId.trim();
+    const periodKey = operatingPeriod.trim();
+    if (!/^\d+$/.test(rawId) || !Number.isSafeInteger(Number(rawId)) || Number(rawId) <= 0) {
+      setCandidateActionError("Pilih member dari rekap atau isi ID member yang valid.");
+      return null;
+    }
+    if (!isReportPeriodKey(periodKey)) {
+      setCandidateActionError("Periode operasi wajib eksplisit berformat YYYY-MM.");
+      return null;
+    }
+    return { memberId: Number(rawId), periodKey };
+  }
+
+  async function handleLoadAllocationBalance(): Promise<void> {
+    if (!dataSource.getAllocationBalance) return;
+    const target = validateOperatingTarget();
+    if (!target) return;
+    setCandidateActionError(null);
+    setCandidateActionBusy(true);
+    try {
+      const balance = await dataSource.getAllocationBalance(target.memberId, target.periodKey);
+      setAllocationBalance(balance);
+      setCandidateActionMessage(
+        `Saldo alokasi ${balance.periodKey}: Rp${balance.balanceRp.toLocaleString("id-ID")} (bukan piutang).`,
+      );
+    } catch (error) {
+      if (error instanceof ApiError && error.isSessionExpired) {
+        onSessionExpired();
+        return;
+      }
+      setCandidateActionError(
+        error instanceof Error ? error.message : "Saldo alokasi gagal dimuat.",
+      );
+    } finally {
+      setCandidateActionBusy(false);
+    }
+  }
+
+  async function handleTopUpAllocation(): Promise<void> {
+    if (!dataSource.topUpAllocation) return;
+    const target = validateOperatingTarget();
+    if (!target) return;
+    const amountRp = parseReportRupiah(topUpAmount);
+    if (amountRp === null || amountRp <= 0) {
+      setCandidateActionError("Nominal top-up alokasi harus bilangan bulat positif.");
+      return;
+    }
+    if (topUpFundingSource.trim() === "" || topUpApprovalRef.trim() === "") {
+      setCandidateActionError("Sumber dana dan referensi persetujuan wajib diisi.");
+      return;
+    }
+    setCandidateActionError(null);
+    setCandidateActionBusy(true);
+    try {
+      const result = await dataSource.topUpAllocation({
+        topUpKey: createReportKey("topup"),
+        memberId: target.memberId,
+        periodKey: target.periodKey,
+        amountRp,
+        fundingSource: topUpFundingSource.trim(),
+        approvalRef: topUpApprovalRef.trim(),
+      });
+      setTopUpAmount("");
+      setCandidateActionMessage(
+        `Top-up alokasi Rp${result.deltaRp.toLocaleString("id-ID")} tersimpan. Saldo alokasi Rp${result.balanceAfterRp.toLocaleString("id-ID")} — bukan piutang.`,
+      );
+      if (dataSource.getAllocationBalance) {
+        setAllocationBalance(
+          await dataSource.getAllocationBalance(target.memberId, target.periodKey),
+        );
+      }
+      await loadMemberBilling();
+    } catch (error) {
+      if (error instanceof ApiError && error.isSessionExpired) {
+        onSessionExpired();
+        return;
+      }
+      setCandidateActionError(
+        error instanceof Error ? error.message : "Top-up alokasi gagal diproses.",
+      );
+    } finally {
+      setCandidateActionBusy(false);
+    }
+  }
+
+  async function handleSaveCreditPolicy(): Promise<void> {
+    if (!dataSource.configureCreditPolicy) return;
+    const target = validateOperatingTarget();
+    if (!target) return;
+    const creditLimitRp = parseReportRupiah(creditLimit);
+    if (creditLimitRp === null) {
+      setCandidateActionError("Batas kredit harus bilangan bulat non-negatif.");
+      return;
+    }
+    let dueDays: number | null = null;
+    if (creditDueDays.trim() !== "") {
+      if (!/^\d+$/.test(creditDueDays.trim()) || Number(creditDueDays.trim()) <= 0) {
+        setCandidateActionError("Batas hari jatuh tempo harus bilangan bulat positif atau kosong.");
+        return;
+      }
+      dueDays = Number(creditDueDays.trim());
+    }
+    setCandidateActionError(null);
+    setCandidateActionBusy(true);
+    try {
+      const policy = await dataSource.configureCreditPolicy({
+        memberId: target.memberId,
+        creditLimitRp,
+        dueDays,
+        active: creditActive,
+      });
+      setCandidateActionMessage(
+        `Kebijakan kredit member #${policy.memberId} tersimpan: limit Rp${policy.creditLimitRp.toLocaleString("id-ID")}, aktif=${policy.active}.`,
+      );
+    } catch (error) {
+      if (error instanceof ApiError && error.isSessionExpired) {
+        onSessionExpired();
+        return;
+      }
+      setCandidateActionError(
+        error instanceof Error ? error.message : "Kebijakan kredit gagal disimpan.",
+      );
+    } finally {
+      setCandidateActionBusy(false);
+    }
+  }
+
+  async function handleBankProofRepayment(): Promise<void> {
+    if (!dataSource.repayReceivable) return;
+    const target = validateOperatingTarget();
+    if (!target) return;
+    if (operatingOutstandingRp === null) {
+      setCandidateActionError("Pilih baris rekap terlebih dahulu agar sisa piutang diketahui.");
+      return;
+    }
+    const amountRp = parseReportRupiah(bankRepaymentAmount);
+    if (amountRp === null || amountRp <= 0) {
+      setCandidateActionError("Nominal pelunasan harus bilangan bulat positif.");
+      return;
+    }
+    if (amountRp > operatingOutstandingRp) {
+      setCandidateActionError(
+        "Nominal pelunasan melebihi sisa piutang periode target. Periksa kembali nominal.",
+      );
+      return;
+    }
+    if (bankRepaymentEvidenceRef.trim() === "") {
+      setCandidateActionError("Referensi bukti transfer wajib diisi.");
+      return;
+    }
+    setCandidateActionError(null);
+    setCandidateActionBusy(true);
+    try {
+      const result = await dataSource.repayReceivable({
+        repaymentKey: createReportKey("rep"),
+        memberId: target.memberId,
+        periodKey: target.periodKey,
+        amountRp,
+        paymentChannel: "BANK_PROOF_MANUAL",
+        evidenceRef: bankRepaymentEvidenceRef.trim(),
+      });
+      const row = memberBillingRows.find(
+        (item) => item.memberId === target.memberId && item.periodKey === target.periodKey,
+      );
+      setCandidateFundingProof({
+        kind: "REPAYMENT_BANK",
+        memberId: target.memberId,
+        memberCode: row?.memberCode ?? `#${target.memberId}`,
+        memberFullName: operatingMemberLabel || row?.fullName || `Member #${target.memberId}`,
+        periodKey: result.periodKey,
+        referenceKey: result.entryKey,
+        amountRp,
+        evidenceRef: bankRepaymentEvidenceRef.trim(),
+        receivableBalanceAfterRp: result.receivableBalanceAfterRp,
+      });
+      setBankRepaymentAmount("");
+      setCandidateActionMessage(
+        `Pelunasan transfer Rp${amountRp.toLocaleString("id-ID")} tersimpan. Piutang berkurang; ini bukan kas fisik laci dan bukan alokasi bulanan.`,
+      );
+      await loadMemberBilling();
+    } catch (error) {
+      if (error instanceof ApiError && error.isSessionExpired) {
+        onSessionExpired();
+        return;
+      }
+      setCandidateActionError(
+        error instanceof Error ? error.message : "Pelunasan bukti transfer gagal diproses.",
+      );
+    } finally {
+      setCandidateActionBusy(false);
+    }
+  }
+
+  async function handleSalaryDeduction(): Promise<void> {
+    if (!dataSource.settleSalaryDeduction) return;
+    const target = validateOperatingTarget();
+    if (!target) return;
+    if (operatingOutstandingRp === null) {
+      setCandidateActionError("Pilih baris rekap terlebih dahulu agar sisa piutang diketahui.");
+      return;
+    }
+    const amountRp = parseReportRupiah(salaryAmount);
+    if (amountRp === null || amountRp <= 0) {
+      setCandidateActionError("Nominal potongan gaji harus bilangan bulat positif.");
+      return;
+    }
+    if (amountRp > operatingOutstandingRp) {
+      setCandidateActionError(
+        "Nominal potongan gaji melebihi sisa piutang periode target. Periksa kembali nominal.",
+      );
+      return;
+    }
+    const documentRef = salaryDocumentRef.trim();
+    if (documentRef === "") {
+      setCandidateActionError("Referensi dokumen potongan gaji wajib diisi.");
+      return;
+    }
+    if (!salaryProofConfirmed) {
+      setCandidateActionError("Pelunasan potongan gaji memerlukan konfirmasi bukti penerimaan.");
+      return;
+    }
+    setCandidateActionError(null);
+    setCandidateActionBusy(true);
+    try {
+      const result = await dataSource.settleSalaryDeduction({
+        settlementKey: createReportKey("sal"),
+        memberId: target.memberId,
+        periodKey: target.periodKey,
+        amountRp,
+        documentRef,
+        settlementProofConfirmed: true,
+      });
+      const row = memberBillingRows.find(
+        (item) => item.memberId === target.memberId && item.periodKey === target.periodKey,
+      );
+      setCandidateFundingProof({
+        kind: "SALARY_DEDUCTION",
+        memberId: target.memberId,
+        memberCode: row?.memberCode ?? `#${target.memberId}`,
+        memberFullName: operatingMemberLabel || row?.fullName || `Member #${target.memberId}`,
+        periodKey: result.periodKey,
+        referenceKey: result.entryKey,
+        amountRp,
+        evidenceRef: documentRef,
+        receivableBalanceAfterRp: result.receivableBalanceAfterRp,
+      });
+      setSalaryAmount("");
+      setSalaryProofConfirmed(false);
+      setCandidateActionMessage(
+        `Pelunasan potongan gaji Rp${amountRp.toLocaleString("id-ID")} tersimpan berdasarkan dokumen ${documentRef}; bukan kas masuk laci dan bukan alokasi bulanan.`,
+      );
+      await loadMemberBilling();
+    } catch (error) {
+      if (error instanceof ApiError && error.isSessionExpired) {
+        onSessionExpired();
+        return;
+      }
+      setCandidateActionError(
+        error instanceof Error ? error.message : "Pelunasan potongan gaji gagal diproses.",
+      );
+    } finally {
+      setCandidateActionBusy(false);
+    }
+  }
   const [excel, setExcel] = useState<{ file: string | null; lastSync: number | null } | null>(null);
   const [excelBusy, setExcelBusy] = useState(false);
   const [excelMessage, setExcelMessage] = useState("");
@@ -473,6 +875,16 @@ export function ReportsPage({
   const hasPaymentTotal = report !== null && report.totalRp > 0;
   const cashPercent = hasPaymentTotal ? Math.round((report.cash.totalRp / report.totalRp) * 100) : 0;
   const qrisPercent = hasPaymentTotal ? Math.max(0, 100 - cashPercent) : 0;
+  const parsedBankRepaymentRp = parseReportRupiah(bankRepaymentAmount);
+  const bankRepaymentOverpay =
+    operatingOutstandingRp !== null &&
+    parsedBankRepaymentRp !== null &&
+    parsedBankRepaymentRp > operatingOutstandingRp;
+  const parsedSalaryAmountRp = parseReportRupiah(salaryAmount);
+  const salaryOverpay =
+    operatingOutstandingRp !== null &&
+    parsedSalaryAmountRp !== null &&
+    parsedSalaryAmountRp > operatingOutstandingRp;
 
   return (
     <section className="admin-page" aria-labelledby="reports-title" aria-busy={isLoading}>
@@ -538,6 +950,18 @@ export function ReportsPage({
           <IconCloud size={18} />
           <span>Ekspor &amp; Sinkronisasi</span>
         </button>
+        {candidateBillingEnabled && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "member-billing"}
+            className={activeTab === "member-billing" ? "admin-tab admin-tab--active" : "admin-tab"}
+            onClick={() => setActiveTab("member-billing")}
+          >
+            <IconFileSpreadsheet size={18} />
+            <span>Tagihan Member</span>
+          </button>
+        )}
       </div>
 
       {/* TAB 1: PEMBAYARAN */}
@@ -1014,6 +1438,312 @@ export function ReportsPage({
               </Button>
             </div>
           </article>
+        </div>
+      )}
+      {/* TAB 5 (KANDIDAT V2-WP-034): TAGIHAN MEMBER */}
+      {activeTab === "member-billing" && candidateBillingEnabled && (
+        <div className="admin-card" aria-label="Rekap tagihan piutang member kandidat">
+          <div className="admin-card__header">
+            <div>
+              <h2 className="admin-card__title">Rekap Tagihan Piutang Member (Kandidat V2-WP-033/034)</h2>
+              <p className="admin-card__desc">
+                Piutang kredit, pelunasan kas, potongan gaji, dan alokasi bulanan dipisahkan. Belum aktif untuk toko sampai BIZ-12..16 disahkan.
+              </p>
+            </div>
+            <span className="badge badge--warning">SEBAGIAN — BIZ-12..16 PENDING</span>
+          </div>
+
+          <StatusMessage
+            tone="warning"
+            text="Kandidat sandbox: alokasi bulanan bukan piutang; kredit bukan kas masuk; pelunasan tunai/transfer/potongan gaji wajib dibedakan pada bukti."
+          />
+
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-end", marginTop: "12px" }}>
+            <div>
+              <label className="field-label" htmlFor="member-billing-filter-id">
+                Filter ID member (opsional)
+              </label>
+              <input
+                id="member-billing-filter-id"
+                className="input"
+                inputMode="numeric"
+                value={memberBillingFilterId}
+                disabled={memberBillingLoading}
+                onChange={(event) => setMemberBillingFilterId(event.target.value)}
+                placeholder="Semua member"
+              />
+            </div>
+            <div>
+              <label className="field-label" htmlFor="member-billing-filter-period">
+                Filter periode (YYYY-MM, opsional)
+              </label>
+              <input
+                id="member-billing-filter-period"
+                className="input"
+                value={memberBillingFilterPeriod}
+                disabled={memberBillingLoading}
+                onChange={(event) => setMemberBillingFilterPeriod(event.target.value)}
+                placeholder="Semua periode"
+              />
+            </div>
+            <label style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+              <input
+                type="checkbox"
+                checked={memberBillingOnlyOutstanding}
+                disabled={memberBillingLoading}
+                onChange={(event) => setMemberBillingOnlyOutstanding(event.target.checked)}
+              />
+              Hanya yang masih berutang
+            </label>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={memberBillingLoading}
+              onClick={() => void handleLoadMemberBilling()}
+            >
+              {memberBillingLoading ? "Memuat…" : "Muat Rekap Tagihan"}
+            </Button>
+          </div>
+
+          {memberBillingError && (
+            <p className="field-error" role="alert">
+              {memberBillingError}
+            </p>
+          )}
+          {memberBillingMessage && (
+            <p className="status status--info" role="status">
+              {memberBillingMessage}
+            </p>
+          )}
+
+          {memberBillingRows.length === 0 ? (
+            <p className="muted">Belum ada data tagihan member untuk filter ini.</p>
+          ) : (
+            <div className="table-wrap" style={{ marginTop: "12px" }}>
+              <table className="table" aria-label="Rekap tagihan piutang member">
+                <thead>
+                  <tr>
+                    <th scope="col">Member</th>
+                    <th scope="col">Periode</th>
+                    <th scope="col" className="num">Piutang kredit (bukan kas)</th>
+                    <th scope="col" className="num">Pelunasan</th>
+                    <th scope="col" className="num">Potongan gaji</th>
+                    <th scope="col" className="num">Kas masuk pelunasan</th>
+                    <th scope="col" className="num">Sisa piutang</th>
+                    <th scope="col">Operasi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {memberBillingRows.map((row) => (
+                    <tr key={`${row.memberId}-${row.periodKey}`} data-testid={`member-billing-row-${row.memberId}-${row.periodKey}`}>
+                      <td>
+                        <strong>{row.fullName}</strong>{" "}
+                        <span className="muted">#{row.memberId} — <code>{row.memberCode}</code> ({row.memberGroup})</span>
+                      </td>
+                      <td>{row.periodKey}</td>
+                      <td className="num"><MoneyText amountRp={row.creditTotalRp} /></td>
+                      <td className="num"><MoneyText amountRp={row.repaymentTotalRp} /></td>
+                      <td className="num"><MoneyText amountRp={row.salaryDeductionTotalRp} /></td>
+                      <td className="num"><MoneyText amountRp={row.cashRepaidRp} /></td>
+                      <td className="num"><MoneyText amountRp={row.outstandingRp} /></td>
+                      <td>
+                        <Button type="button" variant="secondary" onClick={() => selectBillingRow(row)}>
+                          Pilih Member untuk Operasi
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <section
+            aria-label="Operasi admin member kandidat V2-WP-034"
+            style={{ marginTop: "16px", padding: "12px", border: "1px solid var(--color-border)", borderRadius: "8px", display: "flex", flexDirection: "column", gap: "10px" }}
+          >
+            <h3 style={{ margin: 0, fontSize: "14px" }}>Target Operasi Member</h3>
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-end" }}>
+              <div>
+                <label className="field-label" htmlFor="member-operation-id">ID member</label>
+                <input
+                  id="member-operation-id"
+                  className="input"
+                  inputMode="numeric"
+                  value={operatingMemberId}
+                  disabled={candidateActionBusy}
+                  onChange={(event) => {
+                    setOperatingMemberId(event.target.value);
+                    setOperatingOutstandingRp(null);
+                  }}
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="member-operation-period">Periode (YYYY-MM)</label>
+                <input
+                  id="member-operation-period"
+                  className="input"
+                  value={operatingPeriod}
+                  disabled={candidateActionBusy}
+                  onChange={(event) => setOperatingPeriod(event.target.value)}
+                  placeholder="Mis. 2026-12"
+                />
+              </div>
+              {operatingMemberLabel && <span className="cashier-chip cashier-chip--info">{operatingMemberLabel}</span>}
+              {operatingOutstandingRp !== null && (
+                <span className="cashier-chip cashier-chip--warning" data-testid="operating-outstanding">
+                  Sisa piutang periode: Rp{operatingOutstandingRp.toLocaleString("id-ID")}
+                </span>
+              )}
+            </div>
+
+            {candidateActionError && (
+              <p className="field-error" role="alert">{candidateActionError}</p>
+            )}
+            {candidateActionMessage && (
+              <p className="status status--info" role="status">{candidateActionMessage}</p>
+            )}
+
+            {!isAdmin ? (
+              <p className="muted" style={{ margin: 0 }}>
+                Operasi top-up alokasi, kebijakan kredit, pelunasan transfer, dan potongan gaji hanya untuk ADMIN (backend menolak role lain).
+              </p>
+            ) : (
+              <>
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px", paddingTop: "8px", borderTop: "1px solid var(--color-border)" }}>
+                  <h4 style={{ margin: 0, fontSize: "13px" }}>Alokasi Bulanan Member (bukan piutang)</h4>
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-end" }}>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={candidateActionBusy || !dataSource.getAllocationBalance}
+                      onClick={() => void handleLoadAllocationBalance()}
+                    >
+                      Muat Saldo Alokasi
+                    </Button>
+                    {allocationBalance && (
+                      <span className="cashier-chip cashier-chip--success" data-testid="report-allocation-balance">
+                        Saldo alokasi {allocationBalance.periodKey}: Rp{allocationBalance.balanceRp.toLocaleString("id-ID")} (bukan piutang)
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-end" }}>
+                    <div>
+                      <label className="field-label" htmlFor="member-topup-amount">Nominal top-up alokasi (Rp)</label>
+                      <input id="member-topup-amount" className="input" inputMode="numeric" value={topUpAmount} disabled={candidateActionBusy} onChange={(event) => setTopUpAmount(event.target.value)} />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="member-topup-source">Sumber dana alokasi</label>
+                      <input id="member-topup-source" className="input" value={topUpFundingSource} disabled={candidateActionBusy} onChange={(event) => setTopUpFundingSource(event.target.value)} placeholder="Mis. setoran koperasi" />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="member-topup-approval">Referensi persetujuan top-up</label>
+                      <input id="member-topup-approval" className="input" value={topUpApprovalRef} disabled={candidateActionBusy} onChange={(event) => setTopUpApprovalRef(event.target.value)} placeholder="Mis. APV-001" />
+                    </div>
+                    <Button type="button" variant="secondary" disabled={candidateActionBusy || !dataSource.topUpAllocation} onClick={() => void handleTopUpAllocation()}>
+                      Catat Top-Up Alokasi
+                    </Button>
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px", paddingTop: "8px", borderTop: "1px solid var(--color-border)" }}>
+                  <h4 style={{ margin: 0, fontSize: "13px" }}>Kebijakan Kredit Member (ADMIN)</h4>
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-end" }}>
+                    <div>
+                      <label className="field-label" htmlFor="member-credit-limit">Batas kredit (Rp)</label>
+                      <input id="member-credit-limit" className="input" inputMode="numeric" value={creditLimit} disabled={candidateActionBusy} onChange={(event) => setCreditLimit(event.target.value)} />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="member-credit-due">Hari jatuh tempo (opsional)</label>
+                      <input id="member-credit-due" className="input" inputMode="numeric" value={creditDueDays} disabled={candidateActionBusy} onChange={(event) => setCreditDueDays(event.target.value)} />
+                    </div>
+                    <label style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                      <input type="checkbox" checked={creditActive} disabled={candidateActionBusy} onChange={(event) => setCreditActive(event.target.checked)} />
+                      Kebijakan kredit aktif
+                    </label>
+                    <Button type="button" variant="secondary" disabled={candidateActionBusy || !dataSource.configureCreditPolicy} onClick={() => void handleSaveCreditPolicy()}>
+                      Simpan Kebijakan Kredit
+                    </Button>
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px", paddingTop: "8px", borderTop: "1px solid var(--color-border)" }}>
+                  <h4 style={{ margin: 0, fontSize: "13px" }}>Pelunasan Piutang Transfer Manual (ADMIN — bukan kas laci)</h4>
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-end" }}>
+                    <div>
+                      <label className="field-label" htmlFor="member-bank-amount">Nominal pelunasan transfer (Rp)</label>
+                      <input id="member-bank-amount" className="input" inputMode="numeric" value={bankRepaymentAmount} disabled={candidateActionBusy} onChange={(event) => setBankRepaymentAmount(event.target.value)} />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="member-bank-evidence">Referensi bukti transfer</label>
+                      <input id="member-bank-evidence" className="input" value={bankRepaymentEvidenceRef} disabled={candidateActionBusy} onChange={(event) => setBankRepaymentEvidenceRef(event.target.value)} placeholder="Mis. TRF-001" />
+                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={
+                        candidateActionBusy ||
+                        !dataSource.repayReceivable ||
+                        operatingOutstandingRp === null ||
+                        parsedBankRepaymentRp === null ||
+                        parsedBankRepaymentRp <= 0 ||
+                        bankRepaymentOverpay
+                      }
+                      onClick={() => void handleBankProofRepayment()}
+                    >
+                      Catat Pelunasan Transfer
+                    </Button>
+                  </div>
+                  {bankRepaymentOverpay && (
+                    <p className="field-error" role="alert" style={{ margin: 0 }}>
+                      Nominal pelunasan melebihi sisa piutang periode target. Periksa kembali nominal.
+                    </p>
+                  )}
+                </div>
+
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px", paddingTop: "8px", borderTop: "1px solid var(--color-border)" }}>
+                  <h4 style={{ margin: 0, fontSize: "13px" }}>Pelunasan Potongan Gaji (ADMIN — berbasis dokumen, bukan kas masuk)</h4>
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-end" }}>
+                    <div>
+                      <label className="field-label" htmlFor="member-salary-amount">Nominal potongan gaji (Rp)</label>
+                      <input id="member-salary-amount" className="input" inputMode="numeric" value={salaryAmount} disabled={candidateActionBusy} onChange={(event) => setSalaryAmount(event.target.value)} />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="member-salary-doc">Dokumen potongan gaji</label>
+                      <input id="member-salary-doc" className="input" value={salaryDocumentRef} disabled={candidateActionBusy} onChange={(event) => setSalaryDocumentRef(event.target.value)} placeholder="Mis. SK-POTONG-001" />
+                    </div>
+                    <label style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                      <input type="checkbox" checked={salaryProofConfirmed} disabled={candidateActionBusy} onChange={(event) => setSalaryProofConfirmed(event.target.checked)} />
+                      Saya mengonfirmasi bukti potongan gaji diterima
+                    </label>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={
+                        candidateActionBusy ||
+                        !dataSource.settleSalaryDeduction ||
+                        operatingOutstandingRp === null ||
+                        parsedSalaryAmountRp === null ||
+                        parsedSalaryAmountRp <= 0 ||
+                        salaryOverpay ||
+                        !salaryProofConfirmed
+                      }
+                      onClick={() => void handleSalaryDeduction()}
+                    >
+                      Catat Pelunasan Potongan Gaji
+                    </Button>
+                  </div>
+                  {salaryOverpay && (
+                    <p className="field-error" role="alert" style={{ margin: 0 }}>
+                      Nominal potongan gaji melebihi sisa piutang periode target. Periksa kembali nominal.
+                    </p>
+                  )}
+                </div>
+
+                {candidateFundingProof && <MemberFundingProofNotice proof={candidateFundingProof} />}
+              </>
+            )}
+          </section>
         </div>
       )}
       {configOpen && <div className="dialog-backdrop"><div ref={configDialogRef} onKeyDown={handleConfigDialogKeyDown} className="dialog" role="dialog" aria-modal="true" aria-labelledby="sheets-config-title">

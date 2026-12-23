@@ -10,6 +10,7 @@ import { test } from "node:test";
 import {
   createTempDatabase,
   FIXED_NOW,
+  insertBaseFixture,
   migrateFresh,
 } from "../../db/test/helpers.ts";
 import { createDemoConfigManager } from "../sync/sheetsDemoConfig.ts";
@@ -18,7 +19,13 @@ import { createSessionStore, type SessionStore } from "../auth/session.ts";
 import { hashPassword } from "../auth/password.ts";
 import { createCatalogService } from "../catalog/service.ts";
 import { createReceivingService } from "../receiving/service.ts";
-import { createCheckoutService, createMemberCandidateService } from "../checkout/service.ts";
+import {
+  createAllocationCandidateService,
+  createCheckoutService,
+  createCreditCandidateService,
+  createMemberCandidateService,
+} from "../checkout/service.ts";
+import { queryMemberBillingSummary } from "../reports/service.ts";
 import { createShiftService } from "../shift/service.ts";
 import { createSecurityLogger, type SecurityLogger } from "../security/securityLog.ts";
 import {
@@ -1451,6 +1458,329 @@ test("HTTP V2-WP-030 kandidat member: RBAC, OBS-15 lookup, NEG-01 nonaktif ditol
     else process.env.POS_DB_PROFILE = prevProfile;
     if (prevBiz12 === undefined) delete process.env.POS_BIZ_12_APPROVED;
     else process.env.POS_BIZ_12_APPROVED = prevBiz12;
+    await running?.close();
+    db?.close();
+    database?.cleanup();
+  }
+});
+
+test("HTTP V2-WP-034 kandidat alokasi, piutang, pelunasan & tagihan: RBAC, validasi, refresh saldo, gate BIZ-13/15", async () => {
+  let database: ReturnType<typeof createTempDatabase> | undefined;
+  let db: DatabaseSync | undefined;
+  let running: RunningServer | undefined;
+  const prevProfile = process.env.POS_DB_PROFILE;
+  const prevBiz13 = process.env.POS_BIZ_13_APPROVED;
+  const prevBiz15 = process.env.POS_BIZ_15_APPROVED;
+  try {
+    database = createTempDatabase();
+    db = database.open();
+    const activeDb = db;
+    migrateFresh(database);
+    insertBaseFixture(activeDb);
+    const now = () => FIXED_NOW;
+    const adminPassword = makeRuntimePassword("admin-wp34");
+    const cashierPassword = makeRuntimePassword("cashier-wp34");
+    activeDb
+      .prepare("UPDATE users SET password_hash = ? WHERE id = 1")
+      .run(hashPassword(adminPassword));
+    activeDb
+      .prepare("UPDATE users SET password_hash = ? WHERE id = 2")
+      .run(hashPassword(cashierPassword));
+    activeDb
+      .prepare(
+        `INSERT INTO inventory_movements (product_id, kind, delta, opening_batch_ref, actor_id, created_at_ms)
+         VALUES (1, 'OPENING', 5, 'OPEN-WP034', 1, ?)`,
+      )
+      .run(FIXED_NOW);
+
+    const shiftService = createShiftService(activeDb, { now });
+    const shift = shiftService.openShift(
+      { userId: 2, username: "kasir.fixture", role: "CASHIER" },
+      { openingCashRp: 50_000 },
+    );
+
+    const sessions = createSessionStore(activeDb, { secret: makeRuntimeSecret(), ttlMs: 60_000, now });
+    const securityLog = createSecurityLogger({ sink: () => {}, now });
+    const auth = createAuthService(activeDb, { sessions, securityLog, now });
+    const memberCandidate = createMemberCandidateService(activeDb, { now });
+    const allocationCandidate = createAllocationCandidateService(activeDb, { now });
+    const creditCandidate = createCreditCandidateService(activeDb, { now });
+    const memberBillingSummary = (
+      actor: Parameters<typeof queryMemberBillingSummary>[1],
+      filter: Parameters<typeof queryMemberBillingSummary>[2],
+    ) => queryMemberBillingSummary(activeDb, actor, filter);
+
+    running = await startHttpServer({
+      auth,
+      sessions,
+      securityLog,
+      memberCandidate,
+      allocationCandidate,
+      creditCandidate,
+      memberBillingSummary,
+      now,
+      port: 0,
+    });
+    const base = running.url;
+    const adminToken = ((await login(base, "admin.fixture", adminPassword)).json as {
+      data: { token: string };
+    }).data.token;
+    const cashierToken = ((await login(base, "kasir.fixture", cashierPassword)).json as {
+      data: { token: string };
+    }).data.token;
+
+    const created = await call(base, "/members", {
+      method: "POST",
+      token: adminToken,
+      payload: JSON.stringify({
+        memberKey: "http-wp34-mem-1",
+        memberCode: "0077",
+        fullName: "Dosen Alokasi",
+        memberGroup: "DOSEN",
+        creditEligible: true,
+      }),
+    });
+    assert.equal(created.status, 201);
+    const memberId = (created.json as { data: { id: number } }).data.id;
+
+    // RBAC: CASHIER dilarang top-up alokasi (403), ADMIN berhasil 201
+    const topUpPayload = JSON.stringify({
+      topUpKey: "topup-http-wp34-1",
+      periodKey: "2026-12",
+      amountRp: 10_000,
+      fundingSource: "SUBSIDI_KAMPUS",
+      approvalRef: "APP-2026-12-01",
+    });
+    const forbiddenTopUp = await call(base, `/members/${memberId}/allocation/top-up`, {
+      method: "POST",
+      token: cashierToken,
+      payload: topUpPayload,
+    });
+    assert.equal(forbiddenTopUp.status, 403);
+    const topUp = await call(base, `/members/${memberId}/allocation/top-up`, {
+      method: "POST",
+      token: adminToken,
+      payload: topUpPayload,
+    });
+    assert.equal(topUp.status, 201);
+    assert.equal((topUp.json as { data: { balanceAfterRp: number } }).data.balanceAfterRp, 10_000);
+
+    const balanceRes = await call(
+      base,
+      `/members/${memberId}/allocation-balance?periodKey=2026-12`,
+      { token: cashierToken },
+    );
+    assert.equal(balanceRes.status, 200);
+    const balanceData = (balanceRes.json as {
+      data: { balanceRp: number; receivableCreated: boolean };
+    }).data;
+    assert.equal(balanceData.balanceRp, 10_000);
+    assert.equal(balanceData.receivableCreated, false);
+
+    // Checkout alokasi penuh: bukan piutang, saldo alokasi berkurang
+    const allocationCheckout = await call(base, `/members/${memberId}/allocation-checkouts`, {
+      method: "POST",
+      token: cashierToken,
+      payload: JSON.stringify({
+        attemptKey: "alc-http-wp34-1",
+        shiftId: shift.id,
+        periodKey: "2026-12",
+        items: [{ productId: 1, quantity: 1 }],
+        allocationAmountRp: 2_500,
+        approvedTotalRp: 2_500,
+      }),
+    });
+    assert.equal(allocationCheckout.status, 201);
+    const allocationData = (allocationCheckout.json as {
+      data: {
+        receivableCreated: boolean;
+        allocationDebitedRp: number;
+        allocationBalanceAfterRp: number;
+      };
+    }).data;
+    assert.equal(allocationData.receivableCreated, false);
+    assert.equal(allocationData.allocationDebitedRp, 2_500);
+    assert.equal(allocationData.allocationBalanceAfterRp, 7_500);
+
+    // Kebijakan kredit ADMIN lalu checkout kredit CASHIER: piutang, bukan kas masuk
+    const policyRes = await call(base, `/members/${memberId}/credit-policy`, {
+      method: "POST",
+      token: adminToken,
+      payload: JSON.stringify({ creditLimitRp: 5_000, dueDays: 30 }),
+    });
+    assert.equal(policyRes.status, 200);
+    assert.equal((policyRes.json as { data: { creditLimitRp: number } }).data.creditLimitRp, 5_000);
+
+    const creditCheckout = await call(base, `/members/${memberId}/credit-checkouts`, {
+      method: "POST",
+      token: cashierToken,
+      payload: JSON.stringify({
+        attemptKey: "crd-http-wp34-1",
+        shiftId: shift.id,
+        periodKey: "2026-12",
+        items: [{ productId: 1, quantity: 2 }],
+        creditAmountRp: 5_000,
+        approvedTotalRp: 5_000,
+      }),
+    });
+    assert.equal(creditCheckout.status, 201);
+    const creditData = (creditCheckout.json as {
+      data: { cashInflowFromCreditRp: number; receivableBalanceAfterRp: number };
+    }).data;
+    assert.equal(creditData.cashInflowFromCreditRp, 0);
+    assert.equal(creditData.receivableBalanceAfterRp, 5_000);
+
+    // Pelunasan tunai sebagian mengurangi piutang & mencatat kas masuk shift
+    const cashRepay = await call(base, `/members/${memberId}/receivable-repayments`, {
+      method: "POST",
+      token: cashierToken,
+      payload: JSON.stringify({
+        repaymentKey: "rep-http-wp34-1",
+        periodKey: "2026-12",
+        amountRp: 2_000,
+        paymentChannel: "CASH",
+        shiftId: shift.id,
+      }),
+    });
+    assert.equal(cashRepay.status, 201);
+    const repayData = (cashRepay.json as {
+      data: { receivableBalanceAfterRp: number; cashMovementId: number | null };
+    }).data;
+    assert.equal(repayData.receivableBalanceAfterRp, 3_000);
+    assert.notEqual(repayData.cashMovementId, null);
+
+    // NEG-01: overpay ditolak 409, saldo piutang tidak negatif
+    const overpay = await call(base, `/members/${memberId}/receivable-repayments`, {
+      method: "POST",
+      token: cashierToken,
+      payload: JSON.stringify({
+        repaymentKey: "rep-http-wp34-overpay",
+        periodKey: "2026-12",
+        amountRp: 4_000,
+        paymentChannel: "CASH",
+        shiftId: shift.id,
+      }),
+    });
+    assert.equal(overpay.status, 409);
+
+    // Potongan gaji tanpa bukti terkonfirmasi ditolak; dengan bukti ADMIN berhasil
+    const unconfirmedSalary = await call(
+      base,
+      `/members/${memberId}/salary-deduction-settlements`,
+      {
+        method: "POST",
+        token: adminToken,
+        payload: JSON.stringify({
+          settlementKey: "sal-http-wp34-unconfirmed",
+          periodKey: "2026-12",
+          amountRp: 3_000,
+          documentRef: "SK-POTONG-001",
+          settlementProofConfirmed: false,
+        }),
+      },
+    );
+    assert.equal(unconfirmedSalary.status, 422);
+    const salaryRes = await call(base, `/members/${memberId}/salary-deduction-settlements`, {
+      method: "POST",
+      token: adminToken,
+      payload: JSON.stringify({
+        settlementKey: "sal-http-wp34-1",
+        periodKey: "2026-12",
+        amountRp: 3_000,
+        documentRef: "SK-POTONG-001",
+        settlementProofConfirmed: true,
+      }),
+    });
+    assert.equal(salaryRes.status, 201);
+    assert.equal(
+      (salaryRes.json as { data: { receivableBalanceAfterRp: number } }).data
+        .receivableBalanceAfterRp,
+      0,
+    );
+
+    const statementRes = await call(
+      base,
+      `/members/${memberId}/billing-statement?periodKey=2026-12`,
+      { token: cashierToken },
+    );
+    assert.equal(statementRes.status, 200);
+    const statement = (statementRes.json as {
+      data: {
+        creditTotalRp: number;
+        repaymentTotalRp: number;
+        salaryDeductionTotalRp: number;
+        cashRepaidRp: number;
+        outstandingRp: number;
+      };
+    }).data;
+    assert.equal(statement.creditTotalRp, 5_000);
+    assert.equal(statement.repaymentTotalRp, 2_000);
+    assert.equal(statement.salaryDeductionTotalRp, 3_000);
+    assert.equal(statement.cashRepaidRp, 2_000);
+    assert.equal(statement.outstandingRp, 0);
+
+    const summaryRes = await call(
+      base,
+      `/reports/member-billing?memberId=${memberId}&periodKey=2026-12`,
+      { token: adminToken },
+    );
+    assert.equal(summaryRes.status, 200);
+    const rows = (summaryRes.json as {
+      data: Array<{
+        memberId: number;
+        outstandingRp: number;
+        cashRepaidRp: number;
+        salaryDeductionTotalRp: number;
+      }>;
+    }).data;
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]!.memberId, memberId);
+    assert.equal(rows[0]!.outstandingRp, 0);
+    assert.equal(rows[0]!.cashRepaidRp, 2_000);
+    assert.equal(rows[0]!.salaryDeductionTotalRp, 3_000);
+
+    const historyRes = await call(base, `/members/${memberId}/transaction-history`, {
+      token: cashierToken,
+    });
+    assert.equal(historyRes.status, 200);
+    const history = (historyRes.json as {
+      data: { sales: unknown[]; allocations: unknown[]; receivables: unknown[] };
+    }).data;
+    assert.equal(history.sales.length, 2);
+    // Dua mutasi alokasi (TOP_UP, CHECKOUT_DEBIT) dan tiga mutasi piutang
+    // (CREDIT_SALE, REPAYMENT, SALARY_DEDUCTION_SETTLEMENT)
+    assert.equal(history.allocations.length, 2);
+    assert.equal(history.receivables.length, 3);
+
+    // Gate BIZ-13/15 fail-closed pada profil operasional tanpa persetujuan tertulis
+    process.env.POS_DB_PROFILE = "operational";
+    delete process.env.POS_BIZ_13_APPROVED;
+    delete process.env.POS_BIZ_15_APPROVED;
+    const blockedBalance = await call(
+      base,
+      `/members/${memberId}/allocation-balance?periodKey=2026-12`,
+      { token: cashierToken },
+    );
+    assert.equal(blockedBalance.status, 403);
+    const blockedStatement = await call(
+      base,
+      `/members/${memberId}/billing-statement?periodKey=2026-12`,
+      { token: cashierToken },
+    );
+    assert.equal(blockedStatement.status, 403);
+    const blockedSummary = await call(
+      base,
+      `/reports/member-billing?memberId=${memberId}&periodKey=2026-12`,
+      { token: adminToken },
+    );
+    assert.equal(blockedSummary.status, 403);
+  } finally {
+    if (prevProfile === undefined) delete process.env.POS_DB_PROFILE;
+    else process.env.POS_DB_PROFILE = prevProfile;
+    if (prevBiz13 === undefined) delete process.env.POS_BIZ_13_APPROVED;
+    else process.env.POS_BIZ_13_APPROVED = prevBiz13;
+    if (prevBiz15 === undefined) delete process.env.POS_BIZ_15_APPROVED;
+    else process.env.POS_BIZ_15_APPROVED = prevBiz15;
     await running?.close();
     db?.close();
     database?.cleanup();
