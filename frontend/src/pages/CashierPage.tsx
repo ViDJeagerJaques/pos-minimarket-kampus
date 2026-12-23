@@ -308,7 +308,7 @@ export function CashierPage({
   const draftIdRef = useRef(draftId);
   draftIdRef.current = draftId;
   const pendingMemberOpKeysRef = useRef<Map<string, string>>(new Map());
-  const pendingMemberCheckoutRef = useRef<
+  type PendingMemberCheckout =
     | {
         kind: "ALLOCATION";
         fingerprint: string;
@@ -324,9 +324,9 @@ export function CashierPage({
         submittedProductIds: number[];
         submittedMember: MemberPublicSummary;
         payload: import("../api/types").CommitCreditCheckoutInput;
-      }
-    | null
-  >(null);
+      };
+  const pendingMemberCheckoutRef = useRef<PendingMemberCheckout | null>(null);
+  const [pendingMemberCheckout, setPendingMemberCheckout] = useState<PendingMemberCheckout | null>(null);
 
   function getStableMemberOpKey(fingerprint: string): string {
     const existing = pendingMemberOpKeysRef.current.get(fingerprint);
@@ -356,106 +356,200 @@ export function CashierPage({
     setCreditCashReceived("");
   }
 
+  async function retryPendingMemberCheckout(): Promise<void> {
+    const pending = pendingMemberCheckoutRef.current;
+    if (!pending || memberActionBusy) return;
+    setMemberFinanceError(null);
+    const epoch = sessionEpochRef.current;
+    barcodeSeqRef.current += 1;
+    checkoutLockRef.current = true;
+    setMemberActionBusy(true);
+    try {
+      if (pending.kind === "ALLOCATION") {
+        if (!dataSource.commitAllocationCheckout) {
+          setMemberFinanceError("Fitur checkout alokasi kandidat tidak tersedia.");
+          return;
+        }
+        const result = await dataSource.commitAllocationCheckout(pending.payload);
+        if (!candidateMountedRef.current || epoch !== sessionEpochRef.current) return;
+        pendingMemberCheckoutRef.current = null;
+        setPendingMemberCheckout(null);
+        checkoutLockRef.current = false;
+        pendingMemberOpKeysRef.current.delete(pending.fingerprint);
+        handleMemberCheckoutSuccess(
+          `Transaksi alokasi ${result.saleNo} tersimpan. Alokasi bukan piutang; sisa tunai Rp${result.cashRemainderRp}.`,
+          pending.submittedDraftId,
+          pending.submittedProductIds,
+        );
+        if (selectedMemberIdRef.current !== pending.submittedMember.id) return;
+        memberFinanceSeqRef.current += 1;
+        setMemberFundingProof({
+          kind: "ALLOCATION",
+          memberId: pending.submittedMember.id,
+          memberCode: pending.submittedMember.memberCode,
+          memberFullName: pending.submittedMember.fullName,
+          periodKey: result.periodKey,
+          referenceKey: result.attemptKey,
+          saleId: result.saleId,
+          allocationDebitedRp: result.allocationDebitedRp,
+          allocationBalanceAfterRp: result.allocationBalanceAfterRp,
+          cashRemainderRp: result.cashRemainderRp,
+          cashReceivedRp: result.cashReceivedRp,
+          changeRp: result.changeRp,
+        });
+        setAllocationBalance((previous) =>
+          previous && !result.duplicate
+            ? {
+                ...previous,
+                debitTotalRp: previous.debitTotalRp + result.allocationDebitedRp,
+                balanceRp: result.allocationBalanceAfterRp,
+              }
+            : previous,
+        );
+        await loadMemberFinance(pending.submittedMember, pending.payload.periodKey, { silent: true });
+      } else {
+        if (!dataSource.commitCreditCheckout) {
+          setMemberFinanceError("Fitur checkout kredit kandidat tidak tersedia.");
+          return;
+        }
+        const result = await dataSource.commitCreditCheckout(pending.payload);
+        if (!candidateMountedRef.current || epoch !== sessionEpochRef.current) return;
+        pendingMemberCheckoutRef.current = null;
+        setPendingMemberCheckout(null);
+        checkoutLockRef.current = false;
+        pendingMemberOpKeysRef.current.delete(pending.fingerprint);
+        handleMemberCheckoutSuccess(
+          `Transaksi kredit ${result.saleNo} tersimpan. Porsi kredit Rp${result.creditChargedRp} menjadi piutang (bukan kas masuk).`,
+          pending.submittedDraftId,
+          pending.submittedProductIds,
+        );
+        if (selectedMemberIdRef.current !== pending.submittedMember.id) return;
+        memberFinanceSeqRef.current += 1;
+        setMemberFundingProof({
+          kind: "CREDIT",
+          memberId: pending.submittedMember.id,
+          memberCode: pending.submittedMember.memberCode,
+          memberFullName: pending.submittedMember.fullName,
+          periodKey: result.periodKey,
+          referenceKey: result.attemptKey,
+          saleId: result.saleId,
+          creditChargedRp: result.creditChargedRp,
+          receivableBalanceAfterRp: result.receivableBalanceAfterRp,
+          cashRemainderRp: result.cashRemainderRp,
+          cashReceivedRp: result.cashReceivedRp,
+          changeRp: result.changeRp,
+        });
+        await loadMemberFinance(pending.submittedMember, pending.payload.periodKey, { silent: true });
+      }
+    } catch (error) {
+      if (!candidateMountedRef.current || epoch !== sessionEpochRef.current) return;
+      if (error instanceof ApiError && error.isSessionExpired) {
+        onSessionExpired();
+        return;
+      }
+      const isDefinitiveClientRejection =
+        error instanceof ApiError &&
+        error.code !== "INVALID_RESPONSE" &&
+        error.status >= 400 &&
+        error.status < 500;
+      if (isDefinitiveClientRejection) {
+        pendingMemberCheckoutRef.current = null;
+        setPendingMemberCheckout(null);
+        checkoutLockRef.current = false;
+        setMemberFinanceError(error.message);
+      } else {
+        checkoutLockRef.current = true;
+        setMemberFinanceError(
+          error instanceof Error
+            ? `${error.message} Hasil pemulihan belum pasti; kunci transaksi tetap ditahan.`
+            : "Hasil pemulihan belum pasti; kunci transaksi tetap ditahan.",
+        );
+      }
+    } finally {
+      if (candidateMountedRef.current && epoch === sessionEpochRef.current) {
+        setMemberActionBusy(false);
+      }
+    }
+  }
+
   async function handleAllocationCheckout(): Promise<void> {
     setMemberFinanceError(null);
-    if (!dataSource.commitAllocationCheckout) {
+    if (!selectedMember || !dataSource.commitAllocationCheckout) {
       setMemberFinanceError("Fitur checkout alokasi kandidat tidak tersedia.");
       return;
     }
-    const pending = pendingMemberCheckoutRef.current;
-    if (pending && pending.kind !== "ALLOCATION") {
+    if (pendingMemberCheckoutRef.current !== null) {
       setMemberFinanceError(
-        "Checkout kredit sebelumnya belum pasti hasilnya. Selesaikan atau ulangi checkout kredit tersebut terlebih dahulu.",
+        "Ada checkout member tertunda yang belum pasti hasilnya. Gunakan panel Pemulihan Checkout Member Tertunda terlebih dahulu.",
       );
       return;
     }
-    if (!pending && (isCheckoutActive || checkoutLockRef.current || memberActionBusy)) {
+    if (isCheckoutActive || checkoutLockRef.current || memberActionBusy) {
       setMemberFinanceError("Checkout lain sedang diproses. Tunggu hingga selesai.");
       return;
     }
-    if (pending && memberActionBusy) {
-      setMemberFinanceError("Checkout alokasi sedang diproses. Tunggu hingga selesai.");
+    const periodKey = memberPeriodKey.trim();
+    if (!isExplicitPeriodKey(periodKey)) {
+      setMemberFinanceError("Periode wajib diisi eksplisit dengan format YYYY-MM.");
       return;
     }
-    let allocFingerprint: string;
-    let submittedDraftId: string;
-    let submittedProductIds: number[];
-    let submittedMember: MemberPublicSummary;
-    let payload: import("../api/types").CommitAllocationCheckoutInput;
-    if (pending?.kind === "ALLOCATION") {
-      allocFingerprint = pending.fingerprint;
-      submittedDraftId = pending.submittedDraftId;
-      submittedProductIds = pending.submittedProductIds;
-      submittedMember = pending.submittedMember;
-      payload = pending.payload;
-    } else {
-      if (!selectedMember) {
-        setMemberFinanceError("Fitur checkout alokasi kandidat tidak tersedia.");
-        return;
-      }
-      const periodKey = memberPeriodKey.trim();
-      if (!isExplicitPeriodKey(periodKey)) {
-        setMemberFinanceError("Periode wajib diisi eksplisit dengan format YYYY-MM.");
-        return;
-      }
-      if (!shift) {
-        setMemberFinanceError("Shift aktif diperlukan untuk checkout alokasi.");
-        return;
-      }
-      if (lines.length === 0) {
-        setMemberFinanceError("Keranjang kosong. Tambahkan barang terlebih dahulu.");
-        return;
-      }
-      const totalRp = cartTotalRp(lines);
-      if (totalRp === null) {
-        setMemberFinanceError("Total keranjang tidak valid.");
-        return;
-      }
-      const allocationAmountRp = parseRupiahInput(allocationCheckoutAmount);
-      if (allocationAmountRp === null || allocationAmountRp <= 0) {
-        setMemberFinanceError("Nominal alokasi harus bilangan bulat positif.");
-        return;
-      }
-      if (allocationAmountRp > totalRp) {
-        setMemberFinanceError("Nominal alokasi tidak boleh melebihi total belanja.");
-        return;
-      }
-      if (allocationBalance && allocationAmountRp > allocationBalance.balanceRp) {
-        setMemberFinanceError("Nominal alokasi melebihi saldo alokasi periode ini.");
-        return;
-      }
-      const remainderRp = totalRp - allocationAmountRp;
-      const rawCashText = allocationCashReceived.trim();
-      const cashReceivedRp = rawCashText === "" ? 0 : parseRupiahInput(rawCashText);
-      if (cashReceivedRp === null) {
-        setMemberFinanceError("Uang tunai yang diterima harus bilangan bulat non-negatif.");
-        return;
-      }
-      if (remainderRp === 0 && cashReceivedRp > 0) {
-        setMemberFinanceError("Tunai tidak diperlukan saat seluruh total tertutup alokasi.");
-        return;
-      }
-      if (remainderRp > 0 && cashReceivedRp < remainderRp) {
-        setMemberFinanceError("Uang tunai yang diterima wajib mencukupi sisa pembayaran tunai.");
-        return;
-      }
-      submittedDraftId = draftIdRef.current;
-      const submittedItems = memberCartItems();
-      submittedProductIds = submittedItems.map((i) => i.productId);
-      submittedMember = selectedMember;
-      allocFingerprint = `alloc:${shift.id}:${submittedMember.id}:${periodKey}:${allocationAmountRp}:${cashReceivedRp}:${totalRp}:${JSON.stringify(submittedItems)}`;
-      const attemptKey = getStableMemberOpKey(allocFingerprint);
-      payload = {
-        attemptKey,
-        shiftId: shift.id,
-        memberId: submittedMember.id,
-        periodKey,
-        items: submittedItems,
-        allocationAmountRp,
-        cashReceivedRp,
-        approvedTotalRp: totalRp,
-      };
+    if (!shift) {
+      setMemberFinanceError("Shift aktif diperlukan untuk checkout alokasi.");
+      return;
     }
+    if (lines.length === 0) {
+      setMemberFinanceError("Keranjang kosong. Tambahkan barang terlebih dahulu.");
+      return;
+    }
+    const totalRp = cartTotalRp(lines);
+    if (totalRp === null) {
+      setMemberFinanceError("Total keranjang tidak valid.");
+      return;
+    }
+    const allocationAmountRp = parseRupiahInput(allocationCheckoutAmount);
+    if (allocationAmountRp === null || allocationAmountRp <= 0) {
+      setMemberFinanceError("Nominal alokasi harus bilangan bulat positif.");
+      return;
+    }
+    if (allocationAmountRp > totalRp) {
+      setMemberFinanceError("Nominal alokasi tidak boleh melebihi total belanja.");
+      return;
+    }
+    if (allocationBalance && allocationAmountRp > allocationBalance.balanceRp) {
+      setMemberFinanceError("Nominal alokasi melebihi saldo alokasi periode ini.");
+      return;
+    }
+    const remainderRp = totalRp - allocationAmountRp;
+    const rawCashText = allocationCashReceived.trim();
+    const cashReceivedRp = rawCashText === "" ? 0 : parseRupiahInput(rawCashText);
+    if (cashReceivedRp === null) {
+      setMemberFinanceError("Uang tunai yang diterima harus bilangan bulat non-negatif.");
+      return;
+    }
+    if (remainderRp === 0 && cashReceivedRp > 0) {
+      setMemberFinanceError("Tunai tidak diperlukan saat seluruh total tertutup alokasi.");
+      return;
+    }
+    if (remainderRp > 0 && cashReceivedRp < remainderRp) {
+      setMemberFinanceError("Uang tunai yang diterima wajib mencukupi sisa pembayaran tunai.");
+      return;
+    }
+    const submittedDraftId = draftIdRef.current;
+    const submittedItems = memberCartItems();
+    const submittedProductIds = submittedItems.map((i) => i.productId);
+    const submittedMember = selectedMember;
+    const allocFingerprint = `alloc:${shift.id}:${submittedMember.id}:${periodKey}:${allocationAmountRp}:${cashReceivedRp}:${totalRp}:${JSON.stringify(submittedItems)}`;
+    const attemptKey = getStableMemberOpKey(allocFingerprint);
+    const payload: import("../api/types").CommitAllocationCheckoutInput = {
+      attemptKey,
+      shiftId: shift.id,
+      memberId: submittedMember.id,
+      periodKey,
+      items: submittedItems,
+      allocationAmountRp,
+      cashReceivedRp,
+      approvedTotalRp: totalRp,
+    };
     const epoch = sessionEpochRef.current;
     barcodeSeqRef.current += 1;
     checkoutLockRef.current = true;
@@ -464,6 +558,7 @@ export function CashierPage({
       const result = await dataSource.commitAllocationCheckout(payload);
       if (!candidateMountedRef.current || epoch !== sessionEpochRef.current) return;
       pendingMemberCheckoutRef.current = null;
+      setPendingMemberCheckout(null);
       checkoutLockRef.current = false;
       pendingMemberOpKeysRef.current.delete(allocFingerprint);
       handleMemberCheckoutSuccess(
@@ -510,10 +605,11 @@ export function CashierPage({
         error.status < 500;
       if (isDefinitiveClientRejection) {
         pendingMemberCheckoutRef.current = null;
+        setPendingMemberCheckout(null);
         checkoutLockRef.current = false;
         setMemberFinanceError(error.message);
       } else {
-        pendingMemberCheckoutRef.current = {
+        const nextPending: PendingMemberCheckout = {
           kind: "ALLOCATION",
           fingerprint: allocFingerprint,
           submittedDraftId,
@@ -521,11 +617,13 @@ export function CashierPage({
           submittedMember,
           payload,
         };
+        pendingMemberCheckoutRef.current = nextPending;
+        setPendingMemberCheckout(nextPending);
         checkoutLockRef.current = true;
         setMemberFinanceError(
           error instanceof Error
-            ? `${error.message} Hasil checkout alokasi belum pasti; kunci transaksi ditahan dan ulangi dengan kunci yang sama.`
-            : "Hasil checkout alokasi belum pasti; kunci transaksi ditahan dan ulangi dengan kunci yang sama.",
+            ? `${error.message} Hasil checkout alokasi belum pasti; kunci transaksi ditahan dan gunakan panel pemulihan.`
+            : "Hasil checkout alokasi belum pasti; kunci transaksi ditahan dan gunakan panel pemulihan.",
         );
       }
     } finally {
@@ -537,106 +635,84 @@ export function CashierPage({
 
   async function handleCreditCheckout(): Promise<void> {
     setMemberFinanceError(null);
-    if (!dataSource.commitCreditCheckout) {
+    if (!selectedMember || !dataSource.commitCreditCheckout) {
       setMemberFinanceError("Fitur checkout kredit kandidat tidak tersedia.");
       return;
     }
-    const pending = pendingMemberCheckoutRef.current;
-    if (pending && pending.kind !== "CREDIT") {
+    if (pendingMemberCheckoutRef.current !== null) {
       setMemberFinanceError(
-        "Checkout alokasi sebelumnya belum pasti hasilnya. Selesaikan atau ulangi checkout alokasi tersebut terlebih dahulu.",
+        "Ada checkout member tertunda yang belum pasti hasilnya. Gunakan panel Pemulihan Checkout Member Tertunda terlebih dahulu.",
       );
       return;
     }
-    if (!pending && (isCheckoutActive || checkoutLockRef.current || memberActionBusy)) {
+    if (!selectedMember.creditEligible) {
+      setMemberFinanceError(
+        `Member ${selectedMember.memberCode} belum memenuhi syarat kredit; hanya pelunasan/alokasi yang diizinkan.`,
+      );
+      return;
+    }
+    if (isCheckoutActive || checkoutLockRef.current || memberActionBusy) {
       setMemberFinanceError("Checkout lain sedang diproses. Tunggu hingga selesai.");
       return;
     }
-    if (pending && memberActionBusy) {
-      setMemberFinanceError("Checkout kredit sedang diproses. Tunggu hingga selesai.");
+    const periodKey = memberPeriodKey.trim();
+    if (!isExplicitPeriodKey(periodKey)) {
+      setMemberFinanceError("Periode wajib diisi eksplisit dengan format YYYY-MM.");
       return;
     }
-    let creditFingerprint: string;
-    let submittedDraftId: string;
-    let submittedProductIds: number[];
-    let submittedMember: MemberPublicSummary;
-    let payload: import("../api/types").CommitCreditCheckoutInput;
-    if (pending?.kind === "CREDIT") {
-      creditFingerprint = pending.fingerprint;
-      submittedDraftId = pending.submittedDraftId;
-      submittedProductIds = pending.submittedProductIds;
-      submittedMember = pending.submittedMember;
-      payload = pending.payload;
-    } else {
-      if (!selectedMember) {
-        setMemberFinanceError("Fitur checkout kredit kandidat tidak tersedia.");
-        return;
-      }
-      if (!selectedMember.creditEligible) {
-        setMemberFinanceError(
-          `Member ${selectedMember.memberCode} belum memenuhi syarat kredit; hanya pelunasan/alokasi yang diizinkan.`,
-        );
-        return;
-      }
-      const periodKey = memberPeriodKey.trim();
-      if (!isExplicitPeriodKey(periodKey)) {
-        setMemberFinanceError("Periode wajib diisi eksplisit dengan format YYYY-MM.");
-        return;
-      }
-      if (!shift) {
-        setMemberFinanceError("Shift aktif diperlukan untuk checkout kredit.");
-        return;
-      }
-      if (lines.length === 0) {
-        setMemberFinanceError("Keranjang kosong. Tambahkan barang terlebih dahulu.");
-        return;
-      }
-      const totalRp = cartTotalRp(lines);
-      if (totalRp === null) {
-        setMemberFinanceError("Total keranjang tidak valid.");
-        return;
-      }
-      const creditAmountRp = parseRupiahInput(creditCheckoutAmount);
-      if (creditAmountRp === null || creditAmountRp <= 0) {
-        setMemberFinanceError("Nominal kredit harus bilangan bulat positif.");
-        return;
-      }
-      if (creditAmountRp > totalRp) {
-        setMemberFinanceError("Nominal kredit tidak boleh melebihi total belanja.");
-        return;
-      }
-      const remainderRp = totalRp - creditAmountRp;
-      const rawCashText = creditCashReceived.trim();
-      const cashReceivedRp = rawCashText === "" ? 0 : parseRupiahInput(rawCashText);
-      if (cashReceivedRp === null) {
-        setMemberFinanceError("Uang tunai yang diterima harus bilangan bulat non-negatif.");
-        return;
-      }
-      if (remainderRp === 0 && cashReceivedRp > 0) {
-        setMemberFinanceError("Tunai tidak diperlukan saat seluruh total tertutup kredit.");
-        return;
-      }
-      if (remainderRp > 0 && cashReceivedRp < remainderRp) {
-        setMemberFinanceError("Uang tunai yang diterima wajib mencukupi sisa pembayaran tunai.");
-        return;
-      }
-      submittedDraftId = draftIdRef.current;
-      const submittedItems = memberCartItems();
-      submittedProductIds = submittedItems.map((i) => i.productId);
-      submittedMember = selectedMember;
-      creditFingerprint = `credit:${shift.id}:${submittedMember.id}:${periodKey}:${creditAmountRp}:${cashReceivedRp}:${totalRp}:${JSON.stringify(submittedItems)}`;
-      const attemptKey = getStableMemberOpKey(creditFingerprint);
-      payload = {
-        attemptKey,
-        shiftId: shift.id,
-        memberId: submittedMember.id,
-        periodKey,
-        items: submittedItems,
-        creditAmountRp,
-        cashReceivedRp,
-        approvedTotalRp: totalRp,
-      };
+    if (!shift) {
+      setMemberFinanceError("Shift aktif diperlukan untuk checkout kredit.");
+      return;
     }
+    if (lines.length === 0) {
+      setMemberFinanceError("Keranjang kosong. Tambahkan barang terlebih dahulu.");
+      return;
+    }
+    const totalRp = cartTotalRp(lines);
+    if (totalRp === null) {
+      setMemberFinanceError("Total keranjang tidak valid.");
+      return;
+    }
+    const creditAmountRp = parseRupiahInput(creditCheckoutAmount);
+    if (creditAmountRp === null || creditAmountRp <= 0) {
+      setMemberFinanceError("Nominal kredit harus bilangan bulat positif.");
+      return;
+    }
+    if (creditAmountRp > totalRp) {
+      setMemberFinanceError("Nominal kredit tidak boleh melebihi total belanja.");
+      return;
+    }
+    const remainderRp = totalRp - creditAmountRp;
+    const rawCashText = creditCashReceived.trim();
+    const cashReceivedRp = rawCashText === "" ? 0 : parseRupiahInput(rawCashText);
+    if (cashReceivedRp === null) {
+      setMemberFinanceError("Uang tunai yang diterima harus bilangan bulat non-negatif.");
+      return;
+    }
+    if (remainderRp === 0 && cashReceivedRp > 0) {
+      setMemberFinanceError("Tunai tidak diperlukan saat seluruh total tertutup kredit.");
+      return;
+    }
+    if (remainderRp > 0 && cashReceivedRp < remainderRp) {
+      setMemberFinanceError("Uang tunai yang diterima wajib mencukupi sisa pembayaran tunai.");
+      return;
+    }
+    const submittedDraftId = draftIdRef.current;
+    const submittedItems = memberCartItems();
+    const submittedProductIds = submittedItems.map((i) => i.productId);
+    const submittedMember = selectedMember;
+    const creditFingerprint = `credit:${shift.id}:${submittedMember.id}:${periodKey}:${creditAmountRp}:${cashReceivedRp}:${totalRp}:${JSON.stringify(submittedItems)}`;
+    const attemptKey = getStableMemberOpKey(creditFingerprint);
+    const payload: import("../api/types").CommitCreditCheckoutInput = {
+      attemptKey,
+      shiftId: shift.id,
+      memberId: submittedMember.id,
+      periodKey,
+      items: submittedItems,
+      creditAmountRp,
+      cashReceivedRp,
+      approvedTotalRp: totalRp,
+    };
     const epoch = sessionEpochRef.current;
     barcodeSeqRef.current += 1;
     checkoutLockRef.current = true;
@@ -645,6 +721,7 @@ export function CashierPage({
       const result = await dataSource.commitCreditCheckout(payload);
       if (!candidateMountedRef.current || epoch !== sessionEpochRef.current) return;
       pendingMemberCheckoutRef.current = null;
+      setPendingMemberCheckout(null);
       checkoutLockRef.current = false;
       pendingMemberOpKeysRef.current.delete(creditFingerprint);
       handleMemberCheckoutSuccess(
@@ -682,10 +759,11 @@ export function CashierPage({
         error.status < 500;
       if (isDefinitiveClientRejection) {
         pendingMemberCheckoutRef.current = null;
+        setPendingMemberCheckout(null);
         checkoutLockRef.current = false;
         setMemberFinanceError(error.message);
       } else {
-        pendingMemberCheckoutRef.current = {
+        const nextPending: PendingMemberCheckout = {
           kind: "CREDIT",
           fingerprint: creditFingerprint,
           submittedDraftId,
@@ -693,11 +771,13 @@ export function CashierPage({
           submittedMember,
           payload,
         };
+        pendingMemberCheckoutRef.current = nextPending;
+        setPendingMemberCheckout(nextPending);
         checkoutLockRef.current = true;
         setMemberFinanceError(
           error instanceof Error
-            ? `${error.message} Hasil checkout kredit belum pasti; kunci transaksi ditahan dan ulangi dengan kunci yang sama.`
-            : "Hasil checkout kredit belum pasti; kunci transaksi ditahan dan ulangi dengan kunci yang sama.",
+            ? `${error.message} Hasil checkout kredit belum pasti; kunci transaksi ditahan dan gunakan panel pemulihan.`
+            : "Hasil checkout kredit belum pasti; kunci transaksi ditahan dan gunakan panel pemulihan.",
         );
       }
     } finally {
@@ -1518,7 +1598,10 @@ export function CashierPage({
   useEffect(() => {
     checkoutLockRef.current = false;
     pendingMemberCheckoutRef.current = null;
+    setPendingMemberCheckout(null);
     pendingMemberOpKeysRef.current.clear();
+    setMemberActionBusy(false);
+    setMemberFinanceBusy(false);
     focusBarcode();
     return () => {
       // Batalkan lookup barcode tertunda saat keluar halaman atau logout.
@@ -1649,11 +1732,27 @@ export function CashierPage({
   }
 
   function openCancelDialog() {
+    if (pendingMemberCheckoutRef.current !== null) {
+      setStatus({
+        tone: "warning",
+        text: "Selesaikan pemulihan checkout member yang tertunda terlebih dahulu sebelum membatalkan draft.",
+      });
+      return;
+    }
     isConfirmingCancelRef.current = true;
     setIsConfirmingCancel(true);
   }
 
   function confirmCancelDraft() {
+    if (pendingMemberCheckoutRef.current !== null) {
+      isConfirmingCancelRef.current = false;
+      setIsConfirmingCancel(false);
+      setStatus({
+        tone: "warning",
+        text: "Selesaikan pemulihan checkout member yang tertunda terlebih dahulu sebelum membatalkan draft.",
+      });
+      return;
+    }
     // Hanya membuang draft di memori UI; tidak memanggil API apa pun (AC-03.07).
     barcodeSeqRef.current += 1;
     isConfirmingCancelRef.current = false;
@@ -3276,6 +3375,51 @@ export function CashierPage({
         </section>
       )}
 
+      {dataSource.candidateMemberEnabled === true && pendingMemberCheckout && (
+        <section
+          aria-label="Pemulihan checkout member tertunda"
+          style={{
+            marginTop: "16px",
+            padding: "14px",
+            border: "2px solid var(--color-warning, #b45309)",
+            borderRadius: "8px",
+            display: "flex",
+            flexDirection: "column",
+            gap: "8px",
+          }}
+        >
+          <h2 style={{ margin: 0, fontSize: "15px" }}>
+            Pemulihan Checkout Member Tertunda ({pendingMemberCheckout.kind === "ALLOCATION" ? "Alokasi Bulanan" : "Kredit Member"})
+          </h2>
+          <p className="muted" style={{ margin: 0, fontSize: "12.5px" }}>
+            Member tersimpan: #{pendingMemberCheckout.submittedMember.id} —{" "}
+            {pendingMemberCheckout.submittedMember.memberCode} — {pendingMemberCheckout.submittedMember.fullName} ·
+            Periode {pendingMemberCheckout.payload.periodKey} · Total keranjang{" "}
+            <MoneyText amountRp={pendingMemberCheckout.payload.approvedTotalRp} /> ·{" "}
+            {pendingMemberCheckout.kind === "ALLOCATION" ? (
+              <>
+                Alokasi <MoneyText amountRp={pendingMemberCheckout.payload.allocationAmountRp} />
+              </>
+            ) : (
+              <>
+                Kredit <MoneyText amountRp={pendingMemberCheckout.payload.creditAmountRp} />
+              </>
+            )}{" "}
+            · Kunci <code>{pendingMemberCheckout.payload.attemptKey}</code>
+          </p>
+          <div>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={memberActionBusy}
+              onClick={() => void retryPendingMemberCheckout()}
+            >
+              {memberActionBusy ? "Memproses Pemulihan…" : "Ulangi Pemulihan Checkout"}
+            </Button>
+          </div>
+        </section>
+      )}
+
       {dataSource.candidateMemberEnabled === true &&
         selectedMember &&
         (dataSource.getAllocationBalance ||
@@ -3449,7 +3593,7 @@ export function CashierPage({
                   <Button
                     type="button"
                     variant="primary"
-                    disabled={memberActionBusy || lines.length === 0 || !shift}
+                    disabled={memberActionBusy || pendingMemberCheckout !== null || lines.length === 0 || !shift}
                     onClick={() => void handleAllocationCheckout()}
                   >
                     {memberActionBusy ? "Memproses…" : "Commit Checkout Alokasi"}
@@ -3499,7 +3643,7 @@ export function CashierPage({
                   <Button
                     type="button"
                     variant="primary"
-                    disabled={memberActionBusy || lines.length === 0 || !shift || !selectedMember.creditEligible}
+                    disabled={memberActionBusy || pendingMemberCheckout !== null || lines.length === 0 || !shift || !selectedMember.creditEligible}
                     onClick={() => void handleCreditCheckout()}
                   >
                     {memberActionBusy ? "Memproses…" : "Commit Checkout Kredit"}
