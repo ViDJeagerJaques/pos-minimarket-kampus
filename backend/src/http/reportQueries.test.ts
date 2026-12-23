@@ -203,3 +203,53 @@ test("TASK-026 HTTP: GET /reports/daily & /reports/stock hanya ADMIN, filter div
     database.cleanup();
   }
 });
+
+test("HTTP V2-WP-040: endpoint /reports/desktop/* menegakkan ADMIN, validasi input, & gate BIZ-04 fail-closed", async () => {
+  const { database, db } = setup();
+  const running = await start(db);
+  const prevProfile = process.env.POS_DB_PROFILE;
+  const prevBiz04 = process.env.POS_BIZ_04_APPROVED;
+  try {
+    const base = `http://127.0.0.1:${running.port}`;
+    const adminToken = await login(base, "admin.report");
+    const cashierToken = await login(base, "kasir.report");
+
+    const endpoints = [
+      `/reports/desktop/sales-history?start=0&end=${MIDNIGHT + HOUR}&limit=10`,
+      `/reports/desktop/profit-margin?start=0&end=${MIDNIGHT + HOUR}`,
+      `/reports/desktop/supplier-purchases?start=0&end=${MIDNIGHT + HOUR}`,
+      `/reports/desktop/top-products?start=0&end=${MIDNIGHT + HOUR}`,
+      "/reports/desktop/membership",
+      "/reports/desktop/receivables",
+      `/reports/desktop/operational-finance?start=0&end=${MIDNIGHT + HOUR}`,
+      `/reports/desktop/shift-deposits?start=0&end=${MIDNIGHT + HOUR}`,
+    ];
+
+    for (const ep of endpoints) {
+      assert.equal((await call(base, ep)).status, 401);
+      assert.equal((await call(base, ep, cashierToken)).status, 403);
+      const ok = await call(base, ep, adminToken);
+      assert.equal(ok.status, 200, `Expected 200 for ${ep}`);
+      assert.equal((ok.json.data as { candidateStatus: string }).candidateStatus, "CANDIDATE_PENDING_BIZ");
+    }
+
+    assert.equal(
+      (await call(base, `/reports/desktop/sales-history?start=${MIDNIGHT + HOUR}&end=${MIDNIGHT}`, adminToken)).status,
+      422,
+    );
+
+    process.env.POS_DB_PROFILE = "operational";
+    delete process.env.POS_BIZ_04_APPROVED;
+    for (const ep of endpoints) {
+      assert.equal((await call(base, ep, adminToken)).status, 403, `Expected operational 403 for ${ep}`);
+    }
+  } finally {
+    if (prevProfile === undefined) delete process.env.POS_DB_PROFILE;
+    else process.env.POS_DB_PROFILE = prevProfile;
+    if (prevBiz04 === undefined) delete process.env.POS_BIZ_04_APPROVED;
+    else process.env.POS_BIZ_04_APPROVED = prevBiz04;
+    await running.close();
+    db.close();
+    database.cleanup();
+  }
+});

@@ -1104,6 +1104,110 @@ function createReportRoutes(reports: ReportService): Route[] {
         }),
       }),
     },
+    {
+      method: "GET",
+      pattern: /^\/reports\/desktop\/sales-history$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => {
+        const reqBound = (raw: string | null, field: string): number | null => {
+          if (raw === null) return null;
+          if (raw.trim().length === 0) throw new ValidationError(`${field} wajib diisi.`, field);
+          return Number(raw);
+        };
+        return {
+          data: reports.getDesktopSalesHistory(ctx.actor as SessionUser, {
+            startMs: reqBound(ctx.searchParams.get("start"), "start"),
+            endMs: reqBound(ctx.searchParams.get("end"), "end"),
+            shiftId: ctx.searchParams.get("shiftId") ?? undefined,
+            limit: ctx.searchParams.get("limit") ?? undefined,
+            cursorCommittedAtMs: ctx.searchParams.get("cursorCommittedAtMs") ?? undefined,
+            cursorSaleId: ctx.searchParams.get("cursorSaleId") ?? undefined,
+          }),
+        };
+      },
+    },
+    {
+      method: "GET",
+      pattern: /^\/reports\/desktop\/profit-margin$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => ({
+        data: reports.getProfitMarginDataset(ctx.actor as SessionUser, {
+          startMs: ctx.searchParams.get("start") === null ? null : Number(ctx.searchParams.get("start")),
+          endMs: ctx.searchParams.get("end") === null ? null : Number(ctx.searchParams.get("end")),
+          shiftId: ctx.searchParams.get("shiftId") ?? undefined,
+        }),
+      }),
+    },
+    {
+      method: "GET",
+      pattern: /^\/reports\/desktop\/supplier-purchases$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => ({
+        data: reports.getSupplierPurchasesDataset(ctx.actor as SessionUser, {
+          startMs: ctx.searchParams.get("start") === null ? null : Number(ctx.searchParams.get("start")),
+          endMs: ctx.searchParams.get("end") === null ? null : Number(ctx.searchParams.get("end")),
+        }),
+      }),
+    },
+    {
+      method: "GET",
+      pattern: /^\/reports\/desktop\/top-products$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => ({
+        data: reports.getTopProductsDataset(ctx.actor as SessionUser, {
+          startMs: ctx.searchParams.get("start") === null ? null : Number(ctx.searchParams.get("start")),
+          endMs: ctx.searchParams.get("end") === null ? null : Number(ctx.searchParams.get("end")),
+          shiftId: ctx.searchParams.get("shiftId") ?? undefined,
+          sortBy: ctx.searchParams.get("sortBy") ?? undefined,
+          limit: ctx.searchParams.get("limit") ?? undefined,
+        }),
+      }),
+    },
+    {
+      method: "GET",
+      pattern: /^\/reports\/desktop\/membership$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => ({
+        data: reports.getMembershipAllocationDataset(ctx.actor as SessionUser, {
+          periodKey: ctx.searchParams.get("periodKey") ?? undefined,
+        }),
+      }),
+    },
+    {
+      method: "GET",
+      pattern: /^\/reports\/desktop\/receivables$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => ({
+        data: reports.getReceivablesDataset(ctx.actor as SessionUser, {
+          periodKey: ctx.searchParams.get("periodKey") ?? undefined,
+          onlyOutstanding: ctx.searchParams.get("onlyOutstanding") === "true",
+        }),
+      }),
+    },
+    {
+      method: "GET",
+      pattern: /^\/reports\/desktop\/operational-finance$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => ({
+        data: reports.getOperationalFinanceDataset(ctx.actor as SessionUser, {
+          startMs: ctx.searchParams.get("start") === null ? null : Number(ctx.searchParams.get("start")),
+          endMs: ctx.searchParams.get("end") === null ? null : Number(ctx.searchParams.get("end")),
+          shiftId: ctx.searchParams.get("shiftId") ?? undefined,
+        }),
+      }),
+    },
+    {
+      method: "GET",
+      pattern: /^\/reports\/desktop\/shift-deposits$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => ({
+        data: reports.getShiftDepositsDataset(ctx.actor as SessionUser, {
+          startMs: ctx.searchParams.get("start") === null ? null : Number(ctx.searchParams.get("start")),
+          endMs: ctx.searchParams.get("end") === null ? null : Number(ctx.searchParams.get("end")),
+          shiftId: ctx.searchParams.get("shiftId") ?? undefined,
+        }),
+      }),
+    },
   ];
 }
 

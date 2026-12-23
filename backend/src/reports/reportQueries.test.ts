@@ -324,3 +324,247 @@ test("AUDIT-01: laporan pembayaran kasir mencakup dua shift pada hari yang sama"
     assert.equal(report.qrisManual.totalRp, 5000);
   } finally { db.close(); database.cleanup(); }
 });
+
+test("V2-WP-040 NEG-01 & NEG-02: keyset pagination >100 baris dan agregasi payments 1:N split tender", () => {
+  const { database, db, admin, cashier } = setup();
+  try {
+    const insAttempt = db.prepare(
+      `INSERT INTO checkout_attempts (attempt_key, shift_id, cashier_id, request_hash, prepared_at_ms)
+       VALUES (?, 10, ?, zeroblob(32), ?)`,
+    );
+    const insSale = db.prepare(
+      `INSERT INTO sales (sale_no, attempt_key, committed_at_ms, total_rp)
+       VALUES (?, ?, ?, ?)`,
+    );
+    const insPay = db.prepare(
+      `INSERT INTO payments (sale_id, method_code, amount_rp, verified_by, verified_at_ms)
+       VALUES (?, ?, ?, ?, ?)`,
+    );
+    for (let i = 1; i <= 105; i++) {
+      const ts = MIDNIGHT + i * 1000;
+      const key = `wp40-neg-${i}`;
+      insAttempt.run(key, cashier.userId, ts);
+      const saleId = Number(insSale.run(`S-WP40-${i}`, key, ts, 2500).lastInsertRowid);
+      if (i === 1) {
+        // NEG-02: satu sale dengan 2 baris payments (split CASH + QRIS_MANUAL)
+        insPay.run(saleId, "CASH", 1500, null, null);
+        insPay.run(saleId, "QRIS_MANUAL", 1000, cashier.userId, ts);
+      } else {
+        insPay.run(saleId, "CASH", 2500, null, null);
+      }
+    }
+
+    const service = createReportService(db);
+    const filter = { startMs: MIDNIGHT, endMs: MIDNIGHT + 24 * HOUR };
+
+    // NEG-02: getDailyReport menghitung kedua tender 1:N tanpa menggandakan totalRp
+    const daily = service.getDailyReport(admin, filter);
+    assert.equal(daily.saleCount, 108); // 3 dari setup + 105 baru
+    assert.equal(daily.totalRp, 108 * 2500);
+    // Setup punya 2 CASH (5000) + 1 QRIS (2500); 104 CASH penuh (260000) + 1 split CASH (1500) + 1 split QRIS (1000)
+    assert.equal(daily.cash.totalRp, 5000 + 104 * 2500 + 1500);
+    assert.equal(daily.qrisManual.totalRp, 2500 + 1000);
+
+    // NEG-01: keyset pagination melewati batas 100 baris
+    const page1 = service.getDesktopSalesHistory(admin, { ...filter, limit: 100 });
+    assert.equal(page1.items.length, 100);
+    assert.equal(page1.hasMore, true);
+    assert.ok(page1.nextCursor !== null);
+
+    const page2 = service.getDesktopSalesHistory(admin, {
+      ...filter,
+      limit: 100,
+      cursorCommittedAtMs: page1.nextCursor!.committedAtMs,
+      cursorSaleId: page1.nextCursor!.saleId,
+    });
+    assert.equal(page2.items.length, 8);
+    assert.equal(page2.hasMore, false);
+    assert.equal(page2.nextCursor, null);
+    const splitRow = page2.items.find((r) => r.saleNo === "S-WP40-1");
+    assert.ok(splitRow);
+    assert.deepEqual(splitRow!.payments, [
+      { method: "CASH", amountRp: 1500 },
+      { method: "QRIS_MANUAL", amountRp: 1000 },
+    ]);
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});
+
+test("V2-WP-040: 7 dataset domain kandidat (HPP null saat kosong, supplier, top produk, member, piutang, kas, setoran) & gate fail-closed", () => {
+  const { database, db, admin, cashier } = setup();
+  const prevProfile = process.env.POS_DB_PROFILE;
+  const prevBiz04 = process.env.POS_BIZ_04_APPROVED;
+  try {
+    // Tambah tabel kandidat untuk diuji lintas domain
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS receipt_item_costs (
+        receipt_item_id INTEGER PRIMARY KEY REFERENCES receipt_items(id),
+        purchase_price_rp INTEGER NOT NULL CHECK (purchase_price_rp >= 0)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS members (
+        id INTEGER PRIMARY KEY,
+        member_code TEXT NOT NULL UNIQUE,
+        full_name TEXT NOT NULL,
+        member_group TEXT NOT NULL,
+        active INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS member_allocation_entries (
+        id INTEGER PRIMARY KEY,
+        entry_key TEXT NOT NULL UNIQUE,
+        request_hash BLOB NOT NULL,
+        member_id INTEGER NOT NULL REFERENCES members(id),
+        period_key TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        delta_rp INTEGER NOT NULL,
+        funding_source TEXT,
+        approval_ref TEXT,
+        sale_id INTEGER,
+        attempt_key TEXT,
+        actor_id INTEGER NOT NULL,
+        created_at_ms INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS member_receivable_entries (
+        id INTEGER PRIMARY KEY,
+        entry_key TEXT NOT NULL UNIQUE,
+        request_hash BLOB NOT NULL,
+        member_id INTEGER NOT NULL REFERENCES members(id),
+        period_key TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        delta_rp INTEGER NOT NULL,
+        payment_channel TEXT,
+        evidence_ref TEXT,
+        cash_movement_id INTEGER,
+        sale_id INTEGER,
+        attempt_key TEXT,
+        actor_id INTEGER NOT NULL,
+        created_at_ms INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS cash_movements (
+        id INTEGER PRIMARY KEY,
+        attempt_key TEXT NOT NULL UNIQUE,
+        shift_id INTEGER NOT NULL REFERENCES shifts(id),
+        direction TEXT NOT NULL,
+        category TEXT NOT NULL,
+        amount_rp INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        reference_code TEXT NOT NULL,
+        approval_id INTEGER,
+        supplier_id INTEGER,
+        receipt_id INTEGER,
+        invoice_id INTEGER,
+        recorded_by INTEGER NOT NULL,
+        approved_by INTEGER,
+        recorded_at_ms INTEGER NOT NULL
+      ) STRICT;
+    `);
+
+    // 1. Produk 1 punya HPP 1800, Produk 2 tidak punya HPP (missing cost -> null, bukan 0)
+    db.prepare("INSERT INTO receipt_item_costs (receipt_item_id, purchase_price_rp) VALUES (1, 1800)").run();
+    db.prepare(
+      "INSERT INTO checkout_attempts (attempt_key, shift_id, cashier_id, request_hash, prepared_at_ms) VALUES ('co-p2', 10, ?, zeroblob(32), ?)",
+    ).run(cashier.userId, MIDNIGHT + 10_000);
+    const p2SaleId = Number(
+      db.prepare("INSERT INTO sales (sale_no, attempt_key, committed_at_ms, total_rp) VALUES ('S-P2', 'co-p2', ?, 2000)").run(MIDNIGHT + 10_000).lastInsertRowid,
+    );
+    db.prepare(
+      "INSERT INTO sale_items (sale_id, product_id, sku_snapshot, name_snapshot, quantity, unit_price_rp, line_total_rp) VALUES (?, 2, 'FX-002', 'Produk Dua', 2, 1000, 2000)",
+    ).run(p2SaleId);
+    db.prepare("INSERT INTO payments (sale_id, method_code, amount_rp) VALUES (?, 'CASH', 2000)").run(p2SaleId);
+
+    // 2. Member alokasi & piutang
+    db.prepare("INSERT INTO members (id, member_code, full_name, member_group, active) VALUES (1, '00123', 'Budi', 'DOSEN', 1)").run();
+    db.prepare(
+      "INSERT INTO member_allocation_entries (entry_key, request_hash, member_id, period_key, kind, delta_rp, actor_id, created_at_ms) VALUES ('top1', zeroblob(32), 1, '2026-11', 'TOP_UP', 10000, ?, ?)",
+    ).run(admin.userId, MIDNIGHT + 1000);
+    db.prepare(
+      "INSERT INTO member_allocation_entries (entry_key, request_hash, member_id, period_key, kind, delta_rp, actor_id, created_at_ms) VALUES ('deb1', zeroblob(32), 1, '2026-11', 'CHECKOUT_DEBIT', -3000, ?, ?)",
+    ).run(cashier.userId, MIDNIGHT + 2000);
+    db.prepare(
+      "INSERT INTO member_receivable_entries (entry_key, request_hash, member_id, period_key, kind, delta_rp, payment_channel, actor_id, created_at_ms) VALUES ('crd1', zeroblob(32), 1, '2026-11', 'CREDIT_SALE', 6000, NULL, ?, ?)",
+    ).run(cashier.userId, MIDNIGHT + 3000);
+    db.prepare(
+      "INSERT INTO member_receivable_entries (entry_key, request_hash, member_id, period_key, kind, delta_rp, payment_channel, actor_id, created_at_ms) VALUES ('rep1', zeroblob(32), 1, '2026-11', 'REPAYMENT', -2000, 'CASH', ?, ?)",
+    ).run(cashier.userId, MIDNIGHT + 4000);
+
+    // 3. Kas operasional & shift closing
+    db.prepare(
+      "INSERT INTO cash_movements (attempt_key, shift_id, direction, category, amount_rp, reason, reference_code, recorded_by, recorded_at_ms) VALUES ('cm1', 10, 'CASH_OUT', 'OPERATIONAL', 1500, 'Plastik', 'REF-1', ?, ?)",
+    ).run(cashier.userId, MIDNIGHT + 5000);
+    db.prepare(
+      "INSERT INTO shift_closings (shift_id, close_key, request_hash, closed_by, declared_cash_rp, variance_rp) VALUES (10, 'close-10', zeroblob(32), ?, 55000, 0)",
+    ).run(cashier.userId);
+    db.prepare(
+      "INSERT INTO shift_closing_totals (shift_id, method_code, amount_rp) VALUES (10, 'CASH', 5000), (10, 'QRIS_MANUAL', 2500)",
+    ).run();
+
+    const service = createReportService(db);
+    const range = { startMs: MIDNIGHT - 3 * HOUR, endMs: MIDNIGHT + 24 * HOUR };
+
+    // V2-TASK-153: Profit & margin (produk 2 missing cost -> null, tidak dianggap 0)
+    const profit = service.getProfitMarginDataset(admin, { startMs: MIDNIGHT, endMs: MIDNIGHT + 24 * HOUR });
+    assert.equal(profit.candidateStatus, "CANDIDATE_PENDING_BIZ");
+    assert.equal(profit.missingCostItemCount, 1);
+    assert.equal(profit.knownCostRevenueRp, 7500);
+    assert.equal(profit.knownCostRp, 3 * 1800);
+    assert.equal(profit.grossProfitOnKnownCostRp, 7500 - 5400);
+    assert.equal(profit.products.find((p) => p.productId === 2)?.knownCostRp, null);
+
+    // V2-TASK-155: Supplier purchases
+    const sup = service.getSupplierPurchasesDataset(admin, range);
+    assert.equal(sup.suppliers.length, 1);
+    assert.equal(sup.totalKnownPurchaseRp, 5 * 1800);
+    assert.equal(sup.suppliers[0]!.coveragePct, 100);
+
+    // V2-TASK-158: Top products
+    const top = service.getTopProductsDataset(admin, { startMs: MIDNIGHT, endMs: MIDNIGHT + 24 * HOUR, sortBy: "UNITS" });
+    assert.equal(top.products[0]!.productId, 1);
+    assert.equal(top.products[0]!.totalUnits, 3);
+
+    // V2-TASK-160: Membership allocation
+    const mem = service.getMembershipAllocationDataset(admin, { periodKey: "2026-11" });
+    assert.equal(mem.totalTopUpRp, 10000);
+    assert.equal(mem.totalDebitRp, 3000);
+    assert.equal(mem.totalBalanceRp, 7000);
+
+    // V2-TASK-162: Receivables
+    const recv = service.getReceivablesDataset(admin, { periodKey: "2026-11", onlyOutstanding: true });
+    assert.equal(recv.totalCreditAddedRp, 6000);
+    assert.equal(recv.totalCashRepaidRp, 2000);
+    assert.equal(recv.totalOutstandingRp, 4000);
+
+    // V2-TASK-164: Operational finance (fisik vs nonkas)
+    const fin = service.getOperationalFinanceDataset(admin, { startMs: MIDNIGHT, endMs: MIDNIGHT + 24 * HOUR });
+    assert.equal(fin.physicalCash.cashSalesRp, 7000); // 2500 + 2500 + 2000
+    assert.equal(fin.physicalCash.cashReceivableRepaidRp, 2000);
+    assert.equal(fin.physicalCash.operationalCashOutRp, 1500);
+    assert.equal(fin.physicalCash.netPhysicalCashFlowRp, 7000 + 2000 - 1500);
+    assert.equal(fin.nonCash.qrisManualRp, 2500);
+    assert.equal(fin.nonCash.allocationUsedRp, 3000);
+    assert.equal(fin.nonCash.creditChargedRp, 6000);
+
+    // V2-TASK-166: Shift deposits
+    const deposits = service.getShiftDepositsDataset(admin, range);
+    const s10 = deposits.shifts.find((s) => s.shiftId === 10);
+    assert.ok(s10);
+    assert.equal(s10!.savedCashTotalRp, 5000);
+    assert.equal(s10!.savedQrisTotalRp, 2500);
+    assert.equal(s10!.declaredCashRp, 55000);
+    assert.equal(s10!.operationalCashOutRp, 1500);
+
+    // RBAC & gate fail-closed
+    assert.throws(() => service.getProfitMarginDataset(cashier, range), ForbiddenError);
+    process.env.POS_DB_PROFILE = "operational";
+    delete process.env.POS_BIZ_04_APPROVED;
+    assert.throws(() => service.getProfitMarginDataset(admin, range), ForbiddenError);
+    assert.throws(() => service.getShiftDepositsDataset(admin, range), ForbiddenError);
+  } finally {
+    if (prevProfile === undefined) delete process.env.POS_DB_PROFILE;
+    else process.env.POS_DB_PROFILE = prevProfile;
+    if (prevBiz04 === undefined) delete process.env.POS_BIZ_04_APPROVED;
+    else process.env.POS_BIZ_04_APPROVED = prevBiz04;
+    db.close();
+    database.cleanup();
+  }
+});
