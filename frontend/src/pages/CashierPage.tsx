@@ -211,6 +211,8 @@ export function CashierPage({
   const [repaymentAmount, setRepaymentAmount] = useState("");
   const memberFinanceSeqRef = useRef(0);
   const selectedMemberIdRef = useRef<number | null>(null);
+  const memberPeriodKeyRef = useRef(memberPeriodKey);
+  memberPeriodKeyRef.current = memberPeriodKey;
 
   function isExplicitPeriodKey(value: string): boolean {
     return /^\d{4}-(0[1-9]|1[0-2])$/.test(value.trim());
@@ -381,7 +383,12 @@ export function CashierPage({
           pending.submittedDraftId,
           pending.submittedProductIds,
         );
-        if (selectedMemberIdRef.current !== pending.submittedMember.id) return;
+        if (
+          selectedMemberIdRef.current !== pending.submittedMember.id ||
+          memberPeriodKeyRef.current.trim() !== pending.payload.periodKey
+        ) {
+          return;
+        }
         memberFinanceSeqRef.current += 1;
         setMemberFundingProof({
           kind: "ALLOCATION",
@@ -423,7 +430,12 @@ export function CashierPage({
           pending.submittedDraftId,
           pending.submittedProductIds,
         );
-        if (selectedMemberIdRef.current !== pending.submittedMember.id) return;
+        if (
+          selectedMemberIdRef.current !== pending.submittedMember.id ||
+          memberPeriodKeyRef.current.trim() !== pending.payload.periodKey
+        ) {
+          return;
+        }
         memberFinanceSeqRef.current += 1;
         setMemberFundingProof({
           kind: "CREDIT",
@@ -566,7 +578,12 @@ export function CashierPage({
         submittedDraftId,
         submittedProductIds,
       );
-      if (selectedMemberIdRef.current !== submittedMember.id) return;
+      if (
+        selectedMemberIdRef.current !== submittedMember.id ||
+        memberPeriodKeyRef.current.trim() !== payload.periodKey
+      ) {
+        return;
+      }
       memberFinanceSeqRef.current += 1;
       setMemberFundingProof({
         kind: "ALLOCATION",
@@ -729,7 +746,12 @@ export function CashierPage({
         submittedDraftId,
         submittedProductIds,
       );
-      if (selectedMemberIdRef.current !== submittedMember.id) return;
+      if (
+        selectedMemberIdRef.current !== submittedMember.id ||
+        memberPeriodKeyRef.current.trim() !== payload.periodKey
+      ) {
+        return;
+      }
       memberFinanceSeqRef.current += 1;
       setMemberFundingProof({
         kind: "CREDIT",
@@ -3375,6 +3397,34 @@ export function CashierPage({
         </section>
       )}
 
+      {dataSource.candidateMemberEnabled === true &&
+        !selectedMember &&
+        (memberFinanceError || memberFinanceMessage) && (
+          <section
+            aria-label="Umpan balik pemulihan checkout member"
+            style={{
+              marginTop: "16px",
+              padding: "12px 14px",
+              border: "1px solid var(--color-border)",
+              borderRadius: "8px",
+              display: "flex",
+              flexDirection: "column",
+              gap: "8px",
+            }}
+          >
+            {memberFinanceError && (
+              <p className="field-error" role="alert" style={{ margin: 0 }}>
+                {memberFinanceError}
+              </p>
+            )}
+            {memberFinanceMessage && (
+              <p className="status status--info" role="status" style={{ margin: 0 }}>
+                {memberFinanceMessage}
+              </p>
+            )}
+          </section>
+        )}
+
       {dataSource.candidateMemberEnabled === true && pendingMemberCheckout && (
         <section
           aria-label="Pemulihan checkout member tertunda"
@@ -3460,6 +3510,7 @@ export function CashierPage({
                   value={memberPeriodKey}
                   onChange={(event) => {
                     memberFinanceSeqRef.current += 1;
+                    memberPeriodKeyRef.current = event.target.value;
                     setMemberPeriodKey(event.target.value);
                     setAllocationBalance(null);
                     setMemberStatement(null);
