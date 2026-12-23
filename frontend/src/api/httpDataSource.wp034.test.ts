@@ -158,4 +158,97 @@ describe("V2-WP-034 klien HTTP kandidat member: wiring & fail-closed", () => {
       code: "INVALID_RESPONSE",
     });
   });
+
+  it("mem-parse struk, recent-sales, dan laporan harian metode ALLOCATION/CREDIT tanpa melabeli CASH", async () => {
+    const { fetchImpl } = stubFetch([
+      loginEnvelope(),
+      meEnvelope(),
+      {
+        status: 200,
+        body: {
+          data: {
+            receipt: {
+              saleId: 101,
+              saleNo: "ALC-202612-001",
+              committedAtMs: 1_766_400_000_000,
+              totalRp: 2_500,
+              items: [{ sku: "SKU-1", name: "Barang 1", quantity: 1, unitPriceRp: 2_500, lineTotalRp: 2_500 }],
+              payment: {
+                method: "ALLOCATION",
+                amountRp: 2_500,
+                cashReceivedRp: null,
+                changeRp: null,
+                evidenceRef: "ALOKASI:2026-12:Rp2500",
+                verifiedAtMs: null,
+              },
+            },
+            text: "METODE: ALOKASI MEMBER (bukan tunai)",
+            demo: true,
+          },
+        },
+      },
+      {
+        status: 200,
+        body: {
+          data: [
+            { saleId: 101, saleNo: "ALC-202612-001", committedAtMs: 1_766_400_000_000, totalRp: 2_500, method: "ALLOCATION" },
+            { saleId: 102, saleNo: "CRD-202612-001", committedAtMs: 1_766_400_001_000, totalRp: 5_000, method: "CREDIT" },
+          ],
+        },
+      },
+      {
+        status: 200,
+        body: {
+          data: {
+            startMs: 0,
+            endMs: 1_766_400_010_000,
+            shiftId: null,
+            cash: { totalRp: 0, count: 0 },
+            qrisManual: { totalRp: 0, count: 0, verifiedCount: 0 },
+            totalRp: 7_500,
+            saleCount: 2,
+            sales: [
+              {
+                saleId: 101,
+                saleNo: "ALC-202612-001",
+                committedAtMs: 1_766_400_000_000,
+                shiftId: 1,
+                cashierUsername: "kasir.lokal",
+                method: "ALLOCATION",
+                amountRp: 2_500,
+              },
+              {
+                saleId: 102,
+                saleNo: "CRD-202612-001",
+                committedAtMs: 1_766_400_001_000,
+                shiftId: 1,
+                cashierUsername: "kasir.lokal",
+                method: "CREDIT",
+                amountRp: 5_000,
+              },
+            ],
+            salesTruncated: false,
+            generatedAtMs: 1_766_400_005_000,
+          },
+        },
+      },
+    ]);
+    const dataSource = createHttpDataSource({
+      baseUrl: "/api/v1",
+      fetchImpl,
+      candidateMemberEnabled: true,
+    });
+    await dataSource.login("admin.lokal", "pw-test-123456");
+
+    const receiptView = await dataSource.getSaleReceipt(101);
+    expect(receiptView.receipt.payment.method).toBe("ALLOCATION");
+
+    const recent = await dataSource.getRecentSales({ limit: 10 });
+    expect(recent.map((r) => r.method)).toEqual(["ALLOCATION", "CREDIT"]);
+
+    const daily = await dataSource.getDailyReport({ startMs: 0, endMs: 1_766_400_010_000 });
+    expect(daily.cash.totalRp).toBe(0);
+    expect(daily.totalRp).toBe(7_500);
+    expect(daily.sales.map((s) => s.method)).toEqual(["ALLOCATION", "CREDIT"]);
+  });
 });

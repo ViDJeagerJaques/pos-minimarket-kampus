@@ -213,7 +213,13 @@ export function ReceiptPanel({ dataSource, saleId, onSessionExpired, autoLoad = 
         <p className="receipt-panel__summary" style={{ margin: "0 0 10px" }}>
           <span className="cashier-chip cashier-chip--success">Asli</span> · <strong>{view.receipt.saleNo}</strong> ·{" "}
           <MoneyText amountRp={view.receipt.totalRp} /> ·{" "}
-          {view.receipt.payment.method === "CASH" ? "Tunai" : "QRIS manual"}
+          {view.receipt.payment.method === "CASH"
+            ? "Tunai"
+            : view.receipt.payment.method === "ALLOCATION"
+              ? "Alokasi member (bukan tunai)"
+              : view.receipt.payment.method === "CREDIT"
+                ? "Kredit member / piutang (bukan tunai)"
+                : "QRIS manual"}
         </p>
       )}
       {(!collapsiblePreview || previewOpen) && view && (

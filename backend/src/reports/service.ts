@@ -49,6 +49,8 @@ export type DailyReportFilter = {
 
 export type DailySaleItem = { sku: string; name: string; quantity: number; unitPriceRp: number; lineTotalRp: number };
 
+export type DailySaleMethod = "CASH" | "QRIS_MANUAL" | "ALLOCATION" | "CREDIT";
+
 export type DailySaleRow = {
   items: DailySaleItem[];
   saleId: number;
@@ -56,7 +58,7 @@ export type DailySaleRow = {
   committedAtMs: number;
   shiftId: number;
   cashierUsername: string | null;
-  method: "CASH" | "QRIS_MANUAL";
+  method: DailySaleMethod;
   amountRp: number;
 };
 
@@ -327,7 +329,15 @@ export function createReportService(db: DatabaseSync): ReportService {
           .prepare(
             `SELECT s.id AS sale_id, s.sale_no AS sale_no, s.committed_at_ms AS committed_at_ms,
                     ca.shift_id AS shift_id, u.username AS cashier_username,
-                    p.method_code AS method_code, COALESCE(p.amount_rp, s.total_rp) AS amount_rp
+                    COALESCE(
+                      p.method_code,
+                      CASE
+                        WHEN s.sale_no LIKE 'ALC-%' THEN 'ALLOCATION'
+                        WHEN s.sale_no LIKE 'CRD-%' THEN 'CREDIT'
+                        ELSE NULL
+                      END
+                    ) AS method_code,
+                    COALESCE(p.amount_rp, s.total_rp) AS amount_rp
              ${from}
              ORDER BY s.committed_at_ms DESC, s.id DESC
              LIMIT 101`,
@@ -349,16 +359,27 @@ export function createReportService(db: DatabaseSync): ReportService {
           },
           totalRp: Number(summary.total),
           saleCount: Number(summary.sale_count),
-          sales: detailRows.slice(0, 100).map((row) => ({
-            saleId: Number(row.sale_id),
-            saleNo: String(row.sale_no),
-            committedAtMs: Number(row.committed_at_ms),
-            shiftId: Number(row.shift_id),
-            cashierUsername: row.cashier_username,
-            method: row.method_code === "QRIS_MANUAL" ? "QRIS_MANUAL" : "CASH",
-            amountRp: Number(row.amount_rp),
-            items: db.prepare("SELECT sku_snapshot AS sku, name_snapshot AS name, quantity, unit_price_rp AS unitPriceRp, line_total_rp AS lineTotalRp FROM sale_items WHERE sale_id = ? ORDER BY id").all(row.sale_id) as DailySaleItem[],
-          })),
+          sales: detailRows.slice(0, 100).map((row) => {
+            const rawMethod = row.method_code;
+            if (
+              rawMethod !== "CASH" &&
+              rawMethod !== "QRIS_MANUAL" &&
+              rawMethod !== "ALLOCATION" &&
+              rawMethod !== "CREDIT"
+            ) {
+              throw new Error(`Metode pembayaran laporan tidak valid untuk ${String(row.sale_no)}`);
+            }
+            return {
+              saleId: Number(row.sale_id),
+              saleNo: String(row.sale_no),
+              committedAtMs: Number(row.committed_at_ms),
+              shiftId: Number(row.shift_id),
+              cashierUsername: row.cashier_username,
+              method: rawMethod,
+              amountRp: Number(row.amount_rp),
+              items: db.prepare("SELECT sku_snapshot AS sku, name_snapshot AS name, quantity, unit_price_rp AS unitPriceRp, line_total_rp AS lineTotalRp FROM sale_items WHERE sale_id = ? ORDER BY id").all(row.sale_id) as DailySaleItem[],
+            };
+          }),
           salesTruncated,
           generatedAtMs: Date.now(),
         };

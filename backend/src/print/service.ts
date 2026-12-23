@@ -5,9 +5,9 @@ import type { SessionUser } from "../auth/session.ts";
 import { PrintError, PrintValidationError, PrinterUnavailableError, SaleNotFoundError } from "./errors.ts";
 import { createVirtualPrinterAdapter } from "./printer.ts";
 import { formatReceiptText, validateStoreIdentity, type StoreIdentity } from "./receipt.ts";
-import type { PrintResult, PrinterAdapter, Receipt, ReceiptView } from "./types.ts";
+import type { PrintPaymentMethod, PrintResult, PrinterAdapter, Receipt, ReceiptView } from "./types.ts";
 
-export type RecentSale = { saleId: number; saleNo: string; committedAtMs: number; totalRp: number; method: CheckoutPaymentMethod };
+export type RecentSale = { saleId: number; saleNo: string; committedAtMs: number; totalRp: number; method: PrintPaymentMethod };
 
 export type PrintService = {
   getRecentSales(
@@ -180,7 +180,7 @@ export function createPrintService(
       .get(sale.attempt_key, saleId) as PaymentRow | undefined;
 
     let resolvedPayment: {
-      method: "CASH" | "QRIS_MANUAL";
+      method: PrintPaymentMethod;
       amountRp: number;
       cashReceivedRp: number | null;
       changeRp: number | null;
@@ -225,10 +225,10 @@ export function createPrintService(
         throw new PrintError("CONFLICT", 500, "Data pembayaran transaksi tersimpan tidak lengkap.");
       }
       resolvedPayment = {
-        method: "CASH",
-        amountRp: 0,
-        cashReceivedRp: 0,
-        changeRp: 0,
+        method: allocRow ? "ALLOCATION" : "CREDIT",
+        amountRp: allocRow ? -Number(allocRow.delta_rp) : Number(recvRow!.delta_rp),
+        cashReceivedRp: null,
+        changeRp: null,
         evidenceRef: allocRow
           ? `ALOKASI:${allocRow.period_key}:Rp${-Number(allocRow.delta_rp)}`
           : `KREDIT:${recvRow!.period_key}:Rp${Number(recvRow!.delta_rp)}`,
@@ -299,13 +299,23 @@ export function createPrintService(
           limit,
           offset,
         );
-      return rows.map(row => ({
-        saleId: Number(row.id),
-        saleNo: String(row.sale_no),
-        committedAtMs: Number(row.committed_at_ms),
-        totalRp: Number(row.total_rp),
-        method: row.method_code ? asPaymentMethod(String(row.method_code)) : "CASH",
-      }));
+      return rows.map((row) => {
+        const saleNo = String(row.sale_no);
+        const method: PrintPaymentMethod = row.method_code
+          ? asPaymentMethod(String(row.method_code))
+          : saleNo.startsWith("ALC-")
+            ? "ALLOCATION"
+            : saleNo.startsWith("CRD-")
+              ? "CREDIT"
+              : asPaymentMethod("UNKNOWN");
+        return {
+          saleId: Number(row.id),
+          saleNo,
+          committedAtMs: Number(row.committed_at_ms),
+          totalRp: Number(row.total_rp),
+          method,
+        };
+      });
     },
     getReceipt(actor, saleIdInput) {
       const receipt = loadCommittedReceipt(actor, saleIdInput);

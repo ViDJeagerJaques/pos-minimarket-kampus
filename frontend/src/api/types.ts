@@ -206,8 +206,10 @@ export interface ReceiptItem {
   lineTotalRp: number;
 }
 
+export type SaleDisplayMethod = CheckoutPaymentMethod | "ALLOCATION" | "CREDIT";
+
 export interface ReceiptPayment {
-  method: CheckoutPaymentMethod;
+  method: SaleDisplayMethod;
   amountRp: number;
   cashReceivedRp: number | null;
   changeRp: number | null;
@@ -307,7 +309,7 @@ export interface DailySaleRow {
   committedAtMs: number;
   shiftId: number;
   cashierUsername: string | null;
-  method: CheckoutPaymentMethod;
+  method: SaleDisplayMethod;
   amountRp: number;
 }
 
@@ -641,7 +643,7 @@ export interface PosDataSource {
   commitCheckout(input: CommitCheckoutInput): Promise<CommitCheckoutResult>;
   getCheckoutStatus(attemptKey: string): Promise<CheckoutStatusResult>;
   /** TASK-021: baca struk dari sale tersimpan (reprint tidak membuat sale baru). */
-  getRecentSales(options?: { startMs?: number; endMs?: number; limit?: number; offset?: number }): Promise<Array<{ saleId: number; saleNo: string; committedAtMs: number; totalRp: number; method: "CASH" | "QRIS_MANUAL" }>>;
+  getRecentSales(options?: { startMs?: number; endMs?: number; limit?: number; offset?: number }): Promise<Array<{ saleId: number; saleNo: string; committedAtMs: number; totalRp: number; method: SaleDisplayMethod }>>;
   getSaleReceipt(saleId: number): Promise<ReceiptView>;
   printSaleReceipt(saleId: number): Promise<PrintResult>;
   /** Laporan ADMIN: omzet CASH dan QRIS dipisah (TASK-037). */

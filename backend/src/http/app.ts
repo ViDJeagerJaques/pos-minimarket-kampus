@@ -1518,7 +1518,7 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
             ...asObject(ctx.body),
             memberId: Number(ctx.params.id),
           } as Parameters<typeof allocation.commitAllocationCheckout>[1]);
-          if (options.sheetsSync) {
+          if (options.sheetsSync && result.cashRemainderRp > 0) {
             try {
               options.sheetsSync.notifySaleCommitted(
                 {
@@ -1527,7 +1527,7 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
                   attemptKey: result.attemptKey,
                   requestHash: result.requestHash,
                   status: "COMMITTED",
-                  totalRp: result.totalRp,
+                  totalRp: result.cashRemainderRp,
                   committedAtMs: result.committedAtMs,
                   payment: {
                     method: "CASH",
@@ -1586,7 +1586,7 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
             ...asObject(ctx.body),
             memberId: Number(ctx.params.id),
           } as Parameters<typeof credit.commitCreditCheckout>[1]);
-          if (options.sheetsSync) {
+          if (options.sheetsSync && result.cashRemainderRp > 0) {
             try {
               options.sheetsSync.notifySaleCommitted(
                 {
@@ -1595,7 +1595,7 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
                   attemptKey: result.attemptKey,
                   requestHash: result.requestHash,
                   status: "COMMITTED",
-                  totalRp: result.totalRp,
+                  totalRp: result.cashRemainderRp,
                   committedAtMs: result.committedAtMs,
                   payment: {
                     method: "CASH",

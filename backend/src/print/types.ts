@@ -17,8 +17,10 @@ export type ReceiptItem = {
   discountRp?: number;
 };
 
+export type PrintPaymentMethod = CheckoutPaymentMethod | "ALLOCATION" | "CREDIT";
+
 export type ReceiptPayment = {
-  method: CheckoutPaymentMethod;
+  method: PrintPaymentMethod;
   amountRp: number;
   cashReceivedRp: number | null;
   changeRp: number | null;

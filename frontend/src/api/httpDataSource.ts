@@ -227,6 +227,13 @@ function asCheckoutMethod(value: unknown): CheckoutPaymentMethod {
   return value;
 }
 
+function asSaleDisplayMethod(value: unknown): import("./types").SaleDisplayMethod {
+  if (value !== "CASH" && value !== "QRIS_MANUAL" && value !== "ALLOCATION" && value !== "CREDIT") {
+    throw invalidResponse("Metode pembayaran dari backend tidak dikenal.");
+  }
+  return value;
+}
+
 function toPendingQrisVerification(value: unknown): PendingQrisVerification | undefined {
   if (!isRecord(value) || value.status !== "pending") return undefined;
   return { status: "pending" };
@@ -609,7 +616,7 @@ function toReceipt(value: unknown): Receipt {
     totalRp: value.totalRp,
     items,
     payment: {
-      method: asCheckoutMethod(payment.method),
+      method: asSaleDisplayMethod(payment.method),
       amountRp: payment.amountRp,
       cashReceivedRp: payment.cashReceivedRp as number | null,
       changeRp: payment.changeRp as number | null,
@@ -735,7 +742,7 @@ function toDailyReport(value: unknown): DailyReport {
       !isNonNegativeInt(raw.committedAtMs) ||
       !isPositiveInt(raw.shiftId) ||
       (raw.cashierUsername !== null && typeof raw.cashierUsername !== "string") ||
-      (raw.method !== "CASH" && raw.method !== "QRIS_MANUAL") ||
+      (raw.method !== "CASH" && raw.method !== "QRIS_MANUAL" && raw.method !== "ALLOCATION" && raw.method !== "CREDIT") ||
       !isNonNegativeInt(raw.amountRp)
     ) {
       throw invalidResponse("Baris penjualan pada laporan tidak valid.");
@@ -1412,8 +1419,10 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     const rows = await request("GET", qs ? `/sales/recent?${qs}` : "/sales/recent", undefined, requireToken());
     if (!Array.isArray(rows)) throw new ApiError(500, "INVALID_RESPONSE", "Daftar transaksi tidak valid.");
     return rows.map(raw => {
-      if (!isRecord(raw) || !isPositiveInt(raw.saleId) || typeof raw.saleNo !== "string" || !isNonNegativeInt(raw.committedAtMs) || !isNonNegativeInt(raw.totalRp) || (raw.method !== "CASH" && raw.method !== "QRIS_MANUAL")) throw new ApiError(500, "INVALID_RESPONSE", "Transaksi tidak valid.");
-      return { saleId: raw.saleId, saleNo: raw.saleNo, committedAtMs: raw.committedAtMs, totalRp: raw.totalRp, method: raw.method };
+      if (!isRecord(raw) || !isPositiveInt(raw.saleId) || typeof raw.saleNo !== "string" || !isNonNegativeInt(raw.committedAtMs) || !isNonNegativeInt(raw.totalRp)) {
+        throw new ApiError(500, "INVALID_RESPONSE", "Transaksi tidak valid.");
+      }
+      return { saleId: raw.saleId, saleNo: raw.saleNo, committedAtMs: raw.committedAtMs, totalRp: raw.totalRp, method: asSaleDisplayMethod(raw.method) };
     });
   }
 

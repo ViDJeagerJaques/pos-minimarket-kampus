@@ -1972,7 +1972,7 @@ test("HTTP V2-WP-034 CodeRabbit: RBAC pelunasan per channel, persetujuan harga, 
     });
     assert.equal(crdRes.status, 201);
     const crdSaleId = (crdRes.json as { data: { saleId: number } }).data.saleId;
-    assert.equal(syncedSales.length, 2);
+    assert.equal(syncedSales.length, 0);
 
     // Temuan #1: CASHIER ditolak BANK_PROOF_MANUAL (403) & ADMIN ditolak CASH (403) sebelum utang berkurang
     assert.equal(
@@ -2026,24 +2026,55 @@ test("HTTP V2-WP-034 CodeRabbit: RBAC pelunasan per channel, persetujuan harga, 
       201,
     );
 
-    // Struk & recent-sales terbaca untuk kedua penjualan dana
-    assert.equal((await call(base, `/sales/${alcSaleId}/receipt`, { token: cashierToken })).status, 200);
-    assert.equal((await call(base, `/sales/${crdSaleId}/receipt`, { token: cashierToken })).status, 200);
+    // Struk & recent-sales terbaca untuk kedua penjualan dana tanpa label CASH/TUNAI
+    const alcReceiptRes = await call(base, `/sales/${alcSaleId}/receipt`, { token: cashierToken });
+    assert.equal(alcReceiptRes.status, 200);
+    const alcReceipt = (alcReceiptRes.json as { data: { receipt: { payment: { method: string; amountRp: number } }; text: string } }).data;
+    assert.equal(alcReceipt.receipt.payment.method, "ALLOCATION");
+    assert.equal(alcReceipt.receipt.payment.amountRp, 2500);
+    assert.equal(alcReceipt.text.includes("METODE: TUNAI"), false);
+    assert.equal(alcReceipt.text.includes("ALOKASI MEMBER"), true);
+
+    const crdReceiptRes = await call(base, `/sales/${crdSaleId}/receipt`, { token: cashierToken });
+    assert.equal(crdReceiptRes.status, 200);
+    const crdReceipt = (crdReceiptRes.json as { data: { receipt: { payment: { method: string; amountRp: number } }; text: string } }).data;
+    assert.equal(crdReceipt.receipt.payment.method, "CREDIT");
+    assert.equal(crdReceipt.receipt.payment.amountRp, 5000);
+    assert.equal(crdReceipt.text.includes("METODE: TUNAI"), false);
+    assert.equal(crdReceipt.text.includes("KREDIT MEMBER"), true);
+
     const recentRes = await call(base, "/sales/recent?limit=10", { token: cashierToken });
     assert.equal(recentRes.status, 200);
-    assert.equal((recentRes.json as { data: unknown[] }).data.length, 2);
+    const recentRows = (recentRes.json as { data: Array<{ saleId: number; method: string; totalRp: number }> }).data;
+    assert.equal(recentRows.length, 2);
+    assert.equal(recentRows.find((r) => r.saleId === alcSaleId)?.method, "ALLOCATION");
+    assert.equal(recentRows.find((r) => r.saleId === crdSaleId)?.method, "CREDIT");
 
-    // Daily report memuat total 7.500 (2.500 + 5.000) tanpa menambah cash.totalRp (tetap 0)
+    // Daily report memuat total 7.500 (2.500 + 5.000) dengan klasifikasi ALLOCATION/CREDIT tanpa menambah cash.totalRp (tetap 0)
     const dailyRes = await call(
       base,
       `/reports/daily?start=0&end=${FIXED_NOW + 1000}`,
       { token: adminToken },
     );
     assert.equal(dailyRes.status, 200);
-    const daily = (dailyRes.json as { data: { totalRp: number; saleCount: number; cash: { totalRp: number } } }).data;
+    const daily = (dailyRes.json as {
+      data: {
+        totalRp: number;
+        saleCount: number;
+        cash: { totalRp: number };
+        sales: Array<{ saleId: number; method: string; amountRp: number }>;
+      };
+    }).data;
     assert.equal(daily.saleCount, 2);
     assert.equal(daily.totalRp, 7500);
     assert.equal(daily.cash.totalRp, 0);
+    assert.equal(daily.sales.find((s) => s.saleId === alcSaleId)?.method, "ALLOCATION");
+    assert.equal(daily.sales.find((s) => s.saleId === crdSaleId)?.method, "CREDIT");
+
+    // Penjualan dana penuh (cashRemainderRp === 0) tidak dihitung tunai ke SheetsSyncService
+    const syncResult = await sheetsSync.syncNow();
+    assert.equal(syncResult.enabled, true);
+    assert.equal(syncedSales.length, 0);
 
     // Tutup shift preview: expectedCashRp = 50.000 (modal) + 2.000 (pelunasan tunai) = 52.000
     const previewRes = await call(base, `/shifts/${shiftId}/close/preview`, { token: cashierToken });

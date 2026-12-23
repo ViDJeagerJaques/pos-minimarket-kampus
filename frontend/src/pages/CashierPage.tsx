@@ -302,14 +302,17 @@ export function CashierPage({
     return lines.map((line) => ({ productId: line.productId, quantity: line.quantity }));
   }
 
-  const pendingMemberOpKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
+  const draftIdRef = useRef(draftId);
+  draftIdRef.current = draftId;
+  const pendingMemberOpKeysRef = useRef<Map<string, string>>(new Map());
 
   function getStableMemberOpKey(fingerprint: string): string {
-    if (pendingMemberOpKeyRef.current?.fingerprint === fingerprint) {
-      return pendingMemberOpKeyRef.current.key;
+    const existing = pendingMemberOpKeysRef.current.get(fingerprint);
+    if (existing) {
+      return existing;
     }
     const key = createAttemptKey();
-    pendingMemberOpKeyRef.current = { fingerprint, key };
+    pendingMemberOpKeysRef.current.set(fingerprint, key);
     return key;
   }
 
@@ -320,7 +323,7 @@ export function CashierPage({
   ): void {
     if (submittedProductIds.length > 0) {
       onDraftConsumed(submittedDraftId, submittedProductIds);
-      if (submittedDraftId === draftId) {
+      if (submittedDraftId === draftIdRef.current) {
         onLinesChange([]);
       }
     }
@@ -391,9 +394,8 @@ export function CashierPage({
     const submittedItems = memberCartItems();
     const submittedProductIds = submittedItems.map((i) => i.productId);
     const submittedMember = selectedMember;
-    const attemptKey = getStableMemberOpKey(
-      `alloc:${shift.id}:${submittedMember.id}:${periodKey}:${allocationAmountRp}:${cashReceivedRp}:${totalRp}:${JSON.stringify(submittedItems)}`,
-    );
+    const allocFingerprint = `alloc:${shift.id}:${submittedMember.id}:${periodKey}:${allocationAmountRp}:${cashReceivedRp}:${totalRp}:${JSON.stringify(submittedItems)}`;
+    const attemptKey = getStableMemberOpKey(allocFingerprint);
     checkoutLockRef.current = true;
     setMemberActionBusy(true);
     try {
@@ -407,7 +409,7 @@ export function CashierPage({
         cashReceivedRp,
         approvedTotalRp: totalRp,
       });
-      pendingMemberOpKeyRef.current = null;
+      pendingMemberOpKeysRef.current.delete(allocFingerprint);
       if (!candidateMountedRef.current) return;
       handleMemberCheckoutSuccess(
         `Transaksi alokasi ${result.saleNo} tersimpan. Alokasi bukan piutang; sisa tunai Rp${result.cashRemainderRp}.`,
@@ -518,9 +520,8 @@ export function CashierPage({
     const submittedItems = memberCartItems();
     const submittedProductIds = submittedItems.map((i) => i.productId);
     const submittedMember = selectedMember;
-    const attemptKey = getStableMemberOpKey(
-      `credit:${shift.id}:${submittedMember.id}:${periodKey}:${creditAmountRp}:${cashReceivedRp}:${totalRp}:${JSON.stringify(submittedItems)}`,
-    );
+    const creditFingerprint = `credit:${shift.id}:${submittedMember.id}:${periodKey}:${creditAmountRp}:${cashReceivedRp}:${totalRp}:${JSON.stringify(submittedItems)}`;
+    const attemptKey = getStableMemberOpKey(creditFingerprint);
     checkoutLockRef.current = true;
     setMemberActionBusy(true);
     try {
@@ -534,7 +535,7 @@ export function CashierPage({
         cashReceivedRp,
         approvedTotalRp: totalRp,
       });
-      pendingMemberOpKeyRef.current = null;
+      pendingMemberOpKeysRef.current.delete(creditFingerprint);
       if (!candidateMountedRef.current) return;
       handleMemberCheckoutSuccess(
         `Transaksi kredit ${result.saleNo} tersimpan. Porsi kredit Rp${result.creditChargedRp} menjadi piutang (bukan kas masuk).`,
@@ -605,9 +606,8 @@ export function CashierPage({
       return;
     }
     const submittedMember = selectedMember;
-    const repaymentKey = getStableMemberOpKey(
-      `repay:${shift.id}:${submittedMember.id}:${periodKey}:${amountRp}`,
-    );
+    const repayFingerprint = `repay:${shift.id}:${submittedMember.id}:${periodKey}:${amountRp}`;
+    const repaymentKey = getStableMemberOpKey(repayFingerprint);
     setMemberActionBusy(true);
     try {
       const result = await dataSource.repayReceivable({
@@ -618,7 +618,7 @@ export function CashierPage({
         paymentChannel: "CASH",
         shiftId: shift.id,
       });
-      pendingMemberOpKeyRef.current = null;
+      pendingMemberOpKeysRef.current.delete(repayFingerprint);
       if (!candidateMountedRef.current || selectedMemberIdRef.current !== submittedMember.id) return;
       memberFinanceSeqRef.current += 1;
       setMemberFundingProof({

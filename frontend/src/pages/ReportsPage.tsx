@@ -141,13 +141,14 @@ export function ReportsPage({
       );
       if (seq !== memberBillingSeqRef.current) return;
       setMemberBillingRows(rows);
+      const targetGen = operatingTargetGenRef.current;
       const targetId = operatingMemberId.trim();
       const targetPeriod = operatingPeriod.trim();
       if (targetId !== "" && targetPeriod !== "") {
         const targetRow = rows.find(
           (row) => row.memberId === Number(targetId) && row.periodKey === targetPeriod,
         );
-        if (targetRow) {
+        if (targetRow && targetGen === operatingTargetGenRef.current) {
           setOperatingOutstandingRp(targetRow.outstandingRp);
           setOperatingMemberLabel(`${targetRow.memberCode} — ${targetRow.fullName}`);
         }
@@ -182,14 +183,15 @@ export function ReportsPage({
   }
 
   const operatingTargetGenRef = useRef(0);
-  const pendingReportOpKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
+  const pendingReportOpKeysRef = useRef<Map<string, string>>(new Map());
 
   function getStableReportOpKey(prefix: string, fingerprint: string): string {
-    if (pendingReportOpKeyRef.current?.fingerprint === fingerprint) {
-      return pendingReportOpKeyRef.current.key;
+    const existing = pendingReportOpKeysRef.current.get(fingerprint);
+    if (existing) {
+      return existing;
     }
     const key = createReportKey(prefix);
-    pendingReportOpKeyRef.current = { fingerprint, key };
+    pendingReportOpKeysRef.current.set(fingerprint, key);
     return key;
   }
 
@@ -274,7 +276,7 @@ export function ReportsPage({
         fundingSource: topUpFundingSource.trim(),
         approvalRef: topUpApprovalRef.trim(),
       });
-      pendingReportOpKeyRef.current = null;
+      pendingReportOpKeysRef.current.delete(fingerprint);
       if (targetGen === operatingTargetGenRef.current) {
         setTopUpAmount("");
         setCandidateActionMessage(
@@ -389,7 +391,7 @@ export function ReportsPage({
         paymentChannel: "BANK_PROOF_MANUAL",
         evidenceRef: bankRepaymentEvidenceRef.trim(),
       });
-      pendingReportOpKeyRef.current = null;
+      pendingReportOpKeysRef.current.delete(fingerprint);
       if (targetGen === operatingTargetGenRef.current) {
         const row = memberBillingRows.find(
           (item) => item.memberId === target.memberId && item.periodKey === target.periodKey,
@@ -467,7 +469,7 @@ export function ReportsPage({
         documentRef,
         settlementProofConfirmed: true,
       });
-      pendingReportOpKeyRef.current = null;
+      pendingReportOpKeysRef.current.delete(fingerprint);
       if (targetGen === operatingTargetGenRef.current) {
         const row = memberBillingRows.find(
           (item) => item.memberId === target.memberId && item.periodKey === target.periodKey,
@@ -792,7 +794,13 @@ export function ReportsPage({
           formatTime(s.committedAtMs),
           `#${s.shiftId}`,
           s.cashierUsername ?? "Kasir tidak diketahui",
-          s.method === "CASH" ? "Tunai" : "QRIS manual",
+          s.method === "CASH"
+            ? "Tunai"
+            : s.method === "ALLOCATION"
+              ? "Alokasi member"
+              : s.method === "CREDIT"
+                ? "Kredit member"
+                : "QRIS manual",
           s.amountRp,
         ]);
         const suffix = `${manualStart}_sd_${manualEnd}`;
