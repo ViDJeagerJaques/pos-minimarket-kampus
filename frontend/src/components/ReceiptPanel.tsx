@@ -205,7 +205,7 @@ export function ReceiptPanel({ dataSource, saleId, onSessionExpired, autoLoad = 
     <section className="receipt-panel" aria-label="Struk transaksi tersimpan">
       <p className="muted" style={{ fontSize: "12.5px", margin: "0 0 10px" }}>
         Struk virtual DEMO dari transaksi tersimpan. Printer thermal fisik belum diuji (VAL-04 / V2-WP-045); ini
-        bukan bukti pembayaran. Struk ini hanya memuat porsi tunai/QRIS; alokasi bulanan dan piutang member dibuktikan terpisah.
+        bukan bukti pembayaran. Struk ini menampilkan metode pembayaran transaksi tersimpan; bukti pendanaan alokasi bulanan dan piutang member dibuktikan terpisah.
       </p>
       {memberFundingProof && <MemberFundingProofNotice proof={memberFundingProof} />}
       {collapsiblePreview && <Button variant="secondary" aria-expanded={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>{previewOpen ? "Tutup pratinjau struk" : "Lihat pratinjau struk"}</Button>}

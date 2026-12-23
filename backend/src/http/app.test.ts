@@ -2076,10 +2076,65 @@ test("HTTP V2-WP-034 CodeRabbit: RBAC pelunasan per channel, persetujuan harga, 
     assert.equal(syncResult.enabled, true);
     assert.equal(syncedSales.length, 0);
 
-    // Tutup shift preview: expectedCashRp = 50.000 (modal) + 2.000 (pelunasan tunai) = 52.000
+    // Top-up tambahan 3.000 untuk uji penjualan alokasi sebagian (total 5.000, alokasi 3.000, sisa tunai 2.000):
+    // detail laporan harian memakai s.total_rp (5.000), cash.totalRp terpisah (2.000),
+    // dan SheetsSync hanya menerima sisa tunai 2.000.
+    assert.equal(
+      (
+        await call(base, `/members/${memberId}/allocation/top-up`, {
+          method: "POST",
+          token: adminToken,
+          payload: JSON.stringify({
+            topUpKey: "wp34-topup-2",
+            periodKey: "2026-12",
+            amountRp: 3000,
+            fundingSource: "SUBSIDI",
+            approvalRef: "APP-34-2",
+          }),
+        })
+      ).status,
+      201,
+    );
+    const partialRes = await call(base, `/members/${memberId}/allocation-checkouts`, {
+      method: "POST",
+      token: cashierToken,
+      payload: JSON.stringify({
+        attemptKey: "wp34-alc-partial",
+        shiftId,
+        periodKey: "2026-12",
+        items: [{ productId: 1, quantity: 2 }],
+        allocationAmountRp: 3000,
+        cashReceivedRp: 2000,
+        approvedTotalRp: 5000,
+      }),
+    });
+    assert.equal(partialRes.status, 201);
+    const partialSaleId = (partialRes.json as { data: { saleId: number } }).data.saleId;
+    await sheetsSync.syncNow();
+    assert.equal(syncedSales.length, 1);
+    assert.equal(syncedSales[0]?.totalRp, 2000);
+
+    const dailyAfterPartialRes = await call(
+      base,
+      `/reports/daily?start=0&end=${FIXED_NOW + 1000}`,
+      { token: adminToken },
+    );
+    assert.equal(dailyAfterPartialRes.status, 200);
+    const dailyAfterPartial = (dailyAfterPartialRes.json as {
+      data: {
+        totalRp: number;
+        cash: { totalRp: number };
+        sales: Array<{ saleId: number; method: string; amountRp: number }>;
+      };
+    }).data;
+    assert.equal(dailyAfterPartial.totalRp, 12_500);
+    assert.equal(dailyAfterPartial.cash.totalRp, 2_000);
+    assert.equal(dailyAfterPartial.sales.find((s) => s.saleId === partialSaleId)?.amountRp, 5_000);
+
+    // Tutup shift preview: expectedCashRp = 50.000 (modal) + 2.000 (pelunasan tunai) + 2.000 (sisa tunai alokasi sebagian) = 54.000
     const previewRes = await call(base, `/shifts/${shiftId}/close/preview`, { token: cashierToken });
     assert.equal(previewRes.status, 200);
-    assert.equal((previewRes.json as { data: { expectedCashRp: number } }).data.expectedCashRp, 52_000);
+    assert.equal((previewRes.json as { data: { expectedCashRp: number } }).data.expectedCashRp, 54_000);
   } finally {
     await running?.close();
     db?.close();

@@ -97,6 +97,11 @@ export function ReportsPage({
   const [memberBillingFilterPeriod, setMemberBillingFilterPeriod] = useState("");
   const [memberBillingOnlyOutstanding, setMemberBillingOnlyOutstanding] = useState(false);
   const memberBillingSeqRef = useRef(0);
+  const appliedBillingFilterRef = useRef<{
+    memberId?: number;
+    periodKey?: string;
+    onlyOutstanding?: boolean;
+  }>({ onlyOutstanding: false });
   const [operatingMemberId, setOperatingMemberId] = useState("");
   const [operatingPeriod, setOperatingPeriod] = useState("");
   const [operatingOutstandingRp, setOperatingOutstandingRp] = useState<number | null>(null);
@@ -125,30 +130,21 @@ export function ReportsPage({
   }): Promise<void> {
     if (!dataSource.getMemberBillingSummary) return;
     const seq = ++memberBillingSeqRef.current;
+    const targetGen = operatingTargetGenRef.current;
+    const targetId = operatingMemberId.trim();
+    const targetPeriod = operatingPeriod.trim();
+    const effectiveFilter = filter ?? appliedBillingFilterRef.current;
     setMemberBillingLoading(true);
     setMemberBillingError(null);
     try {
-      const rows = await dataSource.getMemberBillingSummary(
-        filter ?? {
-          memberId:
-            memberBillingFilterId.trim() === "" ? undefined : Number(memberBillingFilterId.trim()),
-          periodKey:
-            memberBillingFilterPeriod.trim() === ""
-              ? undefined
-              : memberBillingFilterPeriod.trim(),
-          onlyOutstanding: memberBillingOnlyOutstanding,
-        },
-      );
+      const rows = await dataSource.getMemberBillingSummary(effectiveFilter);
       if (seq !== memberBillingSeqRef.current) return;
       setMemberBillingRows(rows);
-      const targetGen = operatingTargetGenRef.current;
-      const targetId = operatingMemberId.trim();
-      const targetPeriod = operatingPeriod.trim();
-      if (targetId !== "" && targetPeriod !== "") {
+      if (targetGen === operatingTargetGenRef.current && targetId !== "" && targetPeriod !== "") {
         const targetRow = rows.find(
           (row) => row.memberId === Number(targetId) && row.periodKey === targetPeriod,
         );
-        if (targetRow && targetGen === operatingTargetGenRef.current) {
+        if (targetRow) {
           setOperatingOutstandingRp(targetRow.outstandingRp);
           setOperatingMemberLabel(`${targetRow.memberCode} — ${targetRow.fullName}`);
         }
@@ -179,7 +175,13 @@ export function ReportsPage({
       return;
     }
     setMemberBillingMessage(null);
-    await loadMemberBilling();
+    const nextFilter = {
+      memberId: rawId === "" ? undefined : Number(rawId),
+      periodKey: rawPeriod === "" ? undefined : rawPeriod,
+      onlyOutstanding: memberBillingOnlyOutstanding,
+    };
+    appliedBillingFilterRef.current = nextFilter;
+    await loadMemberBilling(nextFilter);
   }
 
   const operatingTargetGenRef = useRef(0);
@@ -205,6 +207,7 @@ export function ReportsPage({
     setCandidateFundingProof(null);
     setCandidateActionError(null);
     setCandidateActionMessage(null);
+    setSalaryProofConfirmed(false);
   }
 
   function validateOperatingTarget(): { memberId: number; periodKey: string } | null {
@@ -279,13 +282,40 @@ export function ReportsPage({
       pendingReportOpKeysRef.current.delete(fingerprint);
       if (targetGen === operatingTargetGenRef.current) {
         setTopUpAmount("");
+        setAllocationBalance((previous) =>
+          previous &&
+          previous.memberId === target.memberId &&
+          previous.periodKey === target.periodKey
+            ? {
+                ...previous,
+                topUpTotalRp: previous.topUpTotalRp + (result.duplicate ? 0 : result.deltaRp),
+                balanceRp: result.balanceAfterRp,
+              }
+            : {
+                memberId: target.memberId,
+                periodKey: target.periodKey,
+                topUpTotalRp: result.deltaRp,
+                debitTotalRp: 0,
+                adjustmentTotalRp: 0,
+                balanceRp: result.balanceAfterRp,
+                receivableCreated: false,
+              },
+        );
         setCandidateActionMessage(
           `Top-up alokasi Rp${result.deltaRp.toLocaleString("id-ID")} tersimpan. Saldo alokasi Rp${result.balanceAfterRp.toLocaleString("id-ID")} — bukan piutang.`,
         );
         if (dataSource.getAllocationBalance) {
-          const freshBalance = await dataSource.getAllocationBalance(target.memberId, target.periodKey);
-          if (targetGen === operatingTargetGenRef.current) {
-            setAllocationBalance(freshBalance);
+          try {
+            const freshBalance = await dataSource.getAllocationBalance(target.memberId, target.periodKey);
+            if (targetGen === operatingTargetGenRef.current) {
+              setAllocationBalance(freshBalance);
+            }
+          } catch (refreshError) {
+            if (refreshError instanceof ApiError && refreshError.isSessionExpired) {
+              onSessionExpired();
+              return;
+            }
+            // Top-up sudah commit; jangan laporkan gagal commit jika refresh saldo gagal.
           }
         }
       }
@@ -1633,6 +1663,7 @@ export function ReportsPage({
                     setOperatingMemberLabel("");
                     setAllocationBalance(null);
                     setCandidateFundingProof(null);
+                    setSalaryProofConfirmed(false);
                   }}
                 />
               </div>
@@ -1650,6 +1681,7 @@ export function ReportsPage({
                     setOperatingMemberLabel("");
                     setAllocationBalance(null);
                     setCandidateFundingProof(null);
+                    setSalaryProofConfirmed(false);
                   }}
                   placeholder="Mis. 2026-12"
                 />

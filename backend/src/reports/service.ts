@@ -337,7 +337,7 @@ export function createReportService(db: DatabaseSync): ReportService {
                         ELSE NULL
                       END
                     ) AS method_code,
-                    COALESCE(p.amount_rp, s.total_rp) AS amount_rp
+                    s.total_rp AS amount_rp
              ${from}
              ORDER BY s.committed_at_ms DESC, s.id DESC
              LIMIT 101`,

@@ -1252,7 +1252,7 @@ export interface CommitAllocationCheckoutInput {
   items: Array<{ productId: number; quantity: number }>;
   allocationAmountRp: number;
   cashReceivedRp?: number;
-  approvedTotalRp?: number;
+  approvedTotalRp: number;
   approvedUnitPrices?: Array<{ productId: number; unitPriceRp: number }>;
 }
 
@@ -1307,7 +1307,7 @@ export interface CommitCreditCheckoutInput {
   items: Array<{ productId: number; quantity: number }>;
   creditAmountRp: number;
   cashReceivedRp?: number;
-  approvedTotalRp?: number;
+  approvedTotalRp: number;
   approvedUnitPrices?: Array<{ productId: number; unitPriceRp: number }>;
 }
 
