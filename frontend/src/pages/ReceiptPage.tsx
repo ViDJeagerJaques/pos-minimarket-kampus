@@ -265,7 +265,13 @@ export function ReceiptPage({ dataSource, onSessionExpired }: ReceiptPageProps) 
                       </td>
                       <td>
                         <span className={sale.method === "CASH" ? "cashier-chip cashier-chip--success" : "cashier-chip cashier-chip--neutral"}>
-                          {sale.method === "CASH" ? "Tunai" : "QRIS manual"}
+                          {sale.method === "CASH"
+                            ? "Tunai"
+                            : sale.method === "ALLOCATION"
+                              ? "Alokasi member"
+                              : sale.method === "CREDIT"
+                                ? "Kredit member"
+                                : "QRIS manual"}
                         </span>
                       </td>
                     </tr>

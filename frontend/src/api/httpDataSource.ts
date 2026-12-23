@@ -13,11 +13,20 @@
 import { ApiError, type ApiErrorCode } from "./errors";
 import type {
   AccountSummary,
+  AllocationBalanceDto,
+  AllocationEntryDto,
   ApplyOpnameResultDto,
   ApplyOpnameSessionInput,
   BatchRecordDto,
+  BillingStatementDto,
   BootstrapAdminInput,
   CancelOpnameSessionInput,
+  CommitAllocationCheckoutInput,
+  CommitAllocationCheckoutResultDto,
+  CommitCreditCheckoutInput,
+  CommitCreditCheckoutResultDto,
+  ConfigureCreditPolicyInput,
+  CreditPolicyDto,
   EdcManualValidationInput,
   EdcManualValidationResult,
   ExpiringBatchDto,
@@ -60,10 +69,17 @@ import type {
   LoginResult,
   LookupMembersQuery,
   MarkupMarginSimulationResult,
+  MemberBillingSummaryFilter,
+  MemberBillingSummaryRow,
   MemberGroupCode,
   MemberPublicSummary,
+  MemberTransactionHistoryDto,
   PaymentReport,
   PosDataSource,
+  ReceivableEntryResultDto,
+  RepayReceivableInput,
+  SettleSalaryDeductionInput,
+  TopUpAllocationInput,
   PrepareCheckoutInput,
   PrepareCheckoutResult,
   PendingQrisVerification,
@@ -206,6 +222,13 @@ function isNonNegativeInt(value: unknown): value is number {
 
 function asCheckoutMethod(value: unknown): CheckoutPaymentMethod {
   if (value !== "CASH" && value !== "QRIS_MANUAL") {
+    throw invalidResponse("Metode pembayaran dari backend tidak dikenal.");
+  }
+  return value;
+}
+
+function asSaleDisplayMethod(value: unknown): import("./types").SaleDisplayMethod {
+  if (value !== "CASH" && value !== "QRIS_MANUAL" && value !== "ALLOCATION" && value !== "CREDIT") {
     throw invalidResponse("Metode pembayaran dari backend tidak dikenal.");
   }
   return value;
@@ -593,7 +616,7 @@ function toReceipt(value: unknown): Receipt {
     totalRp: value.totalRp,
     items,
     payment: {
-      method: asCheckoutMethod(payment.method),
+      method: asSaleDisplayMethod(payment.method),
       amountRp: payment.amountRp,
       cashReceivedRp: payment.cashReceivedRp as number | null,
       changeRp: payment.changeRp as number | null,
@@ -719,7 +742,7 @@ function toDailyReport(value: unknown): DailyReport {
       !isNonNegativeInt(raw.committedAtMs) ||
       !isPositiveInt(raw.shiftId) ||
       (raw.cashierUsername !== null && typeof raw.cashierUsername !== "string") ||
-      (raw.method !== "CASH" && raw.method !== "QRIS_MANUAL") ||
+      (raw.method !== "CASH" && raw.method !== "QRIS_MANUAL" && raw.method !== "ALLOCATION" && raw.method !== "CREDIT") ||
       !isNonNegativeInt(raw.amountRp)
     ) {
       throw invalidResponse("Baris penjualan pada laporan tidak valid.");
@@ -896,6 +919,15 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     options.candidateMemberEnabled === true ||
     (options.candidateMemberEnabled === undefined &&
       (import.meta as { env?: Record<string, unknown> }).env?.VITE_CANDIDATE_MEMBER_ENABLED === "true");
+  function assertCandidateMemberEnabled(): void {
+    if (!candidateMemberEnabled) {
+      throw new ApiError(
+        403,
+        "FORBIDDEN",
+        "Fitur kandidat member V2-WP-034 nonaktif (fail-closed) sampai diaktifkan secara eksplisit.",
+      );
+    }
+  }
   /** Token mentah hanya di memori. Jangan pindahkan ke localStorage (AUTHORIZATION §2). */
   let token: string | null = null;
   /** Monotonic counter untuk mengabaikan respons dari sesi/upaya login yang sudah usang. */
@@ -1387,8 +1419,10 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     const rows = await request("GET", qs ? `/sales/recent?${qs}` : "/sales/recent", undefined, requireToken());
     if (!Array.isArray(rows)) throw new ApiError(500, "INVALID_RESPONSE", "Daftar transaksi tidak valid.");
     return rows.map(raw => {
-      if (!isRecord(raw) || !isPositiveInt(raw.saleId) || typeof raw.saleNo !== "string" || !isNonNegativeInt(raw.committedAtMs) || !isNonNegativeInt(raw.totalRp) || (raw.method !== "CASH" && raw.method !== "QRIS_MANUAL")) throw new ApiError(500, "INVALID_RESPONSE", "Transaksi tidak valid.");
-      return { saleId: raw.saleId, saleNo: raw.saleNo, committedAtMs: raw.committedAtMs, totalRp: raw.totalRp, method: raw.method };
+      if (!isRecord(raw) || !isPositiveInt(raw.saleId) || typeof raw.saleNo !== "string" || !isNonNegativeInt(raw.committedAtMs) || !isNonNegativeInt(raw.totalRp)) {
+        throw new ApiError(500, "INVALID_RESPONSE", "Transaksi tidak valid.");
+      }
+      return { saleId: raw.saleId, saleNo: raw.saleNo, committedAtMs: raw.committedAtMs, totalRp: raw.totalRp, method: asSaleDisplayMethod(raw.method) };
     });
   }
 
@@ -1988,6 +2022,152 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
       }
       return data;
     },
+    async getAllocationBalance(memberId: number, periodKey: string): Promise<AllocationBalanceDto> {
+      assertCandidateMemberEnabled();
+      const data = await request(
+        "GET",
+        `/members/${memberId}/allocation-balance?periodKey=${encodeURIComponent(periodKey)}`,
+        undefined,
+        requireToken(),
+      );
+      if (!isAllocationBalanceDto(data)) {
+        throw invalidResponse("Respons saldo alokasi member tidak valid.");
+      }
+      return data;
+    },
+    async topUpAllocation(input: TopUpAllocationInput): Promise<AllocationEntryDto> {
+      assertCandidateMemberEnabled();
+      const { memberId, ...payload } = input;
+      const data = await request(
+        "POST",
+        `/members/${memberId}/allocation/top-up`,
+        payload,
+        requireToken(),
+      );
+      if (!isAllocationEntryDto(data)) {
+        throw invalidResponse("Respons penambahan alokasi member tidak valid.");
+      }
+      return data;
+    },
+    async commitAllocationCheckout(
+      input: CommitAllocationCheckoutInput,
+    ): Promise<CommitAllocationCheckoutResultDto> {
+      assertCandidateMemberEnabled();
+      const { memberId, ...payload } = input;
+      const data = await request(
+        "POST",
+        `/members/${memberId}/allocation-checkouts`,
+        payload,
+        requireToken(),
+      );
+      if (!isCommitAllocationCheckoutResultDto(data)) {
+        throw invalidResponse("Respons checkout alokasi member tidak valid.");
+      }
+      return data;
+    },
+    async configureCreditPolicy(input: ConfigureCreditPolicyInput): Promise<CreditPolicyDto> {
+      assertCandidateMemberEnabled();
+      const { memberId, ...payload } = input;
+      const data = await request(
+        "POST",
+        `/members/${memberId}/credit-policy`,
+        payload,
+        requireToken(),
+      );
+      if (!isCreditPolicyDto(data)) {
+        throw invalidResponse("Respons kebijakan kredit member tidak valid.");
+      }
+      return data;
+    },
+    async commitCreditCheckout(
+      input: CommitCreditCheckoutInput,
+    ): Promise<CommitCreditCheckoutResultDto> {
+      assertCandidateMemberEnabled();
+      const { memberId, ...payload } = input;
+      const data = await request(
+        "POST",
+        `/members/${memberId}/credit-checkouts`,
+        payload,
+        requireToken(),
+      );
+      if (!isCommitCreditCheckoutResultDto(data)) {
+        throw invalidResponse("Respons checkout kredit member tidak valid.");
+      }
+      return data;
+    },
+    async repayReceivable(input: RepayReceivableInput): Promise<ReceivableEntryResultDto> {
+      assertCandidateMemberEnabled();
+      const { memberId, ...payload } = input;
+      const data = await request(
+        "POST",
+        `/members/${memberId}/receivable-repayments`,
+        payload,
+        requireToken(),
+      );
+      if (!isReceivableEntryResultDto(data)) {
+        throw invalidResponse("Respons pelunasan piutang member tidak valid.");
+      }
+      return data;
+    },
+    async settleSalaryDeduction(
+      input: SettleSalaryDeductionInput,
+    ): Promise<ReceivableEntryResultDto> {
+      assertCandidateMemberEnabled();
+      const { memberId, ...payload } = input;
+      const data = await request(
+        "POST",
+        `/members/${memberId}/salary-deduction-settlements`,
+        payload,
+        requireToken(),
+      );
+      if (!isReceivableEntryResultDto(data)) {
+        throw invalidResponse("Respons pelunasan potongan gaji member tidak valid.");
+      }
+      return data;
+    },
+    async getBillingStatement(memberId: number, periodKey: string): Promise<BillingStatementDto> {
+      assertCandidateMemberEnabled();
+      const data = await request(
+        "GET",
+        `/members/${memberId}/billing-statement?periodKey=${encodeURIComponent(periodKey)}`,
+        undefined,
+        requireToken(),
+      );
+      if (!isBillingStatementDto(data)) {
+        throw invalidResponse("Respons rekap tagihan member tidak valid.");
+      }
+      return data;
+    },
+    async getMemberTransactionHistory(memberId: number): Promise<MemberTransactionHistoryDto> {
+      assertCandidateMemberEnabled();
+      const data = await request(
+        "GET",
+        `/members/${memberId}/transaction-history`,
+        undefined,
+        requireToken(),
+      );
+      if (!isMemberTransactionHistoryDto(data)) {
+        throw invalidResponse("Respons riwayat transaksi member tidak valid.");
+      }
+      return data;
+    },
+    async getMemberBillingSummary(
+      filter: MemberBillingSummaryFilter = {},
+    ): Promise<MemberBillingSummaryRow[]> {
+      assertCandidateMemberEnabled();
+      const params = new URLSearchParams();
+      if (filter.memberId !== undefined) params.set("memberId", String(filter.memberId));
+      if (filter.periodKey !== undefined && filter.periodKey.trim().length > 0) {
+        params.set("periodKey", filter.periodKey.trim());
+      }
+      if (filter.onlyOutstanding === true) params.set("onlyOutstanding", "true");
+      const suffix = params.toString().length > 0 ? `?${params.toString()}` : "";
+      const data = await request("GET", `/reports/member-billing${suffix}`, undefined, requireToken());
+      if (!Array.isArray(data) || !data.every(isMemberBillingSummaryRow)) {
+        throw invalidResponse("Respons rekap tagihan member tidak valid.");
+      }
+      return data;
+    },
   };
 }
 
@@ -2013,5 +2193,217 @@ function isMemberPublicSummary(value: unknown): value is MemberPublicSummary {
     Number.isSafeInteger(value.createdAtMs) &&
     typeof value.updatedAtMs === "number" &&
     Number.isSafeInteger(value.updatedAtMs)
+  );
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function isNullablePositiveInt(value: unknown): value is number | null {
+  return value === null || isPositiveInt(value);
+}
+
+function isNullableNonNegativeInt(value: unknown): value is number | null {
+  return value === null || isNonNegativeInt(value);
+}
+
+function isAllocationBalanceDto(value: unknown): value is AllocationBalanceDto {
+  return (
+    isRecord(value) &&
+    isPositiveInt(value.memberId) &&
+    typeof value.periodKey === "string" &&
+    isNonNegativeInt(value.topUpTotalRp) &&
+    isNonNegativeInt(value.debitTotalRp) &&
+    isNonNegativeInt(value.adjustmentTotalRp) &&
+    typeof value.balanceRp === "number" &&
+    Number.isSafeInteger(value.balanceRp) &&
+    value.receivableCreated === false
+  );
+}
+
+function isAllocationEntryDto(value: unknown): value is AllocationEntryDto {
+  return (
+    isRecord(value) &&
+    isPositiveInt(value.id) &&
+    typeof value.entryKey === "string" &&
+    isPositiveInt(value.memberId) &&
+    typeof value.periodKey === "string" &&
+    (value.kind === "TOP_UP" || value.kind === "CHECKOUT_DEBIT" || value.kind === "ADJUSTMENT") &&
+    typeof value.deltaRp === "number" &&
+    Number.isSafeInteger(value.deltaRp) &&
+    isNullableString(value.fundingSource) &&
+    isNullableString(value.approvalRef) &&
+    isNullablePositiveInt(value.saleId) &&
+    isNullableString(value.attemptKey) &&
+    isPositiveInt(value.actorId) &&
+    isNonNegativeInt(value.createdAtMs) &&
+    typeof value.balanceAfterRp === "number" &&
+    Number.isSafeInteger(value.balanceAfterRp) &&
+    typeof value.duplicate === "boolean"
+  );
+}
+
+function isCommitAllocationCheckoutResultDto(
+  value: unknown,
+): value is CommitAllocationCheckoutResultDto {
+  return (
+    isRecord(value) &&
+    isPositiveInt(value.saleId) &&
+    typeof value.saleNo === "string" &&
+    typeof value.attemptKey === "string" &&
+    typeof value.requestHash === "string" &&
+    value.status === "COMMITTED" &&
+    isNonNegativeInt(value.totalRp) &&
+    isNonNegativeInt(value.committedAtMs) &&
+    isPositiveInt(value.memberId) &&
+    typeof value.periodKey === "string" &&
+    isNonNegativeInt(value.allocationDebitedRp) &&
+    typeof value.allocationBalanceAfterRp === "number" &&
+    Number.isSafeInteger(value.allocationBalanceAfterRp) &&
+    isNonNegativeInt(value.cashRemainderRp) &&
+    isNonNegativeInt(value.cashReceivedRp) &&
+    isNonNegativeInt(value.changeRp) &&
+    value.receivableCreated === false &&
+    typeof value.duplicate === "boolean"
+  );
+}
+
+function isCreditPolicyDto(value: unknown): value is CreditPolicyDto {
+  return (
+    isRecord(value) &&
+    isPositiveInt(value.memberId) &&
+    isNonNegativeInt(value.creditLimitRp) &&
+    isNullablePositiveInt(value.dueDays) &&
+    typeof value.active === "boolean" &&
+    isPositiveInt(value.updatedBy) &&
+    isNonNegativeInt(value.updatedAtMs)
+  );
+}
+
+function isCommitCreditCheckoutResultDto(
+  value: unknown,
+): value is CommitCreditCheckoutResultDto {
+  return (
+    isRecord(value) &&
+    isPositiveInt(value.saleId) &&
+    typeof value.saleNo === "string" &&
+    typeof value.attemptKey === "string" &&
+    typeof value.requestHash === "string" &&
+    value.status === "COMMITTED" &&
+    isNonNegativeInt(value.totalRp) &&
+    isNonNegativeInt(value.committedAtMs) &&
+    isPositiveInt(value.memberId) &&
+    typeof value.periodKey === "string" &&
+    isNonNegativeInt(value.creditChargedRp) &&
+    typeof value.receivableBalanceAfterRp === "number" &&
+    Number.isSafeInteger(value.receivableBalanceAfterRp) &&
+    value.receivableBalanceAfterRp >= 0 &&
+    isNullableNonNegativeInt(value.dueAtMs) &&
+    isNonNegativeInt(value.cashRemainderRp) &&
+    isNonNegativeInt(value.cashReceivedRp) &&
+    isNonNegativeInt(value.changeRp) &&
+    value.cashInflowFromCreditRp === 0 &&
+    typeof value.duplicate === "boolean"
+  );
+}
+
+function isReceivableEntryResultDto(value: unknown): value is ReceivableEntryResultDto {
+  return (
+    isRecord(value) &&
+    isPositiveInt(value.id) &&
+    typeof value.entryKey === "string" &&
+    isPositiveInt(value.memberId) &&
+    typeof value.periodKey === "string" &&
+    (value.kind === "CREDIT_SALE" ||
+      value.kind === "REPAYMENT" ||
+      value.kind === "SALARY_DEDUCTION_SETTLEMENT") &&
+    typeof value.deltaRp === "number" &&
+    Number.isSafeInteger(value.deltaRp) &&
+    (value.paymentChannel === null ||
+      value.paymentChannel === "CASH" ||
+      value.paymentChannel === "SALARY_DEDUCTION" ||
+      value.paymentChannel === "BANK_PROOF_MANUAL") &&
+    isNullableString(value.evidenceRef) &&
+    isNullablePositiveInt(value.cashMovementId) &&
+    typeof value.receivableBalanceAfterRp === "number" &&
+    Number.isSafeInteger(value.receivableBalanceAfterRp) &&
+    isPositiveInt(value.actorId) &&
+    isNonNegativeInt(value.createdAtMs) &&
+    typeof value.duplicate === "boolean"
+  );
+}
+
+function isBillingStatementDto(value: unknown): value is BillingStatementDto {
+  return (
+    isRecord(value) &&
+    isPositiveInt(value.memberId) &&
+    typeof value.periodKey === "string" &&
+    isNonNegativeInt(value.creditTotalRp) &&
+    isNonNegativeInt(value.repaymentTotalRp) &&
+    isNonNegativeInt(value.salaryDeductionTotalRp) &&
+    isNonNegativeInt(value.cashRepaidRp) &&
+    isNonNegativeInt(value.outstandingRp)
+  );
+}
+
+function isMemberTransactionHistoryDto(value: unknown): value is MemberTransactionHistoryDto {
+  if (!isRecord(value) || !isPositiveInt(value.memberId)) return false;
+  if (!Array.isArray(value.sales) || !Array.isArray(value.allocations) || !Array.isArray(value.receivables)) {
+    return false;
+  }
+  const salesOk = value.sales.every(
+    (row) =>
+      isRecord(row) &&
+      isPositiveInt(row.saleId) &&
+      typeof row.saleNo === "string" &&
+      typeof row.attemptKey === "string" &&
+      isNonNegativeInt(row.totalRp) &&
+      isNonNegativeInt(row.committedAtMs) &&
+      (row.fundingType === "ALLOCATION" || row.fundingType === "CREDIT"),
+  );
+  const allocationsOk = value.allocations.every(
+    (row) =>
+      isRecord(row) &&
+      isPositiveInt(row.id) &&
+      typeof row.periodKey === "string" &&
+      (row.kind === "TOP_UP" || row.kind === "CHECKOUT_DEBIT" || row.kind === "ADJUSTMENT") &&
+      typeof row.deltaRp === "number" &&
+      Number.isSafeInteger(row.deltaRp) &&
+      isNonNegativeInt(row.createdAtMs),
+  );
+  const receivablesOk = value.receivables.every(
+    (row) =>
+      isRecord(row) &&
+      isPositiveInt(row.id) &&
+      typeof row.periodKey === "string" &&
+      (row.kind === "CREDIT_SALE" ||
+        row.kind === "REPAYMENT" ||
+        row.kind === "SALARY_DEDUCTION_SETTLEMENT") &&
+      typeof row.deltaRp === "number" &&
+      Number.isSafeInteger(row.deltaRp) &&
+      (row.paymentChannel === null ||
+        row.paymentChannel === "CASH" ||
+        row.paymentChannel === "SALARY_DEDUCTION" ||
+        row.paymentChannel === "BANK_PROOF_MANUAL") &&
+      isNullablePositiveInt(row.cashMovementId) &&
+      isNonNegativeInt(row.createdAtMs),
+  );
+  return salesOk && allocationsOk && receivablesOk;
+}
+
+function isMemberBillingSummaryRow(value: unknown): value is MemberBillingSummaryRow {
+  return (
+    isRecord(value) &&
+    isPositiveInt(value.memberId) &&
+    typeof value.memberCode === "string" &&
+    typeof value.fullName === "string" &&
+    typeof value.memberGroup === "string" &&
+    typeof value.periodKey === "string" &&
+    isNonNegativeInt(value.creditTotalRp) &&
+    isNonNegativeInt(value.repaymentTotalRp) &&
+    isNonNegativeInt(value.salaryDeductionTotalRp) &&
+    isNonNegativeInt(value.cashRepaidRp) &&
+    isNonNegativeInt(value.outstandingRp)
   );
 }

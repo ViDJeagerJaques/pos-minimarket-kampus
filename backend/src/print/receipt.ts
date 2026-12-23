@@ -168,6 +168,18 @@ export function formatReceiptText(receipt: Receipt, identity?: StoreIdentity): s
     lines.push(`METODE: TUNAI`);
     lines.push(`Uang diterima: ${rupiah(receipt.payment.cashReceivedRp)}`);
     lines.push(`Kembalian    : ${rupiah(receipt.payment.changeRp)}`);
+  } else if (receipt.payment.method === "ALLOCATION") {
+    lines.push(`METODE: ALOKASI MEMBER (bukan tunai)`);
+    if (receipt.payment.evidenceRef !== null) {
+      lines.push(`Referensi    : ${receipt.payment.evidenceRef}`);
+    }
+    lines.push(`Alokasi member tidak masuk kas fisik.`);
+  } else if (receipt.payment.method === "CREDIT") {
+    lines.push(`METODE: KREDIT MEMBER / PIUTANG (bukan tunai)`);
+    if (receipt.payment.evidenceRef !== null) {
+      lines.push(`Referensi    : ${receipt.payment.evidenceRef}`);
+    }
+    lines.push(`Kredit menjadi piutang; tidak masuk kas fisik.`);
   } else {
     lines.push(`METODE: QRIS MANUAL (terverifikasi kasir)`);
     if (receipt.payment.evidenceRef !== null) {

@@ -8,9 +8,15 @@ import { createSessionStore } from "../auth/session.ts";
 import { createCatalogService } from "../catalog/service.ts";
 import { createSecurityLogger } from "../security/securityLog.ts";
 import { createShiftService } from "../shift/service.ts";
-import { createCheckoutCandidateService, createCheckoutService } from "../checkout/service.ts";
+import {
+  createAllocationCandidateService,
+  createCheckoutCandidateService,
+  createCheckoutService,
+  createCreditCandidateService,
+  createMemberCandidateService,
+} from "../checkout/service.ts";
 import { createPrintService } from "../print/service.ts";
-import { createReportService } from "../reports/service.ts";
+import { createReportService, queryMemberBillingSummary } from "../reports/service.ts";
 import { createExcelSync } from "../reports/excelSync.ts";
 import { createAdjustmentService, createInventoryCandidateService } from "../inventory/adjustments.ts";
 import { createReceivingService } from "../receiving/service.ts";
@@ -208,6 +214,24 @@ async function main(argv: string[]): Promise<number> {
       isOperational && process.env.POS_BIZ_25_APPROVED !== "1"
         ? undefined
         : createCheckoutCandidateService(db);
+    // Kandidat V2-WP-030/032/033 (V2-WP-034): tetap fail-closed pada profil operasional.
+    const memberCandidate =
+      isOperational && process.env.POS_BIZ_12_APPROVED !== "1"
+        ? undefined
+        : createMemberCandidateService(db);
+    const allocationCandidate =
+      isOperational && process.env.POS_BIZ_13_APPROVED !== "1"
+        ? undefined
+        : createAllocationCandidateService(db);
+    const creditCandidate =
+      isOperational && process.env.POS_BIZ_15_APPROVED !== "1"
+        ? undefined
+        : createCreditCandidateService(db);
+    const memberBillingSummary =
+      isOperational && process.env.POS_BIZ_15_APPROVED !== "1"
+        ? undefined
+        : (actor: Parameters<typeof queryMemberBillingSummary>[1], filter: Parameters<typeof queryMemberBillingSummary>[2]) =>
+            queryMemberBillingSummary(db, actor, filter);
     const running = await startHttpServer({
       backupDbPath: options.dbPath,
       auth,
@@ -217,6 +241,10 @@ async function main(argv: string[]): Promise<number> {
       shift,
       checkout,
       checkoutCandidate,
+      memberCandidate,
+      allocationCandidate,
+      creditCandidate,
+      memberBillingSummary,
       reports,
       excelSync: createExcelSync(reports, excelConfigPath, undefined, excelDbBinding),
       receiving,

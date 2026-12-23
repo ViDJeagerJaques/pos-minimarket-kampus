@@ -27,14 +27,16 @@ import { ShiftError } from "../shift/errors.ts";
 import { CheckoutError } from "../checkout/errors.ts";
 import type {
   CheckoutService,
+  createAllocationCandidateService,
   createCheckoutCandidateService,
+  createCreditCandidateService,
   createMemberCandidateService,
 } from "../checkout/service.ts";
 import { PrintError } from "../print/errors.ts";
 import type { PrintService } from "../print/service.ts";
 import type { createDemoConfigManager } from "../sync/sheetsDemoConfig.ts";
 import type { SheetsSyncService } from "../sync/sheetsSync.ts";
-import type { ReportService } from "../reports/service.ts";
+import type { MemberBillingSummaryRow, ReportService } from "../reports/service.ts";
 import type { createExcelSync } from "../reports/excelSync.ts";
 import { InventoryError } from "../inventory/errors.ts";
 import type { AdjustmentService, InventoryCandidateService } from "../inventory/adjustments.ts";
@@ -66,6 +68,15 @@ export type HttpAppOptions = {
   checkoutCandidate?: ReturnType<typeof createCheckoutCandidateService>;
   /** Service kandidat V2-WP-030 (master member & identifikasi); gate BIZ-12 fail-closed. */
   memberCandidate?: ReturnType<typeof createMemberCandidateService>;
+  /** Service kandidat V2-WP-032 (alokasi bulanan member); gate BIZ-13 fail-closed. */
+  allocationCandidate?: ReturnType<typeof createAllocationCandidateService>;
+  /** Service kandidat V2-WP-033 (kredit, piutang, pelunasan); gate BIZ-15 fail-closed. */
+  creditCandidate?: ReturnType<typeof createCreditCandidateService>;
+  /** Rekap tagihan member kandidat V2-WP-033 (query database); gate BIZ-15 fail-closed. */
+  memberBillingSummary?: (
+    actor: SessionUser,
+    filter: { memberId?: number; periodKey?: string; onlyOutstanding?: boolean },
+  ) => MemberBillingSummaryRow[];
   /** Laporan pembayaran: ADMIN semua, CASHIER transaksi sendiri. */
   reports?: ReportService;
   excelSync?: ReturnType<typeof createExcelSync>;
@@ -1455,6 +1466,244 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
         },
       },
     );
+  }
+  if (options.allocationCandidate) {
+    const allocation = options.allocationCandidate;
+    const assertBiz13HttpGate = () => {
+      const isOperational =
+        process.env.POS_DB_PROFILE === "operational" || process.env.NODE_ENV === "production";
+      if (isOperational && process.env.POS_BIZ_13_APPROVED !== "1") {
+        throw new ForbiddenError(
+          "Fitur alokasi bulanan kandidat (V2-WP-032) dinonaktifkan pada profil operasional sampai BIZ-12..16 disahkan tertulis.",
+        );
+      }
+    };
+    routes.push(
+      {
+        method: "GET",
+        pattern: /^\/members\/(?<id>\d+)\/allocation-balance$/,
+        roles: ["ADMIN", "CASHIER"],
+        handler: (ctx) => {
+          assertBiz13HttpGate();
+          return {
+            data: allocation.getAllocationBalance(ctx.actor as SessionUser, {
+              memberId: Number(ctx.params.id),
+              periodKey: ctx.searchParams.get("periodKey") ?? "",
+            }),
+          };
+        },
+      },
+      {
+        method: "POST",
+        pattern: /^\/members\/(?<id>\d+)\/allocation\/top-up$/,
+        roles: ["ADMIN"],
+        handler: (ctx) => {
+          assertBiz13HttpGate();
+          return {
+            status: 201,
+            data: allocation.topUpAllocation(ctx.actor as SessionUser, {
+              ...asObject(ctx.body),
+              memberId: Number(ctx.params.id),
+            } as Parameters<typeof allocation.topUpAllocation>[1]),
+          };
+        },
+      },
+      {
+        method: "POST",
+        pattern: /^\/members\/(?<id>\d+)\/allocation-checkouts$/,
+        roles: ["CASHIER"],
+        handler: (ctx) => {
+          assertBiz13HttpGate();
+          const result = allocation.commitAllocationCheckout(ctx.actor as SessionUser, {
+            ...asObject(ctx.body),
+            memberId: Number(ctx.params.id),
+          } as Parameters<typeof allocation.commitAllocationCheckout>[1]);
+          if (options.sheetsSync && result.cashRemainderRp > 0) {
+            try {
+              options.sheetsSync.notifySaleCommitted(
+                {
+                  saleId: result.saleId,
+                  saleNo: result.saleNo,
+                  attemptKey: result.attemptKey,
+                  requestHash: result.requestHash,
+                  status: "COMMITTED",
+                  totalRp: result.cashRemainderRp,
+                  committedAtMs: result.committedAtMs,
+                  payment: {
+                    method: "CASH",
+                    amountRp: result.cashRemainderRp,
+                    cashReceivedRp: result.cashReceivedRp,
+                    changeRp: result.changeRp,
+                    verifiedBy: null,
+                    verifiedAtMs: null,
+                    evidenceRef: null,
+                  },
+                },
+                (ctx.actor as SessionUser).username,
+              );
+            } catch {
+              // Kegagalan antrean sync tidak boleh menggagalkan checkout alokasi.
+            }
+          }
+          return { status: 201, data: result };
+        },
+      },
+    );
+  }
+  if (options.creditCandidate) {
+    const credit = options.creditCandidate;
+    const assertBiz15HttpGate = () => {
+      const isOperational =
+        process.env.POS_DB_PROFILE === "operational" || process.env.NODE_ENV === "production";
+      if (isOperational && process.env.POS_BIZ_15_APPROVED !== "1") {
+        throw new ForbiddenError(
+          "Fitur kredit & piutang kandidat (V2-WP-033) dinonaktifkan pada profil operasional sampai BIZ-12..16 disahkan tertulis.",
+        );
+      }
+    };
+    routes.push(
+      {
+        method: "POST",
+        pattern: /^\/members\/(?<id>\d+)\/credit-policy$/,
+        roles: ["ADMIN"],
+        handler: (ctx) => {
+          assertBiz15HttpGate();
+          return {
+            data: credit.configureCreditPolicy(ctx.actor as SessionUser, {
+              ...asObject(ctx.body),
+              memberId: Number(ctx.params.id),
+            } as Parameters<typeof credit.configureCreditPolicy>[1]),
+          };
+        },
+      },
+      {
+        method: "POST",
+        pattern: /^\/members\/(?<id>\d+)\/credit-checkouts$/,
+        roles: ["CASHIER"],
+        handler: (ctx) => {
+          assertBiz15HttpGate();
+          const result = credit.commitCreditCheckout(ctx.actor as SessionUser, {
+            ...asObject(ctx.body),
+            memberId: Number(ctx.params.id),
+          } as Parameters<typeof credit.commitCreditCheckout>[1]);
+          if (options.sheetsSync && result.cashRemainderRp > 0) {
+            try {
+              options.sheetsSync.notifySaleCommitted(
+                {
+                  saleId: result.saleId,
+                  saleNo: result.saleNo,
+                  attemptKey: result.attemptKey,
+                  requestHash: result.requestHash,
+                  status: "COMMITTED",
+                  totalRp: result.cashRemainderRp,
+                  committedAtMs: result.committedAtMs,
+                  payment: {
+                    method: "CASH",
+                    amountRp: result.cashRemainderRp,
+                    cashReceivedRp: result.cashReceivedRp,
+                    changeRp: result.changeRp,
+                    verifiedBy: null,
+                    verifiedAtMs: null,
+                    evidenceRef: null,
+                  },
+                },
+                (ctx.actor as SessionUser).username,
+              );
+            } catch {
+              // Kegagalan antrean sync tidak boleh menggagalkan checkout kredit.
+            }
+          }
+          return { status: 201, data: result };
+        },
+      },
+      {
+        method: "POST",
+        pattern: /^\/members\/(?<id>\d+)\/receivable-repayments$/,
+        roles: ["ADMIN", "CASHIER"],
+        handler: (ctx) => {
+          assertBiz15HttpGate();
+          return {
+            status: 201,
+            data: credit.repayReceivable(ctx.actor as SessionUser, {
+              ...asObject(ctx.body),
+              memberId: Number(ctx.params.id),
+            } as Parameters<typeof credit.repayReceivable>[1]),
+          };
+        },
+      },
+      {
+        method: "POST",
+        pattern: /^\/members\/(?<id>\d+)\/salary-deduction-settlements$/,
+        roles: ["ADMIN"],
+        handler: (ctx) => {
+          assertBiz15HttpGate();
+          return {
+            status: 201,
+            data: credit.settleSalaryDeduction(ctx.actor as SessionUser, {
+              ...asObject(ctx.body),
+              memberId: Number(ctx.params.id),
+            } as Parameters<typeof credit.settleSalaryDeduction>[1]),
+          };
+        },
+      },
+      {
+        method: "GET",
+        pattern: /^\/members\/(?<id>\d+)\/billing-statement$/,
+        roles: ["ADMIN", "CASHIER"],
+        handler: (ctx) => {
+          assertBiz15HttpGate();
+          return {
+            data: credit.getBillingStatement(ctx.actor as SessionUser, {
+              memberId: Number(ctx.params.id),
+              periodKey: ctx.searchParams.get("periodKey") ?? "",
+            }),
+          };
+        },
+      },
+      {
+        method: "GET",
+        pattern: /^\/members\/(?<id>\d+)\/transaction-history$/,
+        roles: ["ADMIN", "CASHIER"],
+        handler: (ctx) => {
+          assertBiz15HttpGate();
+          return {
+            data: credit.getMemberTransactionHistory(ctx.actor as SessionUser, {
+              memberId: Number(ctx.params.id),
+            }),
+          };
+        },
+      },
+    );
+  }
+  if (options.memberBillingSummary) {
+    const summary = options.memberBillingSummary;
+    routes.push({
+      method: "GET",
+      pattern: /^\/reports\/member-billing$/,
+      roles: ["ADMIN", "CASHIER"],
+      handler: (ctx) => {
+        const isOperational =
+          process.env.POS_DB_PROFILE === "operational" || process.env.NODE_ENV === "production";
+        if (isOperational && process.env.POS_BIZ_15_APPROVED !== "1") {
+          throw new ForbiddenError(
+            "Fitur rekap tagihan member kandidat (V2-WP-033) dinonaktifkan pada profil operasional sampai BIZ-12..16 disahkan tertulis.",
+          );
+        }
+        const rawMemberId = ctx.searchParams.get("memberId");
+        const rawPeriod = ctx.searchParams.get("periodKey");
+        return {
+          data: summary(ctx.actor as SessionUser, {
+            memberId:
+              rawMemberId !== null && rawMemberId.trim().length > 0
+                ? Number(rawMemberId)
+                : undefined,
+            periodKey:
+              rawPeriod !== null && rawPeriod.trim().length > 0 ? rawPeriod : undefined,
+            onlyOutstanding: ctx.searchParams.get("onlyOutstanding") === "true",
+          }),
+        };
+      },
+    });
   }
   if (options.excelSync) {
     const excel = options.excelSync;

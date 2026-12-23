@@ -235,7 +235,13 @@ export function DailyReportPanel({ dataSource, onSessionExpired }: DailyReportPa
                     formatTime(s.committedAtMs),
                     `#${s.shiftId}`,
                     s.cashierUsername ?? "Kasir tidak diketahui",
-                    s.method === "CASH" ? "Tunai" : "QRIS manual",
+                    s.method === "CASH"
+                      ? "Tunai"
+                      : s.method === "ALLOCATION"
+                        ? "Alokasi member"
+                        : s.method === "CREDIT"
+                          ? "Kredit member"
+                          : "QRIS manual",
                     s.amountRp,
                   ]);
                   triggerFileDownload(
@@ -257,7 +263,13 @@ export function DailyReportPanel({ dataSource, onSessionExpired }: DailyReportPa
                     formatTime(s.committedAtMs),
                     `#${s.shiftId}`,
                     s.cashierUsername ?? "Kasir tidak diketahui",
-                    s.method === "CASH" ? "Tunai" : "QRIS manual",
+                    s.method === "CASH"
+                      ? "Tunai"
+                      : s.method === "ALLOCATION"
+                        ? "Alokasi member"
+                        : s.method === "CREDIT"
+                          ? "Kredit member"
+                          : "QRIS manual",
                     s.amountRp,
                   ]);
                   triggerFileDownload(
@@ -402,7 +414,13 @@ export function DailyReportPanel({ dataSource, onSessionExpired }: DailyReportPa
                         <td>{sale.cashierUsername ?? "Kasir tidak diketahui"}</td>
                         <td>
                           <span className={sale.method === "CASH" ? "badge badge--ok" : "badge badge--info"}>
-                            {sale.method === "CASH" ? "Tunai" : "QRIS manual"}
+                            {sale.method === "CASH"
+                              ? "Tunai"
+                              : sale.method === "ALLOCATION"
+                                ? "Alokasi member"
+                                : sale.method === "CREDIT"
+                                  ? "Kredit member"
+                                  : "QRIS manual"}
                           </span>
                         </td>
                         <td className="num">
