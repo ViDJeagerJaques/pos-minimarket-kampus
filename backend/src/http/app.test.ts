@@ -25,7 +25,8 @@ import {
   createCreditCandidateService,
   createMemberCandidateService,
 } from "../checkout/service.ts";
-import { queryMemberBillingSummary } from "../reports/service.ts";
+import { createPrintService } from "../print/service.ts";
+import { createReportService, queryMemberBillingSummary } from "../reports/service.ts";
 import { createShiftService } from "../shift/service.ts";
 import { createSecurityLogger, type SecurityLogger } from "../security/securityLog.ts";
 import {
@@ -1781,6 +1782,274 @@ test("HTTP V2-WP-034 kandidat alokasi, piutang, pelunasan & tagihan: RBAC, valid
     else process.env.POS_BIZ_13_APPROVED = prevBiz13;
     if (prevBiz15 === undefined) delete process.env.POS_BIZ_15_APPROVED;
     else process.env.POS_BIZ_15_APPROVED = prevBiz15;
+    await running?.close();
+    db?.close();
+    database?.cleanup();
+  }
+});
+
+test("HTTP V2-WP-034 CodeRabbit: RBAC pelunasan per channel, persetujuan harga, struk/recent/daily/tutup shift Rp52.000, dan antrean sync", async () => {
+  let database: ReturnType<typeof createTempDatabase> | undefined;
+  let db: DatabaseSync | undefined;
+  let running: RunningServer | undefined;
+  const syncedSales: Array<{ saleNo: string; totalRp: number }> = [];
+  try {
+    database = createTempDatabase();
+    db = database.open();
+    migrateFresh(database);
+    const now = () => FIXED_NOW;
+    const adminPassword = makeRuntimePassword("admin-wp34");
+    const cashierPassword = makeRuntimePassword("cashier-wp34");
+    db.prepare(
+      `INSERT INTO users (id, username, password_hash, role, active, created_at_ms)
+       VALUES (1, 'admin.wp34', ?, 'ADMIN', 1, ?),
+              (2, 'cashier.wp34', ?, 'CASHIER', 1, ?)`,
+    ).run(hashPassword(adminPassword), FIXED_NOW, hashPassword(cashierPassword), FIXED_NOW);
+    db.prepare("INSERT INTO categories (id, name) VALUES (1, 'Minuman')").run();
+    db.prepare(
+      "INSERT INTO products (id, category_id, sku, name, price_rp, active) VALUES (1, 1, 'SKU-2500', 'Air Mineral', 2500, 1)",
+    ).run();
+    db.prepare(
+      `INSERT INTO inventory_movements (product_id, kind, delta, opening_batch_ref, actor_id, created_at_ms)
+       VALUES (1, 'OPENING', 20, 'OPEN-WP34', 1, ?)`,
+    ).run(FIXED_NOW);
+
+    const sessions = createSessionStore(db, { secret: makeRuntimeSecret(), ttlMs: 60_000, now });
+    const securityLog = createSecurityLogger({ sink: () => {}, now });
+    const auth = createAuthService(db, { sessions, securityLog, now });
+    const shift = createShiftService(db, { now });
+    const checkout = createCheckoutService(db, { now });
+    const print = createPrintService(db, { now });
+    const reports = createReportService(db);
+    const memberCandidate = createMemberCandidateService(db, { now });
+    const allocationCandidate = createAllocationCandidateService(db, { now });
+    const creditCandidate = createCreditCandidateService(db, { now });
+    const sheetsSync = {
+      enabled: true,
+      notifySaleCommitted(result: { saleNo: string; totalRp: number }) {
+        syncedSales.push({ saleNo: result.saleNo, totalRp: result.totalRp });
+      },
+      async flush() {},
+      async syncNow() {
+        return { enabled: true, sentCount: syncedSales.length, pendingCount: 0 };
+      },
+      stop() {},
+      getPendingCount() {
+        return 0;
+      },
+    };
+
+    running = await startHttpServer({
+      auth,
+      sessions,
+      securityLog,
+      shift,
+      checkout,
+      print,
+      reports,
+      memberCandidate,
+      allocationCandidate,
+      creditCandidate,
+      sheetsSync,
+      now,
+      port: 0,
+    });
+    const base = running.url;
+    const adminToken = ((await login(base, "admin.wp34", adminPassword)).json as { data: { token: string } }).data.token;
+    const cashierToken = ((await login(base, "cashier.wp34", cashierPassword)).json as { data: { token: string } }).data.token;
+
+    // 1. Setup member, top-up alokasi 2.500, kebijakan kredit 10.000, dan buka shift modal 50.000
+    const createdMember = await call(base, "/members", {
+      method: "POST",
+      token: adminToken,
+      payload: JSON.stringify({
+        memberKey: "wp34-m1",
+        memberCode: "00341",
+        fullName: "Member Uji WP34",
+        memberGroup: "KARYAWAN",
+        creditEligible: true,
+      }),
+    });
+    assert.equal(createdMember.status, 201);
+    const memberId = (createdMember.json as { data: { id: number } }).data.id;
+
+    assert.equal(
+      (
+        await call(base, `/members/${memberId}/allocation/top-up`, {
+          method: "POST",
+          token: adminToken,
+          payload: JSON.stringify({
+            topUpKey: "wp34-topup-1",
+            periodKey: "2026-12",
+            amountRp: 2500,
+            fundingSource: "SUBSIDI",
+            approvalRef: "APP-34",
+          }),
+        })
+      ).status,
+      201,
+    );
+    assert.equal(
+      (
+        await call(base, `/members/${memberId}/credit-policy`, {
+          method: "POST",
+          token: adminToken,
+          payload: JSON.stringify({ creditLimitRp: 10000, dueDays: 30, active: true }),
+        })
+      ).status,
+      200,
+    );
+    const openShiftRes = await call(base, "/shifts/open", {
+      method: "POST",
+      token: cashierToken,
+      payload: JSON.stringify({ openingCashRp: 50_000 }),
+    });
+    assert.equal(openShiftRes.status, 200);
+    const shiftId = (openShiftRes.json as { data: { id: number } }).data.id;
+
+    // 2. Temuan #2: checkout tanpa approvedTotalRp ditolak 422, mismatch ditolak 409
+    assert.equal(
+      (
+        await call(base, `/members/${memberId}/allocation-checkouts`, {
+          method: "POST",
+          token: cashierToken,
+          payload: JSON.stringify({
+            attemptKey: "wp34-alc-no-app",
+            shiftId,
+            periodKey: "2026-12",
+            items: [{ productId: 1, quantity: 1 }],
+            allocationAmountRp: 2500,
+          }),
+        })
+      ).status,
+      422,
+    );
+    assert.equal(
+      (
+        await call(base, `/members/${memberId}/credit-checkouts`, {
+          method: "POST",
+          token: cashierToken,
+          payload: JSON.stringify({
+            attemptKey: "wp34-crd-mismatch",
+            shiftId,
+            periodKey: "2026-12",
+            items: [{ productId: 1, quantity: 2 }],
+            creditAmountRp: 5000,
+            approvedTotalRp: 4000,
+          }),
+        })
+      ).status,
+      409,
+    );
+
+    // 3. Temuan #3 & #4: penjualan alokasi 2.500 dan kredit 5.000 + pelunasan tunai 2.000
+    const alcRes = await call(base, `/members/${memberId}/allocation-checkouts`, {
+      method: "POST",
+      token: cashierToken,
+      payload: JSON.stringify({
+        attemptKey: "wp34-alc-ok",
+        shiftId,
+        periodKey: "2026-12",
+        items: [{ productId: 1, quantity: 1 }],
+        allocationAmountRp: 2500,
+        approvedTotalRp: 2500,
+      }),
+    });
+    assert.equal(alcRes.status, 201);
+    const alcSaleId = (alcRes.json as { data: { saleId: number } }).data.saleId;
+
+    const crdRes = await call(base, `/members/${memberId}/credit-checkouts`, {
+      method: "POST",
+      token: cashierToken,
+      payload: JSON.stringify({
+        attemptKey: "wp34-crd-ok",
+        shiftId,
+        periodKey: "2026-12",
+        items: [{ productId: 1, quantity: 2 }],
+        creditAmountRp: 5000,
+        approvedTotalRp: 5000,
+      }),
+    });
+    assert.equal(crdRes.status, 201);
+    const crdSaleId = (crdRes.json as { data: { saleId: number } }).data.saleId;
+    assert.equal(syncedSales.length, 2);
+
+    // Temuan #1: CASHIER ditolak BANK_PROOF_MANUAL (403) & ADMIN ditolak CASH (403) sebelum utang berkurang
+    assert.equal(
+      (
+        await call(base, `/members/${memberId}/receivable-repayments`, {
+          method: "POST",
+          token: cashierToken,
+          payload: JSON.stringify({
+            repaymentKey: "wp34-rep-forbid-bank",
+            periodKey: "2026-12",
+            amountRp: 2000,
+            paymentChannel: "BANK_PROOF_MANUAL",
+            evidenceRef: "TRF-1",
+          }),
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      (
+        await call(base, `/members/${memberId}/receivable-repayments`, {
+          method: "POST",
+          token: adminToken,
+          payload: JSON.stringify({
+            repaymentKey: "wp34-rep-forbid-cash",
+            periodKey: "2026-12",
+            amountRp: 2000,
+            paymentChannel: "CASH",
+            shiftId,
+          }),
+        })
+      ).status,
+      403,
+    );
+
+    // Pelunasan tunai sah oleh CASHIER Rp2.000
+    assert.equal(
+      (
+        await call(base, `/members/${memberId}/receivable-repayments`, {
+          method: "POST",
+          token: cashierToken,
+          payload: JSON.stringify({
+            repaymentKey: "wp34-rep-cash-ok",
+            periodKey: "2026-12",
+            amountRp: 2000,
+            paymentChannel: "CASH",
+            shiftId,
+          }),
+        })
+      ).status,
+      201,
+    );
+
+    // Struk & recent-sales terbaca untuk kedua penjualan dana
+    assert.equal((await call(base, `/sales/${alcSaleId}/receipt`, { token: cashierToken })).status, 200);
+    assert.equal((await call(base, `/sales/${crdSaleId}/receipt`, { token: cashierToken })).status, 200);
+    const recentRes = await call(base, "/sales/recent?limit=10", { token: cashierToken });
+    assert.equal(recentRes.status, 200);
+    assert.equal((recentRes.json as { data: unknown[] }).data.length, 2);
+
+    // Daily report memuat total 7.500 (2.500 + 5.000) tanpa menambah cash.totalRp (tetap 0)
+    const dailyRes = await call(
+      base,
+      `/reports/daily?start=0&end=${FIXED_NOW + 1000}`,
+      { token: adminToken },
+    );
+    assert.equal(dailyRes.status, 200);
+    const daily = (dailyRes.json as { data: { totalRp: number; saleCount: number; cash: { totalRp: number } } }).data;
+    assert.equal(daily.saleCount, 2);
+    assert.equal(daily.totalRp, 7500);
+    assert.equal(daily.cash.totalRp, 0);
+
+    // Tutup shift preview: expectedCashRp = 50.000 (modal) + 2.000 (pelunasan tunai) = 52.000
+    const previewRes = await call(base, `/shifts/${shiftId}/close/preview`, { token: cashierToken });
+    assert.equal(previewRes.status, 200);
+    assert.equal((previewRes.json as { data: { expectedCashRp: number } }).data.expectedCashRp, 52_000);
+  } finally {
     await running?.close();
     db?.close();
     database?.cleanup();

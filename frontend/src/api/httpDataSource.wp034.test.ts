@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHttpDataSource } from "./httpDataSource";
 
 type Call = { url: string; init: RequestInit | undefined };
@@ -72,7 +72,12 @@ const BILLING_ROW = {
 };
 
 describe("V2-WP-034 klien HTTP kandidat member: wiring & fail-closed", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("fail-closed: semua operasi kandidat ditolak 403 sebelum fetch bila candidateMemberEnabled bukan true", async () => {
+    vi.stubEnv("VITE_CANDIDATE_MEMBER_ENABLED", "");
     const fetchImpl = vi.fn();
     const dataSource = createHttpDataSource({ baseUrl: "/api/v1", fetchImpl: fetchImpl as unknown as typeof fetch });
 

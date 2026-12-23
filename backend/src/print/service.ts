@@ -178,8 +178,62 @@ export function createPrintService(
          LIMIT 1`,
       )
       .get(sale.attempt_key, saleId) as PaymentRow | undefined;
-    if (!payment) {
-      throw new PrintError("CONFLICT", 500, "Data pembayaran transaksi tersimpan tidak lengkap.");
+
+    let resolvedPayment: {
+      method: "CASH" | "QRIS_MANUAL";
+      amountRp: number;
+      cashReceivedRp: number | null;
+      changeRp: number | null;
+      evidenceRef: string | null;
+      verifiedAtMs: number | null;
+    };
+    if (payment) {
+      resolvedPayment = {
+        method: asPaymentMethod(String(payment.method_code)),
+        amountRp: Number(payment.amount_rp),
+        cashReceivedRp:
+          payment.cash_received_rp === null ? null : Number(payment.cash_received_rp),
+        changeRp: payment.change_rp === null ? null : Number(payment.change_rp),
+        evidenceRef: payment.evidence_ref,
+        verifiedAtMs:
+          payment.verified_at_ms === null ? null : Number(payment.verified_at_ms),
+      };
+    } else {
+      const hasAlloc = db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'member_allocation_entries'")
+        .get();
+      const allocRow = hasAlloc
+        ? (db
+            .prepare(
+              `SELECT period_key, delta_rp FROM member_allocation_entries
+               WHERE attempt_key = ? AND kind = 'CHECKOUT_DEBIT'`,
+            )
+            .get(sale.attempt_key) as { period_key: string; delta_rp: number } | undefined)
+        : undefined;
+      const hasRecv = db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'member_receivable_entries'")
+        .get();
+      const recvRow = hasRecv
+        ? (db
+            .prepare(
+              `SELECT period_key, delta_rp FROM member_receivable_entries
+               WHERE attempt_key = ? AND kind = 'CREDIT_SALE'`,
+            )
+            .get(sale.attempt_key) as { period_key: string; delta_rp: number } | undefined)
+        : undefined;
+      if (!allocRow && !recvRow) {
+        throw new PrintError("CONFLICT", 500, "Data pembayaran transaksi tersimpan tidak lengkap.");
+      }
+      resolvedPayment = {
+        method: "CASH",
+        amountRp: 0,
+        cashReceivedRp: 0,
+        changeRp: 0,
+        evidenceRef: allocRow
+          ? `ALOKASI:${allocRow.period_key}:Rp${-Number(allocRow.delta_rp)}`
+          : `KREDIT:${recvRow!.period_key}:Rp${Number(recvRow!.delta_rp)}`,
+        verifiedAtMs: null,
+      };
     }
 
     return {
@@ -196,16 +250,7 @@ export function createPrintService(
         unitPriceRp: Number(item.unit_price_rp),
         lineTotalRp: Number(item.line_total_rp),
       })),
-      payment: {
-        method: asPaymentMethod(String(payment.method_code)),
-        amountRp: Number(payment.amount_rp),
-        cashReceivedRp:
-          payment.cash_received_rp === null ? null : Number(payment.cash_received_rp),
-        changeRp: payment.change_rp === null ? null : Number(payment.change_rp),
-        evidenceRef: payment.evidence_ref,
-        verifiedAtMs:
-          payment.verified_at_ms === null ? null : Number(payment.verified_at_ms),
-      },
+      payment: resolvedPayment,
     };
   }
 
@@ -236,13 +281,14 @@ export function createPrintService(
       }
       const rows = db.prepare(`SELECT s.id, s.sale_no, s.committed_at_ms, s.total_rp, p.method_code
         FROM sales s JOIN checkout_attempts a ON a.attempt_key = s.attempt_key
-        JOIN payments p ON p.id = (
+        LEFT JOIN payments p ON p.id = (
           SELECT first_payment.id FROM payments first_payment
           WHERE first_payment.sale_id = s.id ORDER BY first_payment.id ASC LIMIT 1
         )
         WHERE (? = 'ADMIN' OR a.cashier_id = ?)
           AND (? IS NULL OR s.committed_at_ms >= ?)
           AND (? IS NULL OR s.committed_at_ms < ?)
+          AND (p.id IS NOT NULL OR s.sale_no LIKE 'ALC-%' OR s.sale_no LIKE 'CRD-%')
         ORDER BY s.committed_at_ms DESC, s.id DESC LIMIT ? OFFSET ?`).all(
           actor.role,
           actor.userId,
@@ -253,7 +299,13 @@ export function createPrintService(
           limit,
           offset,
         );
-      return rows.map(row => ({ saleId: Number(row.id), saleNo: String(row.sale_no), committedAtMs: Number(row.committed_at_ms), totalRp: Number(row.total_rp), method: asPaymentMethod(String(row.method_code)) }));
+      return rows.map(row => ({
+        saleId: Number(row.id),
+        saleNo: String(row.sale_no),
+        committedAtMs: Number(row.committed_at_ms),
+        totalRp: Number(row.total_rp),
+        method: row.method_code ? asPaymentMethod(String(row.method_code)) : "CASH",
+      }));
     },
     getReceipt(actor, saleIdInput) {
       const receipt = loadCommittedReceipt(actor, saleIdInput);

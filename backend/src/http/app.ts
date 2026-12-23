@@ -1514,13 +1514,38 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
         roles: ["CASHIER"],
         handler: (ctx) => {
           assertBiz13HttpGate();
-          return {
-            status: 201,
-            data: allocation.commitAllocationCheckout(ctx.actor as SessionUser, {
-              ...asObject(ctx.body),
-              memberId: Number(ctx.params.id),
-            } as Parameters<typeof allocation.commitAllocationCheckout>[1]),
-          };
+          const result = allocation.commitAllocationCheckout(ctx.actor as SessionUser, {
+            ...asObject(ctx.body),
+            memberId: Number(ctx.params.id),
+          } as Parameters<typeof allocation.commitAllocationCheckout>[1]);
+          if (options.sheetsSync) {
+            try {
+              options.sheetsSync.notifySaleCommitted(
+                {
+                  saleId: result.saleId,
+                  saleNo: result.saleNo,
+                  attemptKey: result.attemptKey,
+                  requestHash: result.requestHash,
+                  status: "COMMITTED",
+                  totalRp: result.totalRp,
+                  committedAtMs: result.committedAtMs,
+                  payment: {
+                    method: "CASH",
+                    amountRp: result.cashRemainderRp,
+                    cashReceivedRp: result.cashReceivedRp,
+                    changeRp: result.changeRp,
+                    verifiedBy: null,
+                    verifiedAtMs: null,
+                    evidenceRef: null,
+                  },
+                },
+                (ctx.actor as SessionUser).username,
+              );
+            } catch {
+              // Kegagalan antrean sync tidak boleh menggagalkan checkout alokasi.
+            }
+          }
+          return { status: 201, data: result };
         },
       },
     );
@@ -1557,13 +1582,38 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
         roles: ["CASHIER"],
         handler: (ctx) => {
           assertBiz15HttpGate();
-          return {
-            status: 201,
-            data: credit.commitCreditCheckout(ctx.actor as SessionUser, {
-              ...asObject(ctx.body),
-              memberId: Number(ctx.params.id),
-            } as Parameters<typeof credit.commitCreditCheckout>[1]),
-          };
+          const result = credit.commitCreditCheckout(ctx.actor as SessionUser, {
+            ...asObject(ctx.body),
+            memberId: Number(ctx.params.id),
+          } as Parameters<typeof credit.commitCreditCheckout>[1]);
+          if (options.sheetsSync) {
+            try {
+              options.sheetsSync.notifySaleCommitted(
+                {
+                  saleId: result.saleId,
+                  saleNo: result.saleNo,
+                  attemptKey: result.attemptKey,
+                  requestHash: result.requestHash,
+                  status: "COMMITTED",
+                  totalRp: result.totalRp,
+                  committedAtMs: result.committedAtMs,
+                  payment: {
+                    method: "CASH",
+                    amountRp: result.cashRemainderRp,
+                    cashReceivedRp: result.cashReceivedRp,
+                    changeRp: result.changeRp,
+                    verifiedBy: null,
+                    verifiedAtMs: null,
+                    evidenceRef: null,
+                  },
+                },
+                (ctx.actor as SessionUser).username,
+              );
+            } catch {
+              // Kegagalan antrean sync tidak boleh menggagalkan checkout kredit.
+            }
+          }
+          return { status: 201, data: result };
         },
       },
       {

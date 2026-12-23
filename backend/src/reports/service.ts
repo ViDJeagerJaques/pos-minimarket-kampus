@@ -184,9 +184,10 @@ export function createReportService(db: DatabaseSync): ReportService {
       db.exec("BEGIN");
       try {
       const sales = db.prepare(`SELECT s.id, s.sale_no, s.committed_at_ms, s.total_rp, u.username,
-        p.method_code FROM sales s JOIN checkout_attempts a ON a.attempt_key = s.attempt_key
+        COALESCE(p.method_code, CASE WHEN s.sale_no LIKE 'ALC-%' THEN 'ALLOCATION' WHEN s.sale_no LIKE 'CRD-%' THEN 'CREDIT' ELSE 'CASH' END) AS method_code
+        FROM sales s JOIN checkout_attempts a ON a.attempt_key = s.attempt_key
         JOIN users u ON u.id = a.cashier_id
-        JOIN payments p ON p.id = (SELECT MIN(id) FROM payments WHERE sale_id = s.id)
+        LEFT JOIN payments p ON p.id = (SELECT MIN(id) FROM payments WHERE sale_id = s.id)
         ORDER BY s.committed_at_ms, s.id`).all() as Array<{ id: number; sale_no: string; committed_at_ms: number; total_rp: number; username: string; method_code: string }>;
       const items = db.prepare("SELECT name_snapshot, quantity FROM sale_items WHERE sale_id = ? ORDER BY id");
       const result = sales.map(s => ({ saleNo: s.sale_no, committedAtMs: s.committed_at_ms, cashier: s.username, totalRp: s.total_rp, method: s.method_code,
@@ -292,9 +293,9 @@ export function createReportService(db: DatabaseSync): ReportService {
       // setiap penjualan dihitung tepat satu kali.
       const from = `FROM sales s
         JOIN checkout_attempts ca ON ca.attempt_key = s.attempt_key
-        JOIN (SELECT sale_id, MIN(id) AS payment_id FROM payments GROUP BY sale_id) pp
+        LEFT JOIN (SELECT sale_id, MIN(id) AS payment_id FROM payments GROUP BY sale_id) pp
           ON pp.sale_id = s.id
-        JOIN payments p ON p.id = pp.payment_id
+        LEFT JOIN payments p ON p.id = pp.payment_id
         LEFT JOIN users u ON u.id = ca.cashier_id
         WHERE ${conditions.join(" AND ")}`;
 
@@ -309,7 +310,7 @@ export function createReportService(db: DatabaseSync): ReportService {
                SUM(CASE WHEN p.method_code = 'QRIS_MANUAL' THEN 1 ELSE 0 END) AS qris_count,
                SUM(CASE WHEN p.method_code = 'QRIS_MANUAL' AND p.verified_by IS NOT NULL
                         AND p.verified_at_ms IS NOT NULL THEN 1 ELSE 0 END) AS verified_count,
-               COALESCE(SUM(p.amount_rp), 0) AS total,
+               COALESCE(SUM(s.total_rp), 0) AS total,
                COUNT(*) AS sale_count
              ${from}`,
           )
@@ -326,7 +327,7 @@ export function createReportService(db: DatabaseSync): ReportService {
           .prepare(
             `SELECT s.id AS sale_id, s.sale_no AS sale_no, s.committed_at_ms AS committed_at_ms,
                     ca.shift_id AS shift_id, u.username AS cashier_username,
-                    p.method_code AS method_code, p.amount_rp AS amount_rp
+                    p.method_code AS method_code, COALESCE(p.amount_rp, s.total_rp) AS amount_rp
              ${from}
              ORDER BY s.committed_at_ms DESC, s.id DESC
              LIMIT 101`,

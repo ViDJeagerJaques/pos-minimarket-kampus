@@ -181,7 +181,20 @@ export function ReportsPage({
     await loadMemberBilling();
   }
 
+  const operatingTargetGenRef = useRef(0);
+  const pendingReportOpKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
+
+  function getStableReportOpKey(prefix: string, fingerprint: string): string {
+    if (pendingReportOpKeyRef.current?.fingerprint === fingerprint) {
+      return pendingReportOpKeyRef.current.key;
+    }
+    const key = createReportKey(prefix);
+    pendingReportOpKeyRef.current = { fingerprint, key };
+    return key;
+  }
+
   function selectBillingRow(row: MemberBillingSummaryRow): void {
+    operatingTargetGenRef.current += 1;
     setOperatingMemberId(String(row.memberId));
     setOperatingPeriod(row.periodKey);
     setOperatingOutstandingRp(row.outstandingRp);
@@ -210,15 +223,18 @@ export function ReportsPage({
     if (!dataSource.getAllocationBalance) return;
     const target = validateOperatingTarget();
     if (!target) return;
+    const targetGen = operatingTargetGenRef.current;
     setCandidateActionError(null);
     setCandidateActionBusy(true);
     try {
       const balance = await dataSource.getAllocationBalance(target.memberId, target.periodKey);
+      if (targetGen !== operatingTargetGenRef.current) return;
       setAllocationBalance(balance);
       setCandidateActionMessage(
         `Saldo alokasi ${balance.periodKey}: Rp${balance.balanceRp.toLocaleString("id-ID")} (bukan piutang).`,
       );
     } catch (error) {
+      if (targetGen !== operatingTargetGenRef.current) return;
       if (error instanceof ApiError && error.isSessionExpired) {
         onSessionExpired();
         return;
@@ -244,25 +260,32 @@ export function ReportsPage({
       setCandidateActionError("Sumber dana dan referensi persetujuan wajib diisi.");
       return;
     }
+    const targetGen = operatingTargetGenRef.current;
+    const fingerprint = `topup:${target.memberId}:${target.periodKey}:${amountRp}:${topUpFundingSource.trim()}:${topUpApprovalRef.trim()}`;
+    const topUpKey = getStableReportOpKey("topup", fingerprint);
     setCandidateActionError(null);
     setCandidateActionBusy(true);
     try {
       const result = await dataSource.topUpAllocation({
-        topUpKey: createReportKey("topup"),
+        topUpKey,
         memberId: target.memberId,
         periodKey: target.periodKey,
         amountRp,
         fundingSource: topUpFundingSource.trim(),
         approvalRef: topUpApprovalRef.trim(),
       });
-      setTopUpAmount("");
-      setCandidateActionMessage(
-        `Top-up alokasi Rp${result.deltaRp.toLocaleString("id-ID")} tersimpan. Saldo alokasi Rp${result.balanceAfterRp.toLocaleString("id-ID")} — bukan piutang.`,
-      );
-      if (dataSource.getAllocationBalance) {
-        setAllocationBalance(
-          await dataSource.getAllocationBalance(target.memberId, target.periodKey),
+      pendingReportOpKeyRef.current = null;
+      if (targetGen === operatingTargetGenRef.current) {
+        setTopUpAmount("");
+        setCandidateActionMessage(
+          `Top-up alokasi Rp${result.deltaRp.toLocaleString("id-ID")} tersimpan. Saldo alokasi Rp${result.balanceAfterRp.toLocaleString("id-ID")} — bukan piutang.`,
         );
+        if (dataSource.getAllocationBalance) {
+          const freshBalance = await dataSource.getAllocationBalance(target.memberId, target.periodKey);
+          if (targetGen === operatingTargetGenRef.current) {
+            setAllocationBalance(freshBalance);
+          }
+        }
       }
       await loadMemberBilling();
     } catch (error) {
@@ -288,13 +311,20 @@ export function ReportsPage({
       return;
     }
     let dueDays: number | null = null;
-    if (creditDueDays.trim() !== "") {
-      if (!/^\d+$/.test(creditDueDays.trim()) || Number(creditDueDays.trim()) <= 0) {
+    const trimmedDueDays = creditDueDays.trim();
+    if (trimmedDueDays !== "") {
+      if (!/^\d+$/.test(trimmedDueDays)) {
         setCandidateActionError("Batas hari jatuh tempo harus bilangan bulat positif atau kosong.");
         return;
       }
-      dueDays = Number(creditDueDays.trim());
+      const parsedDueDays = Number(trimmedDueDays);
+      if (!Number.isSafeInteger(parsedDueDays) || parsedDueDays <= 0) {
+        setCandidateActionError("Batas hari jatuh tempo harus bilangan bulat positif atau kosong.");
+        return;
+      }
+      dueDays = parsedDueDays;
     }
+    const targetGen = operatingTargetGenRef.current;
     setCandidateActionError(null);
     setCandidateActionBusy(true);
     try {
@@ -304,9 +334,11 @@ export function ReportsPage({
         dueDays,
         active: creditActive,
       });
-      setCandidateActionMessage(
-        `Kebijakan kredit member #${policy.memberId} tersimpan: limit Rp${policy.creditLimitRp.toLocaleString("id-ID")}, aktif=${policy.active}.`,
-      );
+      if (targetGen === operatingTargetGenRef.current) {
+        setCandidateActionMessage(
+          `Kebijakan kredit member #${policy.memberId} tersimpan: limit Rp${policy.creditLimitRp.toLocaleString("id-ID")}, aktif=${policy.active}.`,
+        );
+      }
     } catch (error) {
       if (error instanceof ApiError && error.isSessionExpired) {
         onSessionExpired();
@@ -343,35 +375,42 @@ export function ReportsPage({
       setCandidateActionError("Referensi bukti transfer wajib diisi.");
       return;
     }
+    const targetGen = operatingTargetGenRef.current;
+    const fingerprint = `rep:${target.memberId}:${target.periodKey}:${amountRp}:${bankRepaymentEvidenceRef.trim()}`;
+    const repaymentKey = getStableReportOpKey("rep", fingerprint);
     setCandidateActionError(null);
     setCandidateActionBusy(true);
     try {
       const result = await dataSource.repayReceivable({
-        repaymentKey: createReportKey("rep"),
+        repaymentKey,
         memberId: target.memberId,
         periodKey: target.periodKey,
         amountRp,
         paymentChannel: "BANK_PROOF_MANUAL",
         evidenceRef: bankRepaymentEvidenceRef.trim(),
       });
-      const row = memberBillingRows.find(
-        (item) => item.memberId === target.memberId && item.periodKey === target.periodKey,
-      );
-      setCandidateFundingProof({
-        kind: "REPAYMENT_BANK",
-        memberId: target.memberId,
-        memberCode: row?.memberCode ?? `#${target.memberId}`,
-        memberFullName: operatingMemberLabel || row?.fullName || `Member #${target.memberId}`,
-        periodKey: result.periodKey,
-        referenceKey: result.entryKey,
-        amountRp,
-        evidenceRef: bankRepaymentEvidenceRef.trim(),
-        receivableBalanceAfterRp: result.receivableBalanceAfterRp,
-      });
-      setBankRepaymentAmount("");
-      setCandidateActionMessage(
-        `Pelunasan transfer Rp${amountRp.toLocaleString("id-ID")} tersimpan. Piutang berkurang; ini bukan kas fisik laci dan bukan alokasi bulanan.`,
-      );
+      pendingReportOpKeyRef.current = null;
+      if (targetGen === operatingTargetGenRef.current) {
+        const row = memberBillingRows.find(
+          (item) => item.memberId === target.memberId && item.periodKey === target.periodKey,
+        );
+        setOperatingOutstandingRp(result.receivableBalanceAfterRp);
+        setCandidateFundingProof({
+          kind: "REPAYMENT_BANK",
+          memberId: target.memberId,
+          memberCode: row?.memberCode ?? `#${target.memberId}`,
+          memberFullName: operatingMemberLabel || row?.fullName || `Member #${target.memberId}`,
+          periodKey: result.periodKey,
+          referenceKey: result.entryKey,
+          amountRp,
+          evidenceRef: bankRepaymentEvidenceRef.trim(),
+          receivableBalanceAfterRp: result.receivableBalanceAfterRp,
+        });
+        setBankRepaymentAmount("");
+        setCandidateActionMessage(
+          `Pelunasan transfer Rp${amountRp.toLocaleString("id-ID")} tersimpan. Piutang berkurang; ini bukan kas fisik laci dan bukan alokasi bulanan.`,
+        );
+      }
       await loadMemberBilling();
     } catch (error) {
       if (error instanceof ApiError && error.isSessionExpired) {
@@ -414,36 +453,43 @@ export function ReportsPage({
       setCandidateActionError("Pelunasan potongan gaji memerlukan konfirmasi bukti penerimaan.");
       return;
     }
+    const targetGen = operatingTargetGenRef.current;
+    const fingerprint = `sal:${target.memberId}:${target.periodKey}:${amountRp}:${documentRef}`;
+    const settlementKey = getStableReportOpKey("sal", fingerprint);
     setCandidateActionError(null);
     setCandidateActionBusy(true);
     try {
       const result = await dataSource.settleSalaryDeduction({
-        settlementKey: createReportKey("sal"),
+        settlementKey,
         memberId: target.memberId,
         periodKey: target.periodKey,
         amountRp,
         documentRef,
         settlementProofConfirmed: true,
       });
-      const row = memberBillingRows.find(
-        (item) => item.memberId === target.memberId && item.periodKey === target.periodKey,
-      );
-      setCandidateFundingProof({
-        kind: "SALARY_DEDUCTION",
-        memberId: target.memberId,
-        memberCode: row?.memberCode ?? `#${target.memberId}`,
-        memberFullName: operatingMemberLabel || row?.fullName || `Member #${target.memberId}`,
-        periodKey: result.periodKey,
-        referenceKey: result.entryKey,
-        amountRp,
-        evidenceRef: documentRef,
-        receivableBalanceAfterRp: result.receivableBalanceAfterRp,
-      });
-      setSalaryAmount("");
-      setSalaryProofConfirmed(false);
-      setCandidateActionMessage(
-        `Pelunasan potongan gaji Rp${amountRp.toLocaleString("id-ID")} tersimpan berdasarkan dokumen ${documentRef}; bukan kas masuk laci dan bukan alokasi bulanan.`,
-      );
+      pendingReportOpKeyRef.current = null;
+      if (targetGen === operatingTargetGenRef.current) {
+        const row = memberBillingRows.find(
+          (item) => item.memberId === target.memberId && item.periodKey === target.periodKey,
+        );
+        setOperatingOutstandingRp(result.receivableBalanceAfterRp);
+        setCandidateFundingProof({
+          kind: "SALARY_DEDUCTION",
+          memberId: target.memberId,
+          memberCode: row?.memberCode ?? `#${target.memberId}`,
+          memberFullName: operatingMemberLabel || row?.fullName || `Member #${target.memberId}`,
+          periodKey: result.periodKey,
+          referenceKey: result.entryKey,
+          amountRp,
+          evidenceRef: documentRef,
+          receivableBalanceAfterRp: result.receivableBalanceAfterRp,
+        });
+        setSalaryAmount("");
+        setSalaryProofConfirmed(false);
+        setCandidateActionMessage(
+          `Pelunasan potongan gaji Rp${amountRp.toLocaleString("id-ID")} tersimpan berdasarkan dokumen ${documentRef}; bukan kas masuk laci dan bukan alokasi bulanan.`,
+        );
+      }
       await loadMemberBilling();
     } catch (error) {
       if (error instanceof ApiError && error.isSessionExpired) {
@@ -1573,8 +1619,12 @@ export function ReportsPage({
                   value={operatingMemberId}
                   disabled={candidateActionBusy}
                   onChange={(event) => {
+                    operatingTargetGenRef.current += 1;
                     setOperatingMemberId(event.target.value);
                     setOperatingOutstandingRp(null);
+                    setOperatingMemberLabel("");
+                    setAllocationBalance(null);
+                    setCandidateFundingProof(null);
                   }}
                 />
               </div>
@@ -1585,7 +1635,14 @@ export function ReportsPage({
                   className="input"
                   value={operatingPeriod}
                   disabled={candidateActionBusy}
-                  onChange={(event) => setOperatingPeriod(event.target.value)}
+                  onChange={(event) => {
+                    operatingTargetGenRef.current += 1;
+                    setOperatingPeriod(event.target.value);
+                    setOperatingOutstandingRp(null);
+                    setOperatingMemberLabel("");
+                    setAllocationBalance(null);
+                    setCandidateFundingProof(null);
+                  }}
                   placeholder="Mis. 2026-12"
                 />
               </div>
