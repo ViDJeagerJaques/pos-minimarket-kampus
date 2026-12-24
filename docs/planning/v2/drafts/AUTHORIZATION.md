@@ -105,8 +105,8 @@ Role `SYSTEM_ADMIN` (`DR-V2-019`, `DR-V2-020`, `ADD-017`, `ADD-022`) adalah akun
 
 ## 11. Online Read-only Profiles
 
-- **Profil Manajer (5 kelompok) & Owner (3 kelompok):** Menggunakan autentikasi akun platform Google/Looker terpisah (bukan tabel `users` lokal). Sumber data Owner dipisahkan mutlak dari rincian Manajer; filter visual dashboard **tidak** dianggap kontrol keamanan.
-- **Larangan Remote Write (`CT-04`, `BIZ-22`, `DR-V2-021`):** Seluruh aksi tulis atau persetujuan dari Manajer/Owner ditolak (`PERM-087 = DENY`). `V2-WP-056` tetap berstatus evaluasi, bukan izin implementasi. Indikator `lastSuccessSyncAt` wajib tampil agar data *stale* terlihat jelas.
+- **Profil Manajer (5 kelompok) & Owner (3 kelompok) (`V2-WP-043` kandidat):** Menggunakan autentikasi akun platform Google/Looker terpisah (bukan tabel `users` lokal). Sumber data Owner (agregat omzet, performa, target yang disahkan) dipisahkan mutlak dari rincian Manajer (operasional, produk, pembayaran, stok/margin bila disahkan, status sinkronisasi) tanpa drill-through ke PII member, kredensial, atau detail kasir (`NEG-01`); filter visual dashboard **tidak** dianggap kontrol keamanan.
+- **Larangan Remote Write (`CT-04`, `BIZ-22`, `DR-V2-021`):** Seluruh aksi tulis atau persetujuan dari Manajer/Owner ditolak (`PERM-087 = DENY`), dan target penjualan hanya dibaca dari sumber terotorisasi tanpa remote edit. `V2-WP-056` tetap berstatus evaluasi, bukan izin implementasi. Indikator `lastAckAtMs` / `lastSuccessSyncAt` wajib tampil agar data *stale* terlihat jelas, dan klaim kuota gratis/ToS tetap ditahan hingga diverifikasi (`NEG-02`).
 
 ## 12. Developer Portal Access
 

@@ -140,7 +140,7 @@ sequenceDiagram
 
 - **Outbox Tahan Gangguan (`DR-V2-030`, `FR-047`, `NFR-04`):** Mengganti/memperkuat batas in-memory `MAX_SENT_KEYS = 5000` pada `backend/src/sync/sheetsSync.ts:61` dengan tabel `sync_outbox` (`QUEUED`, `SENDING`, `ACKED`, `QUARANTINED`), *exponential backoff* (`DEFAULT_RETRY_BASE_DELAY_MS = 5000` s/d `300000`), dan mekanisme *dead-letter* untuk error permanen agar tidak menyumbat antrean (*head-of-line blocking*).
 - **Mitigasi Excel TOCTOU (`GAP-083`, `DR-V2-007`):** Pada `backend/src/reports/excelSync.ts:49-92`, jeda antara pemeriksaan `ownsWorkbook()` dan `renameSync(temp, file)` ditutup menggunakan lockfile/handle eksklusif serta penanganan jelas bila file sedang dibuka Microsoft Excel (tanpa menimpa workbook asing).
-- **Profil Online & Opsional (`CT-04`, `FR-048`, `FR-073..075`):** Manajer dan Owner mengakses Looker Studio / Sheets secara **read-only**; Telegram Bot, backup Drive terenkripsi, dan custom Apps Script dashboard tetap `DEFERRED`.
+- **Profil Online & Opsional (`CT-04`, `FR-048`, `FR-073..075`, `V2-WP-043` kandidat):** Manajer (5 kelompok operasional read-only, termasuk rancangan kandidat `OBS-01` tanpa mengunci definisi netto/Pareto) dan Owner (3 kelompok ringkasan agregat tanpa drill-through ke detail struk/kasir/PII) mengakses Looker Studio / Sheets secara **read-only** dari sumber data yang dipisahkan di level dataset (bukan sekadar filter visual), menampilkan indikator `lastAckAtMs` / `lastSuccessSyncAt` agar data *stale* terlihat jelas, serta menandai batas kuota gratis & ToS layanan sebagai `PENDING VALIDATION` (`NEG-02`). Telegram Bot, backup Drive terenkripsi, dan custom Apps Script dashboard tetap `DEFERRED`.
 
 ## 12. Developer Control Center
 
