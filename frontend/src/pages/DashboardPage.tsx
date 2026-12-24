@@ -5,6 +5,7 @@ import type {
   PosDataSource,
   ProfitMarginDataset,
   SessionUser,
+  SheetsSyncStatus,
   StockReport,
 } from "../api/types";
 import type { PageId } from "../app/navigation";
@@ -33,7 +34,22 @@ interface Props {
 }
 
 type DashboardPeriod = "day" | "week" | "month" | "year";
-type Snapshot = { daily: DailyReport; stock: StockReport; profitMargin?: ProfitMarginDataset | null };
+type Snapshot = {
+  daily: DailyReport;
+  stock: StockReport;
+  profitMargin?: ProfitMarginDataset | null;
+  sheetsSync?: SheetsSyncStatus | null;
+};
+
+function formatSyncAge(fromMs: number, nowMs: number): string {
+  const diffSec = Math.max(0, Math.floor((nowMs - fromMs) / 1000));
+  if (diffSec < 60) return `${diffSec} detik lalu`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} menit lalu`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour} jam lalu`;
+  return `${Math.floor(diffHour / 24)} hari lalu`;
+}
 
 function getPeriodRangeMs(dateStr: string, period: DashboardPeriod): { startMs: number; endMs: number } | null {
   const dayStart = parseDay(dateStr);
@@ -177,9 +193,18 @@ export function DashboardPage({ dataSource, currentUser, onSessionExpired, onNav
             return null;
           })
         : Promise.resolve(null),
+      typeof dataSource.getSheetsSyncStatus === "function"
+        ? dataSource.getSheetsSyncStatus().catch((failure: unknown) => {
+            if (active && failure instanceof ApiError && failure.isSessionExpired) {
+              onSessionExpired();
+              throw failure;
+            }
+            return null;
+          })
+        : Promise.resolve(null),
     ])
-      .then(([daily, stock, profitMargin]) => {
-        if (active) setSnapshot({ daily, stock, profitMargin });
+      .then(([daily, stock, profitMargin, sheetsSync]) => {
+        if (active) setSnapshot({ daily, stock, profitMargin, sheetsSync });
       })
       .catch((failure: unknown) => {
         if (!active) return;
@@ -766,6 +791,90 @@ export function DashboardPage({ dataSource, currentUser, onSessionExpired, onNav
               </div>
             )}
           </div>
+
+          {snapshot.sheetsSync && (() => {
+            const sync = snapshot.sheetsSync;
+            const rejectedCount = sync.rejectedCount ?? 0;
+            const hasIncompleteSync = sync.pendingCount > 0 || rejectedCount > 0 || Boolean(sync.lastFailure);
+            const hasAck = typeof sync.lastAckAtMs === "number";
+            const permanentFailure =
+              sync.lastFailure === "REJECTED" ||
+              sync.lastFailure === "NAMESPACE_MISMATCH" ||
+              sync.lastFailure === "PAYLOAD_TOO_LARGE";
+            const freshnessBadgeClass = !sync.enabled
+              ? ""
+              : hasIncompleteSync
+                ? "badge--warning"
+                : hasAck
+                  ? "badge--success"
+                  : "";
+            const freshnessLabel = !sync.enabled
+              ? "Integrasi belum aktif"
+              : hasIncompleteSync
+                ? "Stale / Tertunda"
+                : hasAck
+                  ? "Tersinkron"
+                  : sync.lastAckAtMs === null
+                    ? "Menunggu transaksi"
+                    : "Metadata tidak tersedia";
+            const failureSuffix = permanentFailure
+              ? "dikarantina, perlu rekonsiliasi; tidak di-retry otomatis"
+              : sync.pendingCount > 0
+                ? "retry otomatis aktif"
+                : "tidak ada antrean pending";
+            return (
+              <div className="admin-card" data-testid="dashboard-sheets-sync" style={{ marginTop: "16px" }}>
+                <div className="admin-card__header">
+                  <div>
+                    <h2 className="admin-card__title">Status Sinkronisasi Google Sheets</h2>
+                    <p className="admin-card__desc">
+                      Menampilkan waktu ack terakhir yang berhasil dari receiver dan umur data tertunda (bukan waktu buka dashboard).
+                    </p>
+                  </div>
+                  {onNavigate && (
+                    <Button variant="secondary" onClick={() => onNavigate("reports")}>
+                      <IconFileSpreadsheet size={18} />
+                      <span>Buka Laporan & Sinkronisasi</span>
+                      <IconArrowRight size={16} />
+                    </Button>
+                  )}
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", alignItems: "center" }}>
+                  <span className={`badge ${freshnessBadgeClass}`} data-testid="dashboard-sheets-freshness">
+                    {freshnessLabel}
+                  </span>
+                  <span data-testid="dashboard-sheets-last-ack">
+                    Ack terakhir berhasil:{" "}
+                    <strong>
+                      {hasAck
+                        ? `${new Date(sync.lastAckAtMs as number).toLocaleString("id-ID")} (${formatSyncAge(sync.lastAckAtMs as number, Date.now())})`
+                        : sync.lastAckAtMs === null
+                          ? "Belum pernah ack berhasil"
+                          : "Metadata tidak tersedia"}
+                    </strong>
+                  </span>
+                  {sync.enabled && (
+                    <span>
+                      Antrean: <strong>{sync.pendingCount}</strong>
+                      {sync.pendingCount > 0 && sync.oldestPendingAtMs != null
+                        ? ` (data tertua: ${formatSyncAge(sync.oldestPendingAtMs, Date.now())})`
+                        : ""}
+                    </span>
+                  )}
+                  {rejectedCount > 0 && (
+                    <span className="badge badge--danger" data-testid="dashboard-sheets-rejected">
+                      {rejectedCount} ditolak permanen (dikarantina; kasir tetap berjalan)
+                    </span>
+                  )}
+                  {sync.lastFailure && (
+                    <span className="badge badge--warning" data-testid="dashboard-sheets-failure">
+                      Kegagalan terakhir: {sync.lastFailure} ({failureSuffix})
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </>
       )}
     </section>

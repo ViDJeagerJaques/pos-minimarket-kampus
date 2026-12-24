@@ -399,7 +399,15 @@ export interface BootstrapAdminInput {
 }
 export interface AdjustmentResult { productId: number; previousOnHand: number; onHand: number; delta: number; duplicate: boolean }
 export interface BackupEntry { name: string; valid: boolean; createdAtMs: number | null }
-export interface SheetsSyncStatus { enabled: boolean; pendingCount: number }
+export interface SheetsSyncStatus {
+  enabled: boolean;
+  pendingCount: number;
+  rejectedCount?: number;
+  lastAckAtMs?: number | null;
+  oldestPendingAtMs?: number | null;
+  lastFailure?: SheetsSyncFailure | "PAYLOAD_TOO_LARGE" | null;
+  lastFailureAtMs?: number | null;
+}
 export type SheetsSyncFailure = "NETWORK" | "UNSAFE_REDIRECT" | "HTTP_ERROR" | "INVALID_RESPONSE" | "SALE_CONFLICT" | "NAMESPACE_MISMATCH" | "REJECTED";
 export interface SheetsSyncResult { enabled: boolean; sentCount: number; pendingCount: number; failure?: SheetsSyncFailure }
 
