@@ -2,12 +2,20 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKe
 import { ApiError } from "../api/errors";
 import type {
   AllocationBalanceDto,
+  DesktopSalesHistoryDataset,
   MemberBillingSummaryRow,
   MemberFundingProofDto,
+  MembershipAllocationDataset,
+  OperationalFinanceDataset,
   PaymentReport,
   PosDataSource,
+  ProfitMarginDataset,
+  ReceivablesDataset,
   SessionUser,
   SheetsSyncStatus,
+  ShiftDepositsDataset,
+  SupplierPurchasesDataset,
+  TopProductsDataset,
 } from "../api/types";
 import {
   IconEye,
@@ -41,7 +49,7 @@ interface ReportsPageProps {
   initialTab?: ReportTab;
 }
 
-export type ReportTab = "payments" | "sales" | "stock" | "sync" | "member-billing";
+export type ReportTab = "payments" | "sales" | "stock" | "sync" | "member-billing" | "desktop";
 type Status = { tone: StatusTone; text: string };
 type ManualDataset = "daily" | "payments" | "stock";
 
@@ -87,6 +95,8 @@ export function ReportsPage({
     dataSource.candidateMemberEnabled === true &&
     typeof dataSource.getMemberBillingSummary === "function";
   const isAdmin = currentUser.role === "ADMIN";
+  const candidateDesktopEnabled =
+    isAdmin && dataSource.candidateDesktopReportsEnabled === true;
 
   // Kandidat V2-WP-034: rekap tagihan, operasi admin alokasi/kredit/pelunasan kandidat (fail-closed).
   const [memberBillingRows, setMemberBillingRows] = useState<MemberBillingSummaryRow[]>([]);
@@ -665,6 +675,139 @@ export function ReportsPage({
   const [manualExporting, setManualExporting] = useState(false);
   const [manualFeedback, setManualFeedback] = useState<Status | null>(null);
 
+  // Kandidat V2-WP-041: Laporan Desktop lintas domain (ADMIN saja, fail-closed)
+  const [desktopStart, setDesktopStart] = useState(today);
+  const [desktopEnd, setDesktopEnd] = useState(today);
+  const [desktopPeriodKey, setDesktopPeriodKey] = useState("");
+  const [desktopTopSortBy, setDesktopTopSortBy] = useState<"UNITS" | "REVENUE">("UNITS");
+  const [desktopMemberQuery, setDesktopMemberQuery] = useState("");
+  const [desktopLoading, setDesktopLoading] = useState(false);
+  const [desktopError, setDesktopError] = useState<string | null>(null);
+  const [desktopHistory, setDesktopHistory] = useState<DesktopSalesHistoryDataset | null>(null);
+  const [desktopHistoryBounds, setDesktopHistoryBounds] = useState<{ startMs: number; endMs: number } | null>(null);
+  const [desktopHistoryPaging, setDesktopHistoryPaging] = useState(false);
+  const [desktopProfit, setDesktopProfit] = useState<ProfitMarginDataset | null>(null);
+  const [desktopSuppliers, setDesktopSuppliers] = useState<SupplierPurchasesDataset | null>(null);
+  const [desktopTopProducts, setDesktopTopProducts] = useState<TopProductsDataset | null>(null);
+  const [desktopMembership, setDesktopMembership] = useState<MembershipAllocationDataset | null>(null);
+  const [desktopReceivables, setDesktopReceivables] = useState<ReceivablesDataset | null>(null);
+  const [desktopFinance, setDesktopFinance] = useState<OperationalFinanceDataset | null>(null);
+  const [desktopDeposits, setDesktopDeposits] = useState<ShiftDepositsDataset | null>(null);
+  const desktopSeqRef = useRef(0);
+
+  async function loadDesktopDatasets(): Promise<void> {
+    if (!candidateDesktopEnabled) return;
+    const startMs = parseDay(desktopStart);
+    const endMs = exclusiveEndMs(desktopEnd);
+    if (startMs === null || endMs === null || startMs >= endMs) {
+      setDesktopError("Rentang tanggal laporan desktop tidak valid (mulai wajib <= akhir).");
+      return;
+    }
+    const trimmedPeriod = desktopPeriodKey.trim();
+    if (trimmedPeriod !== "" && !isReportPeriodKey(trimmedPeriod)) {
+      setDesktopError("Periode member/piutang wajib format YYYY-MM atau dikosongkan.");
+      return;
+    }
+    const seq = ++desktopSeqRef.current;
+    setDesktopHistoryPaging(false);
+    setDesktopLoading(true);
+    setDesktopError(null);
+    try {
+      const periodFilter = trimmedPeriod === "" ? {} : { periodKey: trimmedPeriod };
+      const [hist, profit, suppliers, topProd, membership, receivables, finance, deposits] =
+        await Promise.all([
+          dataSource.getDesktopSalesHistory
+            ? dataSource.getDesktopSalesHistory({ startMs, endMs, limit: 100 })
+            : Promise.resolve(null),
+          dataSource.getProfitMarginDataset
+            ? dataSource.getProfitMarginDataset({ startMs, endMs })
+            : Promise.resolve(null),
+          dataSource.getSupplierPurchasesDataset
+            ? dataSource.getSupplierPurchasesDataset({ startMs, endMs })
+            : Promise.resolve(null),
+          dataSource.getTopProductsDataset
+            ? dataSource.getTopProductsDataset({ startMs, endMs, sortBy: desktopTopSortBy })
+            : Promise.resolve(null),
+          dataSource.getMembershipAllocationDataset
+            ? dataSource.getMembershipAllocationDataset(periodFilter)
+            : Promise.resolve(null),
+          dataSource.getReceivablesDataset
+            ? dataSource.getReceivablesDataset(periodFilter)
+            : Promise.resolve(null),
+          dataSource.getOperationalFinanceDataset
+            ? dataSource.getOperationalFinanceDataset({ startMs, endMs })
+            : Promise.resolve(null),
+          dataSource.getShiftDepositsDataset
+            ? dataSource.getShiftDepositsDataset({ startMs, endMs })
+            : Promise.resolve(null),
+        ]);
+      if (seq !== desktopSeqRef.current) return;
+      setDesktopHistory(hist);
+      setDesktopHistoryBounds(hist ? { startMs, endMs } : null);
+      setDesktopProfit(profit);
+      setDesktopSuppliers(suppliers);
+      setDesktopTopProducts(topProd);
+      setDesktopMembership(membership);
+      setDesktopReceivables(receivables);
+      setDesktopFinance(finance);
+      setDesktopDeposits(deposits);
+    } catch (error) {
+      if (seq !== desktopSeqRef.current) return;
+      if (error instanceof ApiError && error.isSessionExpired) {
+        onSessionExpired();
+        return;
+      }
+      setDesktopError(error instanceof Error ? error.message : "Dataset laporan desktop gagal dimuat.");
+    } finally {
+      if (seq === desktopSeqRef.current) setDesktopLoading(false);
+    }
+  }
+
+  async function loadNextDesktopHistoryPage(): Promise<void> {
+    if (
+      !candidateDesktopEnabled ||
+      !dataSource.getDesktopSalesHistory ||
+      !desktopHistory?.hasMore ||
+      !desktopHistory.nextCursor ||
+      !desktopHistoryBounds ||
+      desktopLoading ||
+      desktopHistoryPaging
+    ) {
+      return;
+    }
+    const { startMs, endMs } = desktopHistoryBounds;
+    const seq = desktopSeqRef.current;
+    setDesktopHistoryPaging(true);
+    try {
+      const next = await dataSource.getDesktopSalesHistory({
+        startMs,
+        endMs,
+        limit: 100,
+        cursorCommittedAtMs: desktopHistory.nextCursor.committedAtMs,
+        cursorSaleId: desktopHistory.nextCursor.saleId,
+      });
+      if (seq !== desktopSeqRef.current) return;
+      setDesktopHistory((prev) => {
+        if (!prev) return next;
+        const seen = new Set(prev.items.map((item) => item.saleId));
+        const merged = [...prev.items, ...next.items.filter((item) => !seen.has(item.saleId))];
+        return {
+          ...next,
+          items: merged,
+        };
+      });
+    } catch (error) {
+      if (seq !== desktopSeqRef.current) return;
+      if (error instanceof ApiError && error.isSessionExpired) {
+        onSessionExpired();
+        return;
+      }
+      setDesktopError(error instanceof Error ? error.message : "Halaman riwayat berikutnya gagal dimuat.");
+    } finally {
+      if (seq === desktopSeqRef.current) setDesktopHistoryPaging(false);
+    }
+  }
+
   const handleError = useCallback(
     (error: unknown, fallback: string) => {
       if (error instanceof ApiError && error.isSessionExpired) {
@@ -1044,6 +1187,18 @@ export function ReportsPage({
           >
             <IconFileSpreadsheet size={18} />
             <span>Tagihan Member</span>
+          </button>
+        )}
+        {candidateDesktopEnabled && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "desktop"}
+            className={activeTab === "desktop" ? "admin-tab admin-tab--active" : "admin-tab"}
+            onClick={() => setActiveTab("desktop")}
+          >
+            <IconBarChart size={18} />
+            <span>Laporan Desktop</span>
           </button>
         )}
       </div>
@@ -1843,6 +1998,348 @@ export function ReportsPage({
           </section>
         </div>
       )}
+      {/* TAB 6: LAPORAN DESKTOP KANDIDAT V2-WP-041 (ADMIN SAJA, FAIL-CLOSED) */}
+      {activeTab === "desktop" && !isAdmin && (
+        <p className="field-error" role="alert">
+          Laporan desktop kandidat hanya dapat diakses oleh ADMIN.
+        </p>
+      )}
+      {activeTab === "desktop" && candidateDesktopEnabled && (
+        <div className="admin-card" aria-label="Laporan desktop lintas domain kandidat">
+          <div className="admin-card__header">
+            <div>
+              <h2 className="admin-card__title">Laporan Desktop Lintas Domain (Kandidat V2-WP-041 — Sandbox)</h2>
+              <p className="admin-card__desc">
+                Membaca dataset agregasi backend V2-WP-040. Fitur belum aktif untuk toko; kebijakan BIZ-04..17 tetap pending.
+              </p>
+            </div>
+            <span className="cashier-chip cashier-chip--warning">SEBAGIAN — BIZ PENDING</span>
+          </div>
+
+          <div className="admin-toolbar" style={{ background: "var(--color-bg)", marginBottom: "16px" }}>
+            <div className="admin-toolbar__controls">
+              <div className="admin-toolbar__field">
+                <label className="field-label" htmlFor="desktop-start">Tanggal mulai</label>
+                <input id="desktop-start" type="date" className="input" value={desktopStart} onChange={(e) => setDesktopStart(e.target.value)} />
+              </div>
+              <div className="admin-toolbar__field">
+                <label className="field-label" htmlFor="desktop-end">Tanggal akhir</label>
+                <input id="desktop-end" type="date" className="input" value={desktopEnd} onChange={(e) => setDesktopEnd(e.target.value)} />
+              </div>
+              <div className="admin-toolbar__field">
+                <label className="field-label" htmlFor="desktop-period">Periode Member (YYYY-MM)</label>
+                <input id="desktop-period" className="input" value={desktopPeriodKey} onChange={(e) => setDesktopPeriodKey(e.target.value)} placeholder="Opsional" />
+              </div>
+              <div className="admin-toolbar__field">
+                <label className="field-label" htmlFor="desktop-sort">Urutkan Terlaris</label>
+                <select id="desktop-sort" className="input" value={desktopTopSortBy} onChange={(e) => setDesktopTopSortBy(e.target.value as "UNITS" | "REVENUE")}>
+                  <option value="UNITS">Unit Terjual</option>
+                  <option value="REVENUE">Omzet</option>
+                </select>
+              </div>
+              <div className="admin-toolbar__field">
+                <label className="field-label" htmlFor="desktop-member-search">Cari Member (Kode / Nama / ID)</label>
+                <input
+                  id="desktop-member-search"
+                  className="input"
+                  value={desktopMemberQuery}
+                  onChange={(e) => setDesktopMemberQuery(e.target.value)}
+                  placeholder="Nol awal dipertahankan, mis. 00123"
+                />
+              </div>
+            </div>
+            <div className="admin-toolbar__actions">
+              <Button variant="primary" disabled={desktopLoading} onClick={() => void loadDesktopDatasets()}>
+                <IconRefresh size={16} />
+                <span>{desktopLoading ? "Memuat…" : "Muat Laporan Desktop"}</span>
+              </Button>
+            </div>
+          </div>
+
+          {desktopError && <p className="field-error" role="alert">{desktopError}</p>}
+
+          {desktopProfit && (
+            <section aria-label="Ringkasan keuntungan dan margin" style={{ marginBottom: "16px" }}>
+              <h3>Keuntungan &amp; Margin (V2-TASK-154)</h3>
+              <p data-testid="desktop-profit-summary">
+                Omzet total: <MoneyText amountRp={desktopProfit.totalRevenueRp} /> · HPP diketahui:{" "}
+                {desktopProfit.knownCostRp === null ? "N/A" : <MoneyText amountRp={desktopProfit.knownCostRp} />} ·{" "}
+                Laba kotor:{" "}
+                {desktopProfit.grossProfitOnKnownCostRp === null ? (
+                  <strong>N/A</strong>
+                ) : (
+                  <strong><MoneyText amountRp={desktopProfit.grossProfitOnKnownCostRp} /></strong>
+                )}{" "}
+                · Margin:{" "}
+                {desktopProfit.marginPctOnKnownCost === null ? "N/A" : `${desktopProfit.marginPctOnKnownCost}%`} ·{" "}
+                Item tanpa HPP: {desktopProfit.missingCostItemCount}
+              </p>
+            </section>
+          )}
+
+          {desktopFinance && (
+            <section aria-label="Ringkasan keuangan operasional" style={{ marginBottom: "16px" }}>
+              <h3>Keuangan Operasional: Fisik vs Non-Kas (V2-TASK-165)</h3>
+              <p>
+                <strong>Kas Fisik:</strong> Penjualan tunai <MoneyText amountRp={desktopFinance.physicalCash.cashSalesRp} /> ·{" "}
+                Pelunasan piutang tunai <MoneyText amountRp={desktopFinance.physicalCash.cashReceivableRepaidRp} /> ·{" "}
+                Kas masuk operasional <MoneyText amountRp={desktopFinance.physicalCash.operationalCashInRp} /> ·{" "}
+                Kas keluar operasional <MoneyText amountRp={desktopFinance.physicalCash.operationalCashOutRp} /> ·{" "}
+                Pembayaran supplier <MoneyText amountRp={desktopFinance.physicalCash.supplierCashOutRp} /> ·{" "}
+                Arus kas fisik bersih: <strong><MoneyText amountRp={desktopFinance.physicalCash.netPhysicalCashFlowRp} /></strong>
+              </p>
+              <p className="muted">
+                <strong>Non-Kas:</strong> QRIS <MoneyText amountRp={desktopFinance.nonCash.qrisManualRp} /> ·{" "}
+                Alokasi <MoneyText amountRp={desktopFinance.nonCash.allocationUsedRp} /> ·{" "}
+                Kredit <MoneyText amountRp={desktopFinance.nonCash.creditChargedRp} /> ·{" "}
+                Transfer <MoneyText amountRp={desktopFinance.nonCash.bankRepaidRp} /> ·{" "}
+                Potongan gaji <MoneyText amountRp={desktopFinance.nonCash.salaryDeductionRp} />
+              </p>
+            </section>
+          )}
+
+          {desktopSuppliers && (
+            <section aria-label="Pembelian per supplier" style={{ marginBottom: "16px" }}>
+              <h3>Pembelian per Supplier (V2-TASK-156)</h3>
+              {desktopSuppliers.suppliers.length === 0 ? (
+                <p className="muted">Belum ada penerimaan pada periode ini.</p>
+              ) : (
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>Supplier</th>
+                        <th className="num">Penerimaan</th>
+                        <th className="num">Unit</th>
+                        <th className="num">Cakupan Harga</th>
+                        <th className="num">Total Diketahui</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {desktopSuppliers.suppliers.map((s) => (
+                        <tr key={s.supplierId}>
+                          <td>{s.supplierName}</td>
+                          <td className="num">{s.receiptCount}</td>
+                          <td className="num">{s.totalUnits}</td>
+                          <td className="num">{s.coveragePct}%</td>
+                          <td className="num"><MoneyText amountRp={s.totalKnownPurchaseRp} /></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
+
+          {desktopTopProducts && (
+            <section aria-label="Produk terlaris" style={{ marginBottom: "16px" }}>
+              <h3>Produk Terlaris — Urut {desktopTopProducts.sortBy} (V2-TASK-159)</h3>
+              {desktopTopProducts.products.length === 0 ? (
+                <p className="muted">Belum ada penjualan produk pada periode ini.</p>
+              ) : (
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>SKU</th>
+                        <th>Produk</th>
+                        <th className="num">Unit</th>
+                        <th className="num">Omzet</th>
+                        <th className="num">Nota</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {desktopTopProducts.products.map((p) => (
+                        <tr key={p.productId}>
+                          <td><code>{p.sku}</code></td>
+                          <td>{p.name}</td>
+                          <td className="num">{p.totalUnits}</td>
+                          <td className="num"><MoneyText amountRp={p.totalRevenueRp} /></td>
+                          <td className="num">{p.saleCount}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
+
+          {desktopMembership && (
+            <section aria-label="Laporan membership alokasi" style={{ marginBottom: "16px" }}>
+              <h3>Laporan Membership Alokasi (V2-TASK-161)</h3>
+              {(() => {
+                const q = desktopMemberQuery.trim().toLowerCase();
+                const filtered = q === ""
+                  ? desktopMembership.rows
+                  : desktopMembership.rows.filter(
+                      (r) =>
+                        r.memberCode.toLowerCase().includes(q) ||
+                        r.fullName.toLowerCase().includes(q) ||
+                        String(r.memberId) === q,
+                    );
+                return filtered.length === 0 ? (
+                  <p className="muted">Tidak ada entri alokasi member yang cocok.</p>
+                ) : (
+                  <div className="table-wrap">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>Member</th>
+                          <th>Periode</th>
+                          <th className="num">Top-up</th>
+                          <th className="num">Debit</th>
+                          <th className="num">Saldo</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filtered.map((r) => (
+                          <tr key={`${r.memberId}-${r.periodKey}`}>
+                            <td>#{r.memberId} — <code>{r.memberCode}</code> — {r.fullName} ({r.memberGroup})</td>
+                            <td>{r.periodKey}</td>
+                            <td className="num"><MoneyText amountRp={r.topUpTotalRp} /></td>
+                            <td className="num"><MoneyText amountRp={r.debitTotalRp} /></td>
+                            <td className="num"><MoneyText amountRp={r.balanceRp} /></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()}
+            </section>
+          )}
+
+          {desktopReceivables && (
+            <section aria-label="Laporan piutang dan pelunasan" style={{ marginBottom: "16px" }}>
+              <h3>Piutang &amp; Pelunasan Member (V2-TASK-163)</h3>
+              {(() => {
+                const q = desktopMemberQuery.trim().toLowerCase();
+                const filtered = q === ""
+                  ? desktopReceivables.rows
+                  : desktopReceivables.rows.filter(
+                      (r) =>
+                        r.memberCode.toLowerCase().includes(q) ||
+                        r.fullName.toLowerCase().includes(q) ||
+                        String(r.memberId) === q,
+                    );
+                return filtered.length === 0 ? (
+                  <p className="muted">Tidak ada entri piutang member yang cocok.</p>
+                ) : (
+                  <div className="table-wrap">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>Member</th>
+                          <th>Periode</th>
+                          <th className="num">Kredit</th>
+                          <th className="num">Lunas Tunai</th>
+                          <th className="num">Lunas Non-Tunai</th>
+                          <th className="num">Sisa Piutang</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filtered.map((r) => (
+                          <tr key={`${r.memberId}-${r.periodKey}`}>
+                            <td>#{r.memberId} — <code>{r.memberCode}</code> — {r.fullName}</td>
+                            <td>{r.periodKey}</td>
+                            <td className="num"><MoneyText amountRp={r.creditAddedRp} /></td>
+                            <td className="num"><MoneyText amountRp={r.cashRepaidRp} /></td>
+                            <td className="num"><MoneyText amountRp={r.nonCashRepaidRp} /></td>
+                            <td className="num"><MoneyText amountRp={r.outstandingRp} /></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()}
+            </section>
+          )}
+
+          {desktopDeposits && (
+            <section aria-label="Setoran kasir per shift" style={{ marginBottom: "16px" }}>
+              <h3>Setoran Kasir per Shift (V2-TASK-167)</h3>
+              {desktopDeposits.shifts.length === 0 ? (
+                <p className="muted">Belum ada shift pada periode ini.</p>
+              ) : (
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>Shift</th>
+                        <th>Kasir</th>
+                        <th className="num">Modal</th>
+                        <th className="num">Tunai Tersimpan</th>
+                        <th className="num">QRIS Tersimpan</th>
+                        <th className="num">Setoran</th>
+                        <th className="num">Selisih</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {desktopDeposits.shifts.map((s) => (
+                        <tr key={s.shiftId}>
+                          <td>#{s.shiftId}</td>
+                          <td>{s.cashierUsername ?? "—"}</td>
+                          <td className="num"><MoneyText amountRp={s.openingCashRp} /></td>
+                          <td className="num">{s.savedCashTotalRp === null ? "N/A" : <MoneyText amountRp={s.savedCashTotalRp} />}</td>
+                          <td className="num">{s.savedQrisTotalRp === null ? "N/A" : <MoneyText amountRp={s.savedQrisTotalRp} />}</td>
+                          <td className="num">{s.declaredCashRp === null ? "N/A" : <MoneyText amountRp={s.declaredCashRp} />}</td>
+                          <td className="num">{s.varianceRp === null ? "N/A" : <MoneyText amountRp={s.varianceRp} />}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
+
+          {desktopHistory && (
+            <section aria-label="Riwayat transaksi keyset desktop">
+              <h3>Riwayat Transaksi Desktop (Keyset — {desktopHistory.items.length} baris dimuat)</h3>
+              {desktopHistory.items.length === 0 ? (
+                <p className="muted">Tidak ada transaksi pada periode ini.</p>
+              ) : (
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>No. Struk</th>
+                        <th>Shift</th>
+                        <th className="num">Total</th>
+                        <th>Pembayaran</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {desktopHistory.items.map((item) => (
+                        <tr key={item.saleId}>
+                          <td><code>{item.saleNo}</code></td>
+                          <td>#{item.shiftId}</td>
+                          <td className="num"><MoneyText amountRp={item.totalRp} /></td>
+                          <td>{item.payments.map((p) => `${p.method}: Rp${p.amountRp}`).join(", ")}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {desktopHistory.hasMore && (
+                <Button
+                  variant="secondary"
+                  disabled={desktopLoading || desktopHistoryPaging}
+                  onClick={() => void loadNextDesktopHistoryPage()}
+                  style={{ marginTop: "8px" }}
+                >
+                  {desktopHistoryPaging ? "Memuat halaman berikutnya…" : "Muat Halaman Berikutnya"}
+                </Button>
+              )}
+            </section>
+          )}
+        </div>
+      )}
+
       {configOpen && <div className="dialog-backdrop"><div ref={configDialogRef} onKeyDown={handleConfigDialogKeyDown} className="dialog" role="dialog" aria-modal="true" aria-labelledby="sheets-config-title">
         <h2 id="sheets-config-title">Konfigurasi Google Sheets</h2>
         <p>Pastikan tujuan spreadsheet sudah benar. Dalam sandbox, gunakan data sintetis hanya dengan persetujuan. Hanya penjualan baru sejak konfigurasi disimpan yang akan dikirim setelah restart; histori dan antrean lama tidak dipindahkan.</p>

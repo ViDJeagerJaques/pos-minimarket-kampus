@@ -741,6 +741,21 @@ export interface PosDataSource {
   validateEdcManualPayment?: (input: EdcManualValidationInput) => Promise<EdcManualValidationResult>;
   // Kandidat V2-WP-031 (terhubung ke domain V2-WP-030; opsional agar mock lama tidak rusak)
   candidateMemberEnabled?: boolean;
+  // Kandidat V2-WP-041 (terhubung ke domain V2-WP-040; default nonaktif / fail-closed)
+  candidateDesktopReportsEnabled?: boolean;
+  getDesktopSalesHistory?: (filter: DesktopSalesHistoryFilter) => Promise<DesktopSalesHistoryDataset>;
+  getProfitMarginDataset?: (filter: DailyReportFilter) => Promise<ProfitMarginDataset>;
+  getSupplierPurchasesDataset?: (filter: DailyReportFilter) => Promise<SupplierPurchasesDataset>;
+  getTopProductsDataset?: (
+    filter: DailyReportFilter & { sortBy?: "UNITS" | "REVENUE"; limit?: number },
+  ) => Promise<TopProductsDataset>;
+  getMembershipAllocationDataset?: (filter?: { periodKey?: string }) => Promise<MembershipAllocationDataset>;
+  getReceivablesDataset?: (filter?: {
+    periodKey?: string;
+    onlyOutstanding?: boolean;
+  }) => Promise<ReceivablesDataset>;
+  getOperationalFinanceDataset?: (filter: DailyReportFilter) => Promise<OperationalFinanceDataset>;
+  getShiftDepositsDataset?: (filter: DailyReportFilter) => Promise<ShiftDepositsDataset>;
   createMember?: (input: CreateMemberCandidateInput) => Promise<MemberPublicSummary>;
   lookupMembers?: (query: LookupMembersQuery) => Promise<MemberPublicSummary[]>;
   setMemberStatus?: (memberId: number, input: SetMemberStatusInput) => Promise<MemberPublicSummary>;
@@ -1449,4 +1464,186 @@ export interface MemberFundingProofDto {
   receivableBalanceAfterRp?: number;
   amountRp?: number;
   evidenceRef?: string | null;
+}
+
+export interface DesktopSalesHistoryFilter extends DailyReportFilter {
+  limit?: number;
+  cursorCommittedAtMs?: number;
+  cursorSaleId?: number;
+}
+
+export interface DesktopSalesHistoryRow {
+  saleId: number;
+  saleNo: string;
+  committedAtMs: number;
+  shiftId: number;
+  cashierUsername: string | null;
+  totalRp: number;
+  payments: Array<{ method: string; amountRp: number }>;
+}
+
+export interface DesktopSalesHistoryDataset {
+  candidateStatus: "CANDIDATE_PENDING_BIZ";
+  pendingBiz: string[];
+  items: DesktopSalesHistoryRow[];
+  hasMore: boolean;
+  nextCursor: { committedAtMs: number; saleId: number } | null;
+}
+
+export interface ProfitMarginProductRow {
+  productId: number;
+  sku: string;
+  name: string;
+  unitsSold: number;
+  revenueRp: number;
+  knownCostUnits: number;
+  missingCostUnits: number;
+  knownCostRevenueRp: number;
+  knownCostRp: number | null;
+  grossProfitOnKnownCostRp: number | null;
+  marginPctOnKnownCost: number | null;
+}
+
+export interface ProfitMarginDataset {
+  candidateStatus: "CANDIDATE_PENDING_BIZ";
+  pendingBiz: string[];
+  startMs: number;
+  endMs: number;
+  totalRevenueRp: number;
+  knownCostRevenueRp: number;
+  knownCostRp: number | null;
+  grossProfitOnKnownCostRp: number | null;
+  marginPctOnKnownCost: number | null;
+  missingCostItemCount: number;
+  costCoveragePct: number | null;
+  products: ProfitMarginProductRow[];
+}
+
+export interface SupplierPurchaseRow {
+  supplierId: number;
+  supplierName: string;
+  receiptCount: number;
+  totalUnits: number;
+  pricedItemCount: number;
+  unpricedItemCount: number;
+  totalKnownPurchaseRp: number;
+  coveragePct: number;
+}
+
+export interface SupplierPurchasesDataset {
+  candidateStatus: "CANDIDATE_PENDING_BIZ";
+  pendingBiz: string[];
+  startMs: number;
+  endMs: number;
+  totalKnownPurchaseRp: number;
+  suppliers: SupplierPurchaseRow[];
+}
+
+export interface TopProductRow {
+  productId: number;
+  sku: string;
+  name: string;
+  totalUnits: number;
+  totalRevenueRp: number;
+  saleCount: number;
+}
+
+export interface TopProductsDataset {
+  candidateStatus: "CANDIDATE_PENDING_BIZ";
+  pendingBiz: string[];
+  startMs: number;
+  endMs: number;
+  sortBy: "UNITS" | "REVENUE";
+  products: TopProductRow[];
+}
+
+export interface MembershipAllocationRow {
+  memberId: number;
+  memberCode: string;
+  fullName: string;
+  memberGroup: string;
+  periodKey: string;
+  topUpTotalRp: number;
+  debitTotalRp: number;
+  adjustmentTotalRp: number;
+  balanceRp: number;
+}
+
+export interface MembershipAllocationDataset {
+  candidateStatus: "CANDIDATE_PENDING_BIZ";
+  pendingBiz: string[];
+  periodKey: string | null;
+  totalTopUpRp: number;
+  totalDebitRp: number;
+  totalBalanceRp: number;
+  rows: MembershipAllocationRow[];
+}
+
+export interface ReceivableSummaryRow {
+  memberId: number;
+  memberCode: string;
+  fullName: string;
+  memberGroup: string;
+  periodKey: string;
+  creditAddedRp: number;
+  cashRepaidRp: number;
+  nonCashRepaidRp: number;
+  outstandingRp: number;
+}
+
+export interface ReceivablesDataset {
+  candidateStatus: "CANDIDATE_PENDING_BIZ";
+  pendingBiz: string[];
+  periodKey: string | null;
+  totalCreditAddedRp: number;
+  totalCashRepaidRp: number;
+  totalNonCashRepaidRp: number;
+  totalOutstandingRp: number;
+  rows: ReceivableSummaryRow[];
+}
+
+export interface OperationalFinanceDataset {
+  candidateStatus: "CANDIDATE_PENDING_BIZ";
+  pendingBiz: string[];
+  startMs: number;
+  endMs: number;
+  physicalCash: {
+    cashSalesRp: number;
+    cashReceivableRepaidRp: number;
+    operationalCashInRp: number;
+    operationalCashOutRp: number;
+    supplierCashOutRp: number;
+    netPhysicalCashFlowRp: number;
+  };
+  nonCash: {
+    qrisManualRp: number;
+    allocationUsedRp: number;
+    creditChargedRp: number;
+    bankRepaidRp: number;
+    salaryDeductionRp: number;
+  };
+}
+
+export interface ShiftDepositRow {
+  shiftId: number;
+  cashierUsername: string | null;
+  openedAtMs: number;
+  closedAtMs: number | null;
+  openingCashRp: number;
+  savedCashTotalRp: number | null;
+  savedQrisTotalRp: number | null;
+  declaredCashRp: number | null;
+  varianceRp: number | null;
+  varianceNote: string | null;
+  operationalCashInRp: number;
+  operationalCashOutRp: number;
+  supplierCashOutRp: number;
+}
+
+export interface ShiftDepositsDataset {
+  candidateStatus: "CANDIDATE_PENDING_BIZ";
+  pendingBiz: string[];
+  startMs: number;
+  endMs: number;
+  shifts: ShiftDepositRow[];
 }

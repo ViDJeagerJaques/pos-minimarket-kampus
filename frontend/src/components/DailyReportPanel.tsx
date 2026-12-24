@@ -17,6 +17,8 @@ import { MoneyText } from "./MoneyText";
 interface DailyReportPanelProps {
   dataSource: PosDataSource;
   onSessionExpired: () => void;
+  initialStartDate?: string;
+  initialEndDate?: string;
 }
 
 export function toDateInputValue(date: Date): string {
@@ -65,10 +67,15 @@ function formatTime(ms: number): string {
  * [start,end) epoch ms dan menampilkan angka yang dikembalikan backend; tidak
  * menjumlahkan ulang total utama di browser.
  */
-export function DailyReportPanel({ dataSource, onSessionExpired }: DailyReportPanelProps) {
+export function DailyReportPanel({
+  dataSource,
+  onSessionExpired,
+  initialStartDate,
+  initialEndDate,
+}: DailyReportPanelProps) {
   const today = toDateInputValue(new Date());
-  const [startDate, setStartDate] = useState(today);
-  const [endDate, setEndDate] = useState(today);
+  const [startDate, setStartDate] = useState(initialStartDate ?? today);
+  const [endDate, setEndDate] = useState(initialEndDate ?? today);
   const [shiftId, setShiftId] = useState("");
   const [report, setReport] = useState<DailyReport | null>(null);
   const [error, setError] = useState<string | null>(null);

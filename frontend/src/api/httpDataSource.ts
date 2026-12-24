@@ -156,6 +156,8 @@ export type HttpDataSourceOptions = {
   timeoutMs?: number;
   /** Flag eksplisit kandidat member V2-WP-031 (fail-closed: default false agar tidak aktif ke toko). */
   candidateMemberEnabled?: boolean;
+  /** Flag eksplisit kandidat laporan desktop V2-WP-041 (fail-closed: default false agar tidak aktif ke toko). */
+  candidateDesktopReportsEnabled?: boolean;
 };
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
@@ -928,6 +930,19 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
       );
     }
   }
+  const candidateDesktopReportsEnabled =
+    options.candidateDesktopReportsEnabled === true ||
+    (options.candidateDesktopReportsEnabled === undefined &&
+      (import.meta as { env?: Record<string, unknown> }).env?.VITE_CANDIDATE_DESKTOP_REPORTS_ENABLED === "true");
+  function assertCandidateDesktopReportsEnabled(): void {
+    if (!candidateDesktopReportsEnabled) {
+      throw new ApiError(
+        403,
+        "FORBIDDEN",
+        "Fitur kandidat laporan desktop V2-WP-041 nonaktif (fail-closed) sampai diaktifkan secara eksplisit.",
+      );
+    }
+  }
   /** Token mentah hanya di memori. Jangan pindahkan ke localStorage (AUTHORIZATION §2). */
   let token: string | null = null;
   /** Monotonic counter untuk mengabaikan respons dari sesi/upaya login yang sudah usang. */
@@ -1521,6 +1536,7 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     authMode: "LOCAL_API",
     catalogMode: "LOCAL_API",
     candidateMemberEnabled,
+    candidateDesktopReportsEnabled,
     async getExcelSync() { const data = await request("GET", "/sync/excel", undefined, requireToken()); if (!isRecord(data) || (data.file !== null && typeof data.file !== "string") || (data.lastSync !== null && !isNonNegativeInt(data.lastSync))) throw invalidResponse("Status Excel tidak valid."); return { file: data.file as string | null, lastSync: data.lastSync as number | null }; },
     async configureExcelSync(file) { const data = await request("POST", "/sync/excel/config", { file }, requireToken()); if (!isRecord(data) || typeof data.file !== "string" || (data.lastSync !== null && !isNonNegativeInt(data.lastSync))) throw invalidResponse("Konfigurasi Excel tidak valid."); return { file: data.file, lastSync: data.lastSync as number | null }; },
     async runExcelSync() { const data = await request("POST", "/sync/excel/run", {}, requireToken()); if (!isRecord(data) || typeof data.file !== "string" || !isNonNegativeInt(data.lastSync)) throw invalidResponse("Hasil Excel tidak valid."); return { file: data.file, lastSync: data.lastSync }; },
@@ -2167,6 +2183,95 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
         throw invalidResponse("Respons rekap tagihan member tidak valid.");
       }
       return data;
+    },
+    async getDesktopSalesHistory(filter) {
+      assertCandidateDesktopReportsEnabled();
+      const params = new URLSearchParams();
+      params.set("start", String(filter.startMs));
+      params.set("end", String(filter.endMs));
+      if (filter.shiftId !== undefined && filter.shiftId !== null) params.set("shiftId", String(filter.shiftId));
+      if (filter.limit !== undefined) params.set("limit", String(filter.limit));
+      if (filter.cursorCommittedAtMs !== undefined) params.set("cursorCommittedAtMs", String(filter.cursorCommittedAtMs));
+      if (filter.cursorSaleId !== undefined) params.set("cursorSaleId", String(filter.cursorSaleId));
+      const data = await request("GET", `/reports/desktop/sales-history?${params.toString()}`, undefined, requireToken());
+      if (!isRecord(data) || !Array.isArray(data.items) || typeof data.hasMore !== "boolean") {
+        throw invalidResponse("Respons riwayat penjualan desktop tidak valid.");
+      }
+      return data as unknown as import("./types").DesktopSalesHistoryDataset;
+    },
+    async getProfitMarginDataset(filter) {
+      assertCandidateDesktopReportsEnabled();
+      const params = new URLSearchParams({ start: String(filter.startMs), end: String(filter.endMs) });
+      if (filter.shiftId !== undefined && filter.shiftId !== null) params.set("shiftId", String(filter.shiftId));
+      const data = await request("GET", `/reports/desktop/profit-margin?${params.toString()}`, undefined, requireToken());
+      if (!isRecord(data) || !Array.isArray(data.products)) {
+        throw invalidResponse("Respons dataset laba/margin tidak valid.");
+      }
+      return data as unknown as import("./types").ProfitMarginDataset;
+    },
+    async getSupplierPurchasesDataset(filter) {
+      assertCandidateDesktopReportsEnabled();
+      const params = new URLSearchParams({ start: String(filter.startMs), end: String(filter.endMs) });
+      const data = await request("GET", `/reports/desktop/supplier-purchases?${params.toString()}`, undefined, requireToken());
+      if (!isRecord(data) || !Array.isArray(data.suppliers)) {
+        throw invalidResponse("Respons dataset pembelian supplier tidak valid.");
+      }
+      return data as unknown as import("./types").SupplierPurchasesDataset;
+    },
+    async getTopProductsDataset(filter) {
+      assertCandidateDesktopReportsEnabled();
+      const params = new URLSearchParams({ start: String(filter.startMs), end: String(filter.endMs) });
+      if (filter.shiftId !== undefined && filter.shiftId !== null) params.set("shiftId", String(filter.shiftId));
+      if (filter.sortBy) params.set("sortBy", filter.sortBy);
+      if (filter.limit !== undefined) params.set("limit", String(filter.limit));
+      const data = await request("GET", `/reports/desktop/top-products?${params.toString()}`, undefined, requireToken());
+      if (!isRecord(data) || !Array.isArray(data.products)) {
+        throw invalidResponse("Respons dataset produk terlaris tidak valid.");
+      }
+      return data as unknown as import("./types").TopProductsDataset;
+    },
+    async getMembershipAllocationDataset(filter = {}) {
+      assertCandidateDesktopReportsEnabled();
+      const params = new URLSearchParams();
+      if (filter.periodKey && filter.periodKey.trim().length > 0) params.set("periodKey", filter.periodKey.trim());
+      const suffix = params.toString().length > 0 ? `?${params.toString()}` : "";
+      const data = await request("GET", `/reports/desktop/membership${suffix}`, undefined, requireToken());
+      if (!isRecord(data) || !Array.isArray(data.rows)) {
+        throw invalidResponse("Respons dataset membership tidak valid.");
+      }
+      return data as unknown as import("./types").MembershipAllocationDataset;
+    },
+    async getReceivablesDataset(filter = {}) {
+      assertCandidateDesktopReportsEnabled();
+      const params = new URLSearchParams();
+      if (filter.periodKey && filter.periodKey.trim().length > 0) params.set("periodKey", filter.periodKey.trim());
+      if (filter.onlyOutstanding === true) params.set("onlyOutstanding", "true");
+      const suffix = params.toString().length > 0 ? `?${params.toString()}` : "";
+      const data = await request("GET", `/reports/desktop/receivables${suffix}`, undefined, requireToken());
+      if (!isRecord(data) || !Array.isArray(data.rows)) {
+        throw invalidResponse("Respons dataset piutang tidak valid.");
+      }
+      return data as unknown as import("./types").ReceivablesDataset;
+    },
+    async getOperationalFinanceDataset(filter) {
+      assertCandidateDesktopReportsEnabled();
+      const params = new URLSearchParams({ start: String(filter.startMs), end: String(filter.endMs) });
+      if (filter.shiftId !== undefined && filter.shiftId !== null) params.set("shiftId", String(filter.shiftId));
+      const data = await request("GET", `/reports/desktop/operational-finance?${params.toString()}`, undefined, requireToken());
+      if (!isRecord(data) || !isRecord(data.physicalCash) || !isRecord(data.nonCash)) {
+        throw invalidResponse("Respons dataset keuangan operasional tidak valid.");
+      }
+      return data as unknown as import("./types").OperationalFinanceDataset;
+    },
+    async getShiftDepositsDataset(filter) {
+      assertCandidateDesktopReportsEnabled();
+      const params = new URLSearchParams({ start: String(filter.startMs), end: String(filter.endMs) });
+      if (filter.shiftId !== undefined && filter.shiftId !== null) params.set("shiftId", String(filter.shiftId));
+      const data = await request("GET", `/reports/desktop/shift-deposits?${params.toString()}`, undefined, requireToken());
+      if (!isRecord(data) || !Array.isArray(data.shifts)) {
+        throw invalidResponse("Respons dataset setoran shift tidak valid.");
+      }
+      return data as unknown as import("./types").ShiftDepositsDataset;
     },
   };
 }
