@@ -239,3 +239,170 @@ it("Sheets DEMO dialog menguji koneksi dan menyimpan tanpa menampilkan secret se
  expect(saveSheetsConfig).toHaveBeenCalledWith({ webhookUrl: endpoint, secret, futureSalesOnly: true });
  expect((screen.getByLabelText("Secret") as HTMLInputElement).value).toBe("");
 });
+
+describe("V2-WP-041: Laporan Desktop Admin, NEG-01 paginasi >100, NEG-02 non-ADMIN, & OBS-15", () => {
+  it("fail-closed & NEG-02: non-ADMIN tidak melihat tab dan ditolak tanpa memanggil dataset desktop", async () => {
+    const getProfitMarginDataset = vi.fn();
+    const cashierSource: PosDataSource = {
+      ...sourceWith(REPORT),
+      candidateDesktopReportsEnabled: true,
+      getProfitMarginDataset,
+    };
+    const cashierUser = { userId: 2, username: "kasir.lokal", displayName: "Kasir", role: "CASHIER" as const };
+    render(
+      <ReportsPage
+        dataSource={cashierSource}
+        currentUser={cashierUser}
+        onSessionExpired={vi.fn()}
+        initialTab="desktop"
+      />,
+    );
+    expect(screen.queryByRole("tab", { name: /Laporan Desktop/ })).toBeNull();
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("hanya dapat diakses oleh ADMIN");
+    expect(getProfitMarginDataset).not.toHaveBeenCalled();
+  });
+
+  it("NEG-01 & OBS-15: paginasi >100 transaksi bebas duplikat & pencarian member dalam halaman", async () => {
+    const page1Items = Array.from({ length: 100 }, (_, i) => ({
+      saleId: 200 - i,
+      saleNo: `S-${200 - i}`,
+      committedAtMs: 1_766_400_000_000 - i * 1000,
+      shiftId: 1,
+      cashierUsername: "kasir.lokal",
+      totalRp: 2500,
+      payments: [{ method: "CASH", amountRp: 2500 }],
+    }));
+    const page2Items = [
+      // Sertakan 1 duplikat batas (saleId 101) untuk membuktikan deduplikasi + 5 baris baru
+      page1Items[99]!,
+      ...Array.from({ length: 5 }, (_, i) => ({
+        saleId: 100 - i,
+        saleNo: `S-${100 - i}`,
+        committedAtMs: 1_766_399_000_000 - i * 1000,
+        shiftId: 1,
+        cashierUsername: "kasir.lokal",
+        totalRp: 2500,
+        payments: [{ method: "CASH", amountRp: 2500 }],
+      })),
+    ];
+
+    const getDesktopSalesHistory = vi
+      .fn()
+      .mockResolvedValueOnce({
+        candidateStatus: "CANDIDATE_PENDING_BIZ",
+        pendingBiz: ["BIZ-04"],
+        items: page1Items,
+        hasMore: true,
+        nextCursor: { committedAtMs: page1Items[99]!.committedAtMs, saleId: page1Items[99]!.saleId },
+      })
+      .mockResolvedValueOnce({
+        candidateStatus: "CANDIDATE_PENDING_BIZ",
+        pendingBiz: ["BIZ-04"],
+        items: page2Items,
+        hasMore: false,
+        nextCursor: null,
+      });
+
+    const desktopSource: PosDataSource = {
+      ...sourceWith(REPORT),
+      candidateDesktopReportsEnabled: true,
+      getDesktopSalesHistory,
+      getProfitMarginDataset: vi.fn(async () => ({
+        candidateStatus: "CANDIDATE_PENDING_BIZ" as const,
+        pendingBiz: ["BIZ-04", "BIZ-05", "BIZ-06"],
+        startMs: 0,
+        endMs: 1,
+        totalRevenueRp: 262_500,
+        knownCostRevenueRp: 0,
+        knownCostRp: null,
+        grossProfitOnKnownCostRp: null,
+        marginPctOnKnownCost: null,
+        missingCostItemCount: 1,
+        costCoveragePct: 0,
+        products: [],
+      })),
+      getSupplierPurchasesDataset: vi.fn(async () => ({
+        candidateStatus: "CANDIDATE_PENDING_BIZ" as const,
+        pendingBiz: ["BIZ-04", "BIZ-08"],
+        startMs: 0,
+        endMs: 1,
+        totalKnownPurchaseRp: 50_000,
+        suppliers: [
+          {
+            supplierId: 1,
+            supplierName: "Supplier Kampus",
+            receiptCount: 1,
+            totalUnits: 10,
+            pricedItemCount: 1,
+            unpricedItemCount: 0,
+            totalKnownPurchaseRp: 50_000,
+            coveragePct: 100,
+          },
+        ],
+      })),
+      getTopProductsDataset: vi.fn(async () => ({
+        candidateStatus: "CANDIDATE_PENDING_BIZ" as const,
+        pendingBiz: ["BIZ-04"],
+        startMs: 0,
+        endMs: 1,
+        sortBy: "UNITS" as const,
+        products: [{ productId: 1, sku: "SKU-1", name: "Produk Satu", totalUnits: 105, totalRevenueRp: 262_500, saleCount: 105 }],
+      })),
+      getMembershipAllocationDataset: vi.fn(async () => ({
+        candidateStatus: "CANDIDATE_PENDING_BIZ" as const,
+        pendingBiz: ["BIZ-04", "BIZ-12"],
+        periodKey: null,
+        totalTopUpRp: 100_000,
+        totalDebitRp: 20_000,
+        totalBalanceRp: 80_000,
+        rows: [
+          { memberId: 1, memberCode: "00123", fullName: "Budi Santoso", memberGroup: "DOSEN", periodKey: "2026-12", topUpTotalRp: 100_000, debitTotalRp: 20_000, adjustmentTotalRp: 0, balanceRp: 80_000 },
+          { memberId: 2, memberCode: "00456", fullName: "Budi Santoso", memberGroup: "KARYAWAN", periodKey: "2026-12", topUpTotalRp: 50_000, debitTotalRp: 0, adjustmentTotalRp: 0, balanceRp: 50_000 },
+        ],
+      })),
+      getReceivablesDataset: vi.fn(async () => ({
+        candidateStatus: "CANDIDATE_PENDING_BIZ" as const,
+        pendingBiz: ["BIZ-04", "BIZ-15"],
+        periodKey: null,
+        totalCreditAddedRp: 15_000,
+        totalCashRepaidRp: 5_000,
+        totalNonCashRepaidRp: 0,
+        totalOutstandingRp: 10_000,
+        rows: [],
+      })),
+      getOperationalFinanceDataset: vi.fn(async () => ({
+        candidateStatus: "CANDIDATE_PENDING_BIZ" as const,
+        pendingBiz: ["BIZ-04", "BIZ-09", "BIZ-17"],
+        startMs: 0,
+        endMs: 1,
+        physicalCash: { cashSalesRp: 262_500, cashReceivableRepaidRp: 5_000, operationalCashInRp: 0, operationalCashOutRp: 1_000, supplierCashOutRp: 0, netPhysicalCashFlowRp: 266_500 },
+        nonCash: { qrisManualRp: 0, allocationUsedRp: 20_000, creditChargedRp: 15_000, bankRepaidRp: 0, salaryDeductionRp: 0 },
+      })),
+      getShiftDepositsDataset: vi.fn(async () => ({
+        candidateStatus: "CANDIDATE_PENDING_BIZ" as const,
+        pendingBiz: ["BIZ-04", "BIZ-17"],
+        startMs: 0,
+        endMs: 1,
+        shifts: [],
+      })),
+    };
+
+    const user = userEvent.setup();
+    render(<ReportsPage dataSource={desktopSource} currentUser={ADMIN} onSessionExpired={vi.fn()} />);
+    await user.click(screen.getByRole("tab", { name: /Laporan Desktop/ }));
+    await user.click(screen.getByRole("button", { name: /Muat Laporan Desktop/ }));
+
+    expect(await screen.findByText(/100 baris dimuat/)).toBeTruthy();
+    expect(screen.getByTestId("desktop-profit-summary").textContent).toContain("N/A");
+
+    // OBS-15: cari member kode nol awal "00123" dalam halaman tanpa tab tambahan
+    await user.type(screen.getByLabelText(/Cari Member/), "00123");
+    expect(screen.getByText("00123")).toBeTruthy();
+    expect(screen.queryByText("00456")).toBeNull();
+
+    // NEG-01: muat halaman berikutnya melewati 100 baris tanpa duplikat (100 + 5 = 105)
+    await user.click(screen.getByRole("button", { name: /Muat Halaman Berikutnya/ }));
+    expect(await screen.findByText(/105 baris dimuat/)).toBeTruthy();
+  });
+});

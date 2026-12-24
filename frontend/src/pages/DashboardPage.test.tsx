@@ -387,4 +387,44 @@ describe("TASK-040 Dashboard ADMIN", () => {
     }
   });
 
+  it("V2-WP-041 (V2-TASK-146/147/151): rata-rata N/A saat 0, drill-down ke laporan, & laba N/A saat HPP belum valid", async () => {
+    const onNavigate = vi.fn();
+    const emptyApi = source({
+      getDailyReport: vi.fn(async () => ({ ...DAILY, saleCount: 0, totalRp: 0, cash: { totalRp: 0, count: 0 }, qrisManual: { totalRp: 0, count: 0, verifiedCount: 0 }, sales: [] })),
+      candidateDesktopReportsEnabled: true,
+      getProfitMarginDataset: vi.fn(async () => ({
+        candidateStatus: "CANDIDATE_PENDING_BIZ" as const,
+        pendingBiz: ["BIZ-04", "BIZ-05", "BIZ-06"],
+        startMs: 0,
+        endMs: 1,
+        totalRevenueRp: 15_000,
+        knownCostRevenueRp: 0,
+        knownCostRp: null,
+        grossProfitOnKnownCostRp: null,
+        marginPctOnKnownCost: null,
+        missingCostItemCount: 2,
+        costCoveragePct: 0,
+        products: [],
+      })),
+    });
+
+    const view = render(
+      <DashboardPage dataSource={emptyApi} currentUser={ADMIN} onSessionExpired={vi.fn()} onNavigate={onNavigate} />,
+    );
+    expect(await screen.findByTestId("dashboard-avg-tx")).toBeTruthy();
+    expect(screen.getByTestId("dashboard-avg-tx").textContent).toContain("N/A (0 transaksi)");
+    expect(screen.getByTestId("dashboard-profit-na").textContent).toContain("N/A");
+
+    await userEvent.click(screen.getByRole("button", { name: /Lihat Rincian Laporan/ }));
+    expect(onNavigate).toHaveBeenCalledWith("reports");
+    view.unmount();
+
+    const populatedApi = source({
+      getDailyReport: vi.fn(async () => ({ ...DAILY, saleCount: 2, totalRp: 50_000 })),
+    });
+    render(<DashboardPage dataSource={populatedApi} currentUser={ADMIN} onSessionExpired={vi.fn()} />);
+    expect((await screen.findByTestId("dashboard-avg-tx")).textContent).toContain("25.000");
+    expect(screen.queryByTestId("dashboard-profit-na")).toBeNull();
+  });
+
 });

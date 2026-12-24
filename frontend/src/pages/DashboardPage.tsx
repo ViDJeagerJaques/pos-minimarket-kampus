@@ -1,6 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiError } from "../api/errors";
-import type { DailyReport, PosDataSource, SessionUser, StockReport } from "../api/types";
+import type {
+  DailyReport,
+  PosDataSource,
+  ProfitMarginDataset,
+  SessionUser,
+  StockReport,
+} from "../api/types";
 import type { PageId } from "../app/navigation";
 import {
   IconAlertTriangle,
@@ -27,7 +33,7 @@ interface Props {
 }
 
 type DashboardPeriod = "day" | "week" | "month" | "year";
-type Snapshot = { daily: DailyReport; stock: StockReport };
+type Snapshot = { daily: DailyReport; stock: StockReport; profitMargin?: ProfitMarginDataset | null };
 
 function getPeriodRangeMs(dateStr: string, period: DashboardPeriod): { startMs: number; endMs: number } | null {
   const dayStart = parseDay(dateStr);
@@ -156,12 +162,18 @@ export function DashboardPage({ dataSource, currentUser, onSessionExpired, onNav
       throw failure;
     }
     const range = getPeriodRangeMs(request.date, request.period)!;
+    const candidateProfitEnabled =
+      dataSource.candidateDesktopReportsEnabled === true &&
+      typeof dataSource.getProfitMarginDataset === "function";
     Promise.all([
       dataSource.getDailyReport(range).catch(handleReportFailure),
       dataSource.getStockReport({ lowStockThreshold: request.threshold }).catch(handleReportFailure),
+      candidateProfitEnabled
+        ? dataSource.getProfitMarginDataset!(range).catch(() => null)
+        : Promise.resolve(null),
     ])
-      .then(([daily, stock]) => {
-        if (active) setSnapshot({ daily, stock });
+      .then(([daily, stock, profitMargin]) => {
+        if (active) setSnapshot({ daily, stock, profitMargin });
       })
       .catch((failure: unknown) => {
         if (!active) return;
@@ -199,6 +211,9 @@ export function DashboardPage({ dataSource, currentUser, onSessionExpired, onNav
 
   const daily = snapshot?.daily;
   const stock = snapshot?.stock;
+  const profitMargin = snapshot?.profitMargin ?? null;
+  const averageTransactionRp =
+    daily !== undefined && daily.saleCount > 0 ? Math.round(daily.totalRp / daily.saleCount) : null;
   const low = stock?.products.filter((p) => p.low && !p.zero) ?? [];
   const zero = stock?.products.filter((p) => p.zero) ?? [];
 
@@ -411,6 +426,16 @@ export function DashboardPage({ dataSource, currentUser, onSessionExpired, onNav
                 <MoneyText amountRp={daily.totalRp} className="money--total" />
               </div>
               <p className="admin-kpi-card__meta">Penjualan tersimpan (omzet kotor), bukan laba bersih.</p>
+              {onNavigate && (
+                <Button
+                  variant="secondary"
+                  style={{ marginTop: "8px" }}
+                  onClick={() => onNavigate("reports")}
+                >
+                  <span>Lihat Rincian Laporan</span>
+                  <IconArrowRight size={14} />
+                </Button>
+              )}
             </article>
 
             <article className="admin-kpi-card" aria-label="Jumlah transaksi">
@@ -421,7 +446,16 @@ export function DashboardPage({ dataSource, currentUser, onSessionExpired, onNav
                 </span>
               </div>
               <div className="admin-kpi-card__value">{daily.saleCount}</div>
-              <p className="admin-kpi-card__meta">Draft dan transaksi gagal tidak dihitung.</p>
+              <p className="admin-kpi-card__meta" data-testid="dashboard-avg-tx">
+                Draft dan transaksi gagal tidak dihitung. Rata-rata:{" "}
+                {averageTransactionRp !== null ? (
+                  <>
+                    <MoneyText amountRp={averageTransactionRp} /> ({daily.saleCount} transaksi)
+                  </>
+                ) : (
+                  "N/A (0 transaksi)"
+                )}
+              </p>
             </article>
 
             <article className="admin-kpi-card admin-kpi-card--warning dashboard__accent" aria-label="Jumlah stok menipis">
@@ -448,6 +482,32 @@ export function DashboardPage({ dataSource, currentUser, onSessionExpired, onNav
               <p className="admin-kpi-card__meta">Produk dengan saldo 0 unit pada ledger.</p>
             </article>
           </div>
+
+          {dataSource.candidateDesktopReportsEnabled === true && profitMargin && (
+            <div className="admin-card" aria-label="Laba kotor dan margin kandidat">
+              <div className="admin-card__header">
+                <div>
+                  <h2 className="admin-card__title">Laba Kotor &amp; Margin (Kandidat V2-WP-041 — Sandbox)</h2>
+                  <p className="admin-card__desc">
+                    Hanya menghitung transaksi dengan HPP penerimaan tersimpan; item tanpa HPP tidak dianggap Rp0 (BIZ-04..06 PENDING).
+                  </p>
+                </div>
+                <span className="cashier-chip cashier-chip--warning">SEBAGIAN — BIZ-04..06 PENDING</span>
+              </div>
+              {profitMargin.grossProfitOnKnownCostRp === null || profitMargin.knownCostRp === null ? (
+                <p className="muted" data-testid="dashboard-profit-na" style={{ margin: 0 }}>
+                  Laba kotor &amp; margin: <strong>N/A</strong> (HPP tervalidasi belum tersedia; omzet total{" "}
+                  <MoneyText amountRp={profitMargin.totalRevenueRp} />, {profitMargin.missingCostItemCount} item tanpa HPP).
+                </p>
+              ) : (
+                <p style={{ margin: 0 }} data-testid="dashboard-profit-summary">
+                  Laba kotor (HPP diketahui): <strong><MoneyText amountRp={profitMargin.grossProfitOnKnownCostRp} /></strong> ·{" "}
+                  Margin: <strong>{profitMargin.marginPctOnKnownCost !== null ? `${profitMargin.marginPctOnKnownCost}%` : "N/A"}</strong> ·{" "}
+                  Cakupan HPP: <strong>{profitMargin.costCoveragePct ?? 0}%</strong> ({profitMargin.missingCostItemCount} item tanpa HPP).
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Baris 2: Metode Pembayaran (Donut + Nominal) & Penjualan per Shift */}
           <div className="admin-split-grid">
