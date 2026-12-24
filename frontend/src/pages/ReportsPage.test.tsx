@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/errors";
@@ -404,5 +404,99 @@ describe("V2-WP-041: Laporan Desktop Admin, NEG-01 paginasi >100, NEG-02 non-ADM
     // NEG-01: muat halaman berikutnya melewati 100 baris tanpa duplikat (100 + 5 = 105)
     await user.click(screen.getByRole("button", { name: /Muat Halaman Berikutnya/ }));
     expect(await screen.findByText(/105 baris dimuat/)).toBeTruthy();
+  });
+
+  it("V2-WP-041: pagination memakai batas tanggal muat terakhir & menonaktifkan/mereset state saat muat ulang penuh", async () => {
+    let resolvePage2!: (value: Awaited<ReturnType<NonNullable<PosDataSource["getDesktopSalesHistory"]>>>) => void;
+    let resolveReload!: (value: Awaited<ReturnType<NonNullable<PosDataSource["getDesktopSalesHistory"]>>>) => void;
+    let historyCall = 0;
+
+    const getDesktopSalesHistory = vi.fn((_query: { startMs: number; endMs: number; cursorSaleId?: number }) => {
+      historyCall += 1;
+      if (historyCall === 1) {
+        return Promise.resolve({
+          candidateStatus: "CANDIDATE_PENDING_BIZ" as const,
+          pendingBiz: ["BIZ-04", "BIZ-13"],
+          hasMore: true,
+          nextCursor: { committedAtMs: 1_000, saleId: 1 },
+          items: [
+            { saleId: 1, saleNo: "S-1", shiftId: 1, cashierUsername: "kasir", committedAtMs: 1_000, totalRp: 5_000, payments: [{ method: "CASH", amountRp: 5_000 }] },
+          ],
+        });
+      }
+      if (historyCall === 2) {
+        return new Promise<Awaited<ReturnType<NonNullable<PosDataSource["getDesktopSalesHistory"]>>>>((resolve) => {
+          resolvePage2 = resolve;
+        });
+      }
+      return new Promise<Awaited<ReturnType<NonNullable<PosDataSource["getDesktopSalesHistory"]>>>>((resolve) => {
+        resolveReload = resolve;
+      });
+    });
+
+    const desktopSource: PosDataSource = {
+      ...createMockDataSource(),
+      candidateDesktopReportsEnabled: true,
+      getDesktopSalesHistory,
+    };
+
+    const user = userEvent.setup();
+    render(<ReportsPage dataSource={desktopSource} currentUser={ADMIN} onSessionExpired={vi.fn()} />);
+    await user.click(screen.getByRole("tab", { name: /Laporan Desktop/ }));
+
+    const startInput = screen.getByLabelText("Tanggal mulai") as HTMLInputElement;
+    const endInput = screen.getByLabelText("Tanggal akhir") as HTMLInputElement;
+    fireEvent.change(startInput, { target: { value: "2026-12-01" } });
+    fireEvent.change(endInput, { target: { value: "2026-12-02" } });
+
+    await user.click(screen.getByRole("button", { name: /Muat Laporan Desktop/ }));
+    expect(await screen.findByText(/1 baris dimuat/)).toBeTruthy();
+
+    const firstStartMs = getDesktopSalesHistory.mock.calls[0]![0].startMs;
+    const firstEndMs = getDesktopSalesHistory.mock.calls[0]![0].endMs;
+
+    // Ubah kontrol tanggal tanpa klik Muat Laporan Desktop lagi, lalu klik Muat Halaman Berikutnya
+    fireEvent.change(startInput, { target: { value: "2026-12-10" } });
+    fireEvent.change(endInput, { target: { value: "2026-12-15" } });
+
+    const nextBtn = screen.getByRole("button", { name: /Muat Halaman Berikutnya/ }) as HTMLButtonElement;
+    await user.click(nextBtn);
+
+    expect(getDesktopSalesHistory).toHaveBeenCalledTimes(2);
+    expect(getDesktopSalesHistory.mock.calls[1]![0].startMs).toBe(firstStartMs);
+    expect(getDesktopSalesHistory.mock.calls[1]![0].endMs).toBe(firstEndMs);
+
+    // Saat pagination masih berjalan, klik Muat Laporan Desktop: tombol pagination wajib disabled & paging direset
+    await user.click(screen.getByRole("button", { name: /Muat Laporan Desktop/ }));
+    expect((screen.getByRole("button", { name: /Muat Halaman Berikutnya/ }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Selesaikan request pagination basi: tidak boleh menimpa state
+    await act(async () => {
+      resolvePage2({
+        candidateStatus: "CANDIDATE_PENDING_BIZ",
+        pendingBiz: ["BIZ-04", "BIZ-13"],
+        hasMore: false,
+        nextCursor: null,
+        items: [
+          { saleId: 999, saleNo: "STALE-999", shiftId: 1, cashierUsername: "kasir", committedAtMs: 999, totalRp: 1_000, payments: [{ method: "CASH", amountRp: 1_000 }] },
+        ],
+      });
+    });
+    expect(screen.queryByText("STALE-999")).toBeNull();
+
+    // Selesaikan muat ulang penuh
+    await act(async () => {
+      resolveReload({
+        candidateStatus: "CANDIDATE_PENDING_BIZ",
+        pendingBiz: ["BIZ-04", "BIZ-13"],
+        hasMore: true,
+        nextCursor: { committedAtMs: 2_000, saleId: 2 },
+        items: [
+          { saleId: 2, saleNo: "NEW-2", shiftId: 1, cashierUsername: "kasir", committedAtMs: 2_000, totalRp: 7_000, payments: [{ method: "CASH", amountRp: 7_000 }] },
+        ],
+      });
+    });
+    expect(await screen.findByText("NEW-2")).toBeTruthy();
+    expect((screen.getByRole("button", { name: /Muat Halaman Berikutnya/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

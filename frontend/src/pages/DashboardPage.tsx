@@ -169,7 +169,13 @@ export function DashboardPage({ dataSource, currentUser, onSessionExpired, onNav
       dataSource.getDailyReport(range).catch(handleReportFailure),
       dataSource.getStockReport({ lowStockThreshold: request.threshold }).catch(handleReportFailure),
       candidateProfitEnabled
-        ? dataSource.getProfitMarginDataset!(range).catch(() => null)
+        ? dataSource.getProfitMarginDataset!(range).catch((failure: unknown) => {
+            if (active && failure instanceof ApiError && failure.isSessionExpired) {
+              onSessionExpired();
+              throw failure;
+            }
+            return null;
+          })
         : Promise.resolve(null),
     ])
       .then(([daily, stock, profitMargin]) => {

@@ -427,4 +427,33 @@ describe("TASK-040 Dashboard ADMIN", () => {
     expect(screen.queryByTestId("dashboard-profit-na")).toBeNull();
   });
 
+  it("V2-WP-041: profit-margin session kedaluwarsa memanggil onSessionExpired, error lain tidak memblokir harian & stok", async () => {
+    const onSessionExpired = vi.fn();
+    const expiredProfitApi = source({
+      candidateDesktopReportsEnabled: true,
+      getProfitMarginDataset: vi.fn(async () => {
+        throw new ApiError(401, "SESSION_INVALID", "Sesi kedaluwarsa");
+      }),
+    });
+    const view = render(
+      <DashboardPage dataSource={expiredProfitApi} currentUser={ADMIN} onSessionExpired={onSessionExpired} />,
+    );
+    await waitFor(() => expect(onSessionExpired).toHaveBeenCalledTimes(1));
+    view.unmount();
+
+    const onSessionExpired2 = vi.fn();
+    const nonExpiredProfitApi = source({
+      candidateDesktopReportsEnabled: true,
+      getProfitMarginDataset: vi.fn(async () => {
+        throw new ApiError(500, "INTERNAL_ERROR", "Gagal profit sementara");
+      }),
+    });
+    render(
+      <DashboardPage dataSource={nonExpiredProfitApi} currentUser={ADMIN} onSessionExpired={onSessionExpired2} />,
+    );
+    expect(await screen.findByTestId("dashboard-avg-tx")).toBeTruthy();
+    expect(onSessionExpired2).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("dashboard-profit-na")).toBeNull();
+  });
+
 });

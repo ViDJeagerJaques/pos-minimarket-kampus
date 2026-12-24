@@ -684,6 +684,7 @@ export function ReportsPage({
   const [desktopLoading, setDesktopLoading] = useState(false);
   const [desktopError, setDesktopError] = useState<string | null>(null);
   const [desktopHistory, setDesktopHistory] = useState<DesktopSalesHistoryDataset | null>(null);
+  const [desktopHistoryBounds, setDesktopHistoryBounds] = useState<{ startMs: number; endMs: number } | null>(null);
   const [desktopHistoryPaging, setDesktopHistoryPaging] = useState(false);
   const [desktopProfit, setDesktopProfit] = useState<ProfitMarginDataset | null>(null);
   const [desktopSuppliers, setDesktopSuppliers] = useState<SupplierPurchasesDataset | null>(null);
@@ -708,6 +709,7 @@ export function ReportsPage({
       return;
     }
     const seq = ++desktopSeqRef.current;
+    setDesktopHistoryPaging(false);
     setDesktopLoading(true);
     setDesktopError(null);
     try {
@@ -741,6 +743,7 @@ export function ReportsPage({
         ]);
       if (seq !== desktopSeqRef.current) return;
       setDesktopHistory(hist);
+      setDesktopHistoryBounds(hist ? { startMs, endMs } : null);
       setDesktopProfit(profit);
       setDesktopSuppliers(suppliers);
       setDesktopTopProducts(topProd);
@@ -766,13 +769,13 @@ export function ReportsPage({
       !dataSource.getDesktopSalesHistory ||
       !desktopHistory?.hasMore ||
       !desktopHistory.nextCursor ||
+      !desktopHistoryBounds ||
+      desktopLoading ||
       desktopHistoryPaging
     ) {
       return;
     }
-    const startMs = parseDay(desktopStart);
-    const endMs = exclusiveEndMs(desktopEnd);
-    if (startMs === null || endMs === null) return;
+    const { startMs, endMs } = desktopHistoryBounds;
     const seq = desktopSeqRef.current;
     setDesktopHistoryPaging(true);
     try {
@@ -2325,7 +2328,7 @@ export function ReportsPage({
               {desktopHistory.hasMore && (
                 <Button
                   variant="secondary"
-                  disabled={desktopHistoryPaging}
+                  disabled={desktopLoading || desktopHistoryPaging}
                   onClick={() => void loadNextDesktopHistoryPage()}
                   style={{ marginTop: "8px" }}
                 >
