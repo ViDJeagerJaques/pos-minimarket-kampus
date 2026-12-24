@@ -512,4 +512,59 @@ describe("TASK-040 Dashboard ADMIN", () => {
     expect(screen.queryByTestId("dashboard-sheets-sync")).toBeNull();
   });
 
+  it("V2-WP-042 CodeRabbit: bedakan kegagalan permanen/retry, metadata undefined vs null, & rejectedCount > 0", async () => {
+    const permFailureApi = source({
+      getSheetsSyncStatus: vi.fn(async () => ({
+        enabled: true,
+        pendingCount: 0,
+        rejectedCount: 2,
+        lastAckAtMs: Date.now() - 30_000,
+        oldestPendingAtMs: null,
+        lastFailure: "REJECTED" as const,
+        lastFailureAtMs: Date.now() - 5_000,
+      })),
+    });
+    const view1 = render(
+      <DashboardPage dataSource={permFailureApi} currentUser={ADMIN} onSessionExpired={vi.fn()} />,
+    );
+    expect(await screen.findByTestId("dashboard-sheets-failure")).toBeTruthy();
+    expect(screen.getByTestId("dashboard-sheets-failure").textContent).toContain("dikarantina, perlu rekonsiliasi");
+    expect(screen.getByTestId("dashboard-sheets-failure").textContent).not.toContain("retry otomatis aktif");
+    view1.unmount();
+
+    const rejectedOnlyApi = source({
+      getSheetsSyncStatus: vi.fn(async () => ({
+        enabled: true,
+        pendingCount: 0,
+        rejectedCount: 1,
+        lastAckAtMs: Date.now() - 30_000,
+        oldestPendingAtMs: null,
+        lastFailure: null,
+        lastFailureAtMs: null,
+      })),
+    });
+    const view2 = render(
+      <DashboardPage dataSource={rejectedOnlyApi} currentUser={ADMIN} onSessionExpired={vi.fn()} />,
+    );
+    expect(await screen.findByTestId("dashboard-sheets-freshness")).toBeTruthy();
+    expect(screen.getByTestId("dashboard-sheets-freshness").textContent).toContain("Stale / Tertunda");
+    expect(screen.getByTestId("dashboard-sheets-freshness").className).toContain("badge--warning");
+    view2.unmount();
+
+    const missingMetadataApi = source({
+      getSheetsSyncStatus: vi.fn(async () => ({
+        enabled: true,
+        pendingCount: 0,
+      })),
+    });
+    render(
+      <DashboardPage dataSource={missingMetadataApi} currentUser={ADMIN} onSessionExpired={vi.fn()} />,
+    );
+    expect(await screen.findByTestId("dashboard-sheets-last-ack")).toBeTruthy();
+    expect(screen.getByTestId("dashboard-sheets-last-ack").textContent).toContain("Metadata tidak tersedia");
+    expect(screen.getByTestId("dashboard-sheets-last-ack").textContent).not.toContain("Belum pernah ack berhasil");
+    expect(screen.getByTestId("dashboard-sheets-freshness").textContent).toContain("Metadata tidak tersedia");
+    expect(screen.getByTestId("dashboard-sheets-freshness").textContent).not.toContain("Menunggu transaksi");
+  });
+
 });

@@ -792,71 +792,89 @@ export function DashboardPage({ dataSource, currentUser, onSessionExpired, onNav
             )}
           </div>
 
-          {snapshot.sheetsSync && (
-            <div className="admin-card" data-testid="dashboard-sheets-sync" style={{ marginTop: "16px" }}>
-              <div className="admin-card__header">
-                <div>
-                  <h2 className="admin-card__title">Status Sinkronisasi Google Sheets</h2>
-                  <p className="admin-card__desc">
-                    Menampilkan waktu ack terakhir yang berhasil dari receiver dan umur data tertunda (bukan waktu buka dashboard).
-                  </p>
+          {snapshot.sheetsSync && (() => {
+            const sync = snapshot.sheetsSync;
+            const rejectedCount = sync.rejectedCount ?? 0;
+            const hasIncompleteSync = sync.pendingCount > 0 || rejectedCount > 0 || Boolean(sync.lastFailure);
+            const hasAck = typeof sync.lastAckAtMs === "number";
+            const permanentFailure =
+              sync.lastFailure === "REJECTED" ||
+              sync.lastFailure === "NAMESPACE_MISMATCH" ||
+              sync.lastFailure === "PAYLOAD_TOO_LARGE";
+            const freshnessBadgeClass = !sync.enabled
+              ? ""
+              : hasIncompleteSync
+                ? "badge--warning"
+                : hasAck
+                  ? "badge--success"
+                  : "";
+            const freshnessLabel = !sync.enabled
+              ? "Integrasi belum aktif"
+              : hasIncompleteSync
+                ? "Stale / Tertunda"
+                : hasAck
+                  ? "Tersinkron"
+                  : sync.lastAckAtMs === null
+                    ? "Menunggu transaksi"
+                    : "Metadata tidak tersedia";
+            const failureSuffix = permanentFailure
+              ? "dikarantina, perlu rekonsiliasi; tidak di-retry otomatis"
+              : sync.pendingCount > 0
+                ? "retry otomatis aktif"
+                : "tidak ada antrean pending";
+            return (
+              <div className="admin-card" data-testid="dashboard-sheets-sync" style={{ marginTop: "16px" }}>
+                <div className="admin-card__header">
+                  <div>
+                    <h2 className="admin-card__title">Status Sinkronisasi Google Sheets</h2>
+                    <p className="admin-card__desc">
+                      Menampilkan waktu ack terakhir yang berhasil dari receiver dan umur data tertunda (bukan waktu buka dashboard).
+                    </p>
+                  </div>
+                  {onNavigate && (
+                    <Button variant="secondary" onClick={() => onNavigate("reports")}>
+                      <IconFileSpreadsheet size={18} />
+                      <span>Buka Laporan & Sinkronisasi</span>
+                      <IconArrowRight size={16} />
+                    </Button>
+                  )}
                 </div>
-                {onNavigate && (
-                  <Button variant="secondary" onClick={() => onNavigate("reports")}>
-                    <IconFileSpreadsheet size={18} />
-                    <span>Buka Laporan & Sinkronisasi</span>
-                    <IconArrowRight size={16} />
-                  </Button>
-                )}
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", alignItems: "center" }}>
+                  <span className={`badge ${freshnessBadgeClass}`} data-testid="dashboard-sheets-freshness">
+                    {freshnessLabel}
+                  </span>
+                  <span data-testid="dashboard-sheets-last-ack">
+                    Ack terakhir berhasil:{" "}
+                    <strong>
+                      {hasAck
+                        ? `${new Date(sync.lastAckAtMs as number).toLocaleString("id-ID")} (${formatSyncAge(sync.lastAckAtMs as number, Date.now())})`
+                        : sync.lastAckAtMs === null
+                          ? "Belum pernah ack berhasil"
+                          : "Metadata tidak tersedia"}
+                    </strong>
+                  </span>
+                  {sync.enabled && (
+                    <span>
+                      Antrean: <strong>{sync.pendingCount}</strong>
+                      {sync.pendingCount > 0 && sync.oldestPendingAtMs != null
+                        ? ` (data tertua: ${formatSyncAge(sync.oldestPendingAtMs, Date.now())})`
+                        : ""}
+                    </span>
+                  )}
+                  {rejectedCount > 0 && (
+                    <span className="badge badge--danger" data-testid="dashboard-sheets-rejected">
+                      {rejectedCount} ditolak permanen (dikarantina; kasir tetap berjalan)
+                    </span>
+                  )}
+                  {sync.lastFailure && (
+                    <span className="badge badge--warning" data-testid="dashboard-sheets-failure">
+                      Kegagalan terakhir: {sync.lastFailure} ({failureSuffix})
+                    </span>
+                  )}
+                </div>
               </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", alignItems: "center" }}>
-                <span
-                  className={`badge ${
-                    !snapshot.sheetsSync.enabled
-                      ? ""
-                      : snapshot.sheetsSync.pendingCount > 0 || snapshot.sheetsSync.lastFailure
-                        ? "badge--warning"
-                        : "badge--success"
-                  }`}
-                  data-testid="dashboard-sheets-freshness"
-                >
-                  {!snapshot.sheetsSync.enabled
-                    ? "Integrasi belum aktif"
-                    : snapshot.sheetsSync.pendingCount > 0 || snapshot.sheetsSync.lastFailure
-                      ? "Stale / Tertunda"
-                      : snapshot.sheetsSync.lastAckAtMs != null
-                        ? "Tersinkron"
-                        : "Menunggu transaksi"}
-                </span>
-                <span data-testid="dashboard-sheets-last-ack">
-                  Ack terakhir berhasil:{" "}
-                  <strong>
-                    {snapshot.sheetsSync.lastAckAtMs != null
-                      ? `${new Date(snapshot.sheetsSync.lastAckAtMs).toLocaleString("id-ID")} (${formatSyncAge(snapshot.sheetsSync.lastAckAtMs, Date.now())})`
-                      : "Belum pernah ack berhasil"}
-                  </strong>
-                </span>
-                {snapshot.sheetsSync.enabled && (
-                  <span>
-                    Antrean: <strong>{snapshot.sheetsSync.pendingCount}</strong>
-                    {snapshot.sheetsSync.pendingCount > 0 && snapshot.sheetsSync.oldestPendingAtMs != null
-                      ? ` (data tertua: ${formatSyncAge(snapshot.sheetsSync.oldestPendingAtMs, Date.now())})`
-                      : ""}
-                  </span>
-                )}
-                {(snapshot.sheetsSync.rejectedCount ?? 0) > 0 && (
-                  <span className="badge badge--danger" data-testid="dashboard-sheets-rejected">
-                    {snapshot.sheetsSync.rejectedCount} ditolak permanen (dikarantina; kasir tetap berjalan)
-                  </span>
-                )}
-                {snapshot.sheetsSync.lastFailure && (
-                  <span className="badge badge--warning" data-testid="dashboard-sheets-failure">
-                    Kegagalan terakhir: {snapshot.sheetsSync.lastFailure} (retry otomatis aktif)
-                  </span>
-                )}
-              </div>
-            </div>
-          )}
+            );
+          })()}
         </>
       )}
     </section>
