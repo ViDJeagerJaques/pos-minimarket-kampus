@@ -474,15 +474,14 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
     searchIndexReady = true;
   }
 
-  function buildFtsTrigramQuery(query: string): { ftsQuery: string | null; requiresLikeVerify: boolean } {
+  function buildFtsTrigramQuery(query: string): { ftsQuery: string | null } {
     const tokens = query.split(/\s+/).filter(Boolean);
-    const trigramTokens = tokens.filter((token) => token.length >= 3);
+    const trigramTokens = tokens.filter((token) => Array.from(token).length >= 3);
     if (trigramTokens.length === 0) {
-      return { ftsQuery: null, requiresLikeVerify: true };
+      return { ftsQuery: null };
     }
     const ftsQuery = trigramTokens.map((token) => `"${token.replace(/"/g, '""')}"`).join(" ");
-    const requiresLikeVerify = trigramTokens.length !== tokens.length;
-    return { ftsQuery, requiresLikeVerify };
+    return { ftsQuery };
   }
 
   function ensureSupplierQuotationTables(): void {
@@ -953,67 +952,47 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
     let rows: ProductRow[];
     if (query !== null) {
       ensureSearchIndex();
-      const { ftsQuery, requiresLikeVerify } = buildFtsTrigramQuery(query);
-      if (ftsQuery !== null && !requiresLikeVerify) {
-        rows = db
-          .prepare(
-            `SELECT p.id, p.category_id, c.name AS category_name, p.sku, p.name,
-                    p.price_rp, p.active,
-                    COALESCE((SELECT SUM(m.delta) FROM inventory_movements m
-                              WHERE m.product_id = p.id), 0) AS stock_on_hand
-             FROM products p
-             JOIN categories c ON c.id = p.category_id
-             WHERE (? = 1 OR p.active = 1)
-               AND p.id IN (SELECT rowid FROM products_search_fts WHERE products_search_fts MATCH ?)
-               AND (? IS NULL OR EXISTS (
-                     SELECT 1 FROM product_barcodes b
-                     WHERE b.product_id = p.id AND b.barcode = ?))
-             ORDER BY p.active DESC, p.name COLLATE NOCASE, p.id ASC
-             LIMIT ? OFFSET ?`,
-          )
-          .all(includeInactive ? 1 : 0, ftsQuery, barcode, barcode, limit, offset) as ProductRow[];
-      } else {
-        const pattern = `%${escapeLike(query)}%`;
-        const ftsClause =
-          ftsQuery !== null
-            ? "AND p.id IN (SELECT rowid FROM products_search_fts WHERE products_search_fts MATCH ?)"
-            : "";
-        const ftsParams = ftsQuery !== null ? [ftsQuery] : [];
-        rows = db
-          .prepare(
-            `SELECT p.id, p.category_id, c.name AS category_name, p.sku, p.name,
-                    p.price_rp, p.active,
-                    COALESCE((SELECT SUM(m.delta) FROM inventory_movements m
-                              WHERE m.product_id = p.id), 0) AS stock_on_hand
-             FROM products p
-             JOIN categories c ON c.id = p.category_id
-             WHERE (? = 1 OR p.active = 1)
-               ${ftsClause}
-               AND (p.name LIKE ? ESCAPE '\\' COLLATE NOCASE
-                    OR p.sku LIKE ? ESCAPE '\\' COLLATE NOCASE
-                    OR c.name LIKE ? ESCAPE '\\' COLLATE NOCASE
-                    OR EXISTS (
-                      SELECT 1 FROM product_barcodes b
-                      WHERE b.product_id = p.id AND b.barcode LIKE ? ESCAPE '\\' COLLATE NOCASE))
-               AND (? IS NULL OR EXISTS (
-                     SELECT 1 FROM product_barcodes b
-                     WHERE b.product_id = p.id AND b.barcode = ?))
-             ORDER BY p.active DESC, p.name COLLATE NOCASE, p.id ASC
-             LIMIT ? OFFSET ?`,
-          )
-          .all(
-            includeInactive ? 1 : 0,
-            ...ftsParams,
-            pattern,
-            pattern,
-            pattern,
-            pattern,
-            barcode,
-            barcode,
-            limit,
-            offset,
-          ) as ProductRow[];
-      }
+      const { ftsQuery } = buildFtsTrigramQuery(query);
+      const pattern = `%${escapeLike(query)}%`;
+      const ftsClause =
+        ftsQuery !== null
+          ? "AND p.id IN (SELECT rowid FROM products_search_fts WHERE products_search_fts MATCH ?)"
+          : "";
+      const ftsParams = ftsQuery !== null ? [ftsQuery] : [];
+      rows = db
+        .prepare(
+          `SELECT p.id, p.category_id, c.name AS category_name, p.sku, p.name,
+                  p.price_rp, p.active,
+                  COALESCE((SELECT SUM(m.delta) FROM inventory_movements m
+                            WHERE m.product_id = p.id), 0) AS stock_on_hand
+           FROM products p
+           JOIN categories c ON c.id = p.category_id
+           WHERE (? = 1 OR p.active = 1)
+             ${ftsClause}
+             AND (p.name LIKE ? ESCAPE '\\' COLLATE NOCASE
+                  OR p.sku LIKE ? ESCAPE '\\' COLLATE NOCASE
+                  OR c.name LIKE ? ESCAPE '\\' COLLATE NOCASE
+                  OR EXISTS (
+                    SELECT 1 FROM product_barcodes b
+                    WHERE b.product_id = p.id AND b.barcode LIKE ? ESCAPE '\\' COLLATE NOCASE))
+             AND (? IS NULL OR EXISTS (
+                   SELECT 1 FROM product_barcodes b
+                   WHERE b.product_id = p.id AND b.barcode = ?))
+           ORDER BY p.active DESC, p.name COLLATE NOCASE, p.id ASC
+           LIMIT ? OFFSET ?`,
+        )
+        .all(
+          includeInactive ? 1 : 0,
+          ...ftsParams,
+          pattern,
+          pattern,
+          pattern,
+          pattern,
+          barcode,
+          barcode,
+          limit,
+          offset,
+        ) as ProductRow[];
     } else {
       rows = db
         .prepare(

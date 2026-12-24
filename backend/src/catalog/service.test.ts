@@ -1907,6 +1907,20 @@ test("V2-WP-057 (V2-WP-057-S1): FTS5 trigram sinkron dengan update nama, barcode
     db.prepare("UPDATE categories SET name = ? WHERE id = ?").run("Minuman Hangat", cat.id);
     assert.equal(service.listProducts(cashier, { query: "Dingin" }).length, 0);
     assert.deepEqual(service.listProducts(cashier, { query: "Hangat" }).map((p) => p.sku), ["FTS-001"]);
+
+    // CodeRabbit: token 2 titik kode Unicode (surrogate pair + 1 char) tidak memakai trigram FTS dan tetap cocok via LIKE
+    service.createProduct(admin, {
+      categoryId: cat.id,
+      sku: "FTS-EMOJI",
+      name: "Minuman 😀a Segar",
+      priceRp: 5000,
+    });
+    assert.deepEqual(service.listProducts(cashier, { query: "😀a" }).map((p) => p.sku), ["FTS-EMOJI"]);
+
+    // CodeRabbit: kandidat FTS yang gagal cocok substring query penuh LIKE dikeluarkan sebelum LIMIT/OFFSET
+    service.createProduct(admin, { categoryId: cat.id, sku: "FTS-ORD-1", name: "Teh Botol", priceRp: 4000 });
+    service.createProduct(admin, { categoryId: cat.id, sku: "FTS-ORD-2", name: "Botol Teh", priceRp: 4000 });
+    assert.deepEqual(service.listProducts(cashier, { query: "Teh Botol" }).map((p) => p.sku), ["FTS-ORD-1"]);
   } finally {
     db.close();
     database.cleanup();
