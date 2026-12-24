@@ -1878,3 +1878,51 @@ test("V2-WP-021 (V2-TASK-055, NEG-01, NEG-02): perbandingan penawaran supplier i
     database.cleanup();
   }
 });
+
+test("V2-WP-057 (V2-WP-057-S1): FTS5 trigram sinkron dengan update nama, barcode, dan rename kategori", () => {
+  const { database, db, service, admin, cashier } = setup();
+
+  try {
+    const cat = service.createCategory(admin, { name: "Minuman Dingin" });
+    const prod = service.createProduct(admin, {
+      categoryId: cat.id,
+      sku: "FTS-001",
+      name: "Kopi Susu Arena",
+      priceRp: 8000,
+      barcodes: ["899777000111"],
+    });
+
+    assert.deepEqual(service.listProducts(cashier, { query: "Kopi" }).map((p) => p.sku), ["FTS-001"]);
+    assert.deepEqual(service.listProducts(cashier, { query: "777000" }).map((p) => p.sku), ["FTS-001"]);
+    assert.deepEqual(service.listProducts(cashier, { query: "Dingin" }).map((p) => p.sku), ["FTS-001"]);
+
+    // Update nama produk dan barcode via service: trigger FTS5 wajib ikut terbarui
+    service.updateProduct(admin, prod.id, { name: "Matcha Latte Spesial" });
+    service.addBarcode(admin, prod.id, "899888999000");
+    assert.equal(service.listProducts(cashier, { query: "Kopi" }).length, 0);
+    assert.deepEqual(service.listProducts(cashier, { query: "Matcha" }).map((p) => p.sku), ["FTS-001"]);
+    assert.deepEqual(service.listProducts(cashier, { query: "888999" }).map((p) => p.sku), ["FTS-001"]);
+
+    // Rename kategori langsung di DB: trigger kategori wajib memperbarui FTS5
+    db.prepare("UPDATE categories SET name = ? WHERE id = ?").run("Minuman Hangat", cat.id);
+    assert.equal(service.listProducts(cashier, { query: "Dingin" }).length, 0);
+    assert.deepEqual(service.listProducts(cashier, { query: "Hangat" }).map((p) => p.sku), ["FTS-001"]);
+
+    // CodeRabbit: token 2 titik kode Unicode (surrogate pair + 1 char) tidak memakai trigram FTS dan tetap cocok via LIKE
+    service.createProduct(admin, {
+      categoryId: cat.id,
+      sku: "FTS-EMOJI",
+      name: "Minuman 😀a Segar",
+      priceRp: 5000,
+    });
+    assert.deepEqual(service.listProducts(cashier, { query: "😀a" }).map((p) => p.sku), ["FTS-EMOJI"]);
+
+    // CodeRabbit: kandidat FTS yang gagal cocok substring query penuh LIKE dikeluarkan sebelum LIMIT/OFFSET
+    service.createProduct(admin, { categoryId: cat.id, sku: "FTS-ORD-1", name: "Teh Botol", priceRp: 4000 });
+    service.createProduct(admin, { categoryId: cat.id, sku: "FTS-ORD-2", name: "Botol Teh", priceRp: 4000 });
+    assert.deepEqual(service.listProducts(cashier, { query: "Teh Botol" }).map((p) => p.sku), ["FTS-ORD-1"]);
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});

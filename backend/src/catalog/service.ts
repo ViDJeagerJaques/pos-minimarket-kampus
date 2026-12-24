@@ -372,6 +372,117 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
   const now = deps.now ?? (() => Date.now());
   let pricingSchemaReady = false;
   let supplierQuotationSchemaReady = false;
+  let searchIndexReady = false;
+
+  function ensureSearchIndex(): void {
+    if (searchIndexReady) return;
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS ix_products_sku_nocase ON products(sku COLLATE NOCASE);
+      CREATE INDEX IF NOT EXISTS ix_product_barcodes_barcode_nocase ON product_barcodes(barcode COLLATE NOCASE);
+
+      CREATE VIRTUAL TABLE IF NOT EXISTS products_search_fts USING fts5(
+        name,
+        sku,
+        category_name,
+        barcodes,
+        tokenize='trigram'
+      );
+
+      CREATE TRIGGER IF NOT EXISTS trg_products_fts_ai
+      AFTER INSERT ON products
+      BEGIN
+        INSERT INTO products_search_fts(rowid, name, sku, category_name, barcodes)
+        VALUES (
+          NEW.id,
+          NEW.name,
+          NEW.sku,
+          COALESCE((SELECT name FROM categories WHERE id = NEW.category_id), ''),
+          COALESCE((SELECT GROUP_CONCAT(barcode, ' ') FROM product_barcodes WHERE product_id = NEW.id), '')
+        );
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_products_fts_au
+      AFTER UPDATE OF name, sku, category_id ON products
+      BEGIN
+        DELETE FROM products_search_fts WHERE rowid = OLD.id;
+        INSERT INTO products_search_fts(rowid, name, sku, category_name, barcodes)
+        VALUES (
+          NEW.id,
+          NEW.name,
+          NEW.sku,
+          COALESCE((SELECT name FROM categories WHERE id = NEW.category_id), ''),
+          COALESCE((SELECT GROUP_CONCAT(barcode, ' ') FROM product_barcodes WHERE product_id = NEW.id), '')
+        );
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_products_fts_ad
+      AFTER DELETE ON products
+      BEGIN
+        DELETE FROM products_search_fts WHERE rowid = OLD.id;
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_product_barcodes_fts_ai
+      AFTER INSERT ON product_barcodes
+      BEGIN
+        DELETE FROM products_search_fts WHERE rowid = NEW.product_id;
+        INSERT INTO products_search_fts(rowid, name, sku, category_name, barcodes)
+        SELECT p.id, p.name, p.sku, c.name,
+               COALESCE((SELECT GROUP_CONCAT(b.barcode, ' ') FROM product_barcodes b WHERE b.product_id = p.id), '')
+        FROM products p
+        JOIN categories c ON c.id = p.category_id
+        WHERE p.id = NEW.product_id;
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_product_barcodes_fts_ad
+      AFTER DELETE ON product_barcodes
+      BEGIN
+        DELETE FROM products_search_fts WHERE rowid = OLD.product_id;
+        INSERT INTO products_search_fts(rowid, name, sku, category_name, barcodes)
+        SELECT p.id, p.name, p.sku, c.name,
+               COALESCE((SELECT GROUP_CONCAT(b.barcode, ' ') FROM product_barcodes b WHERE b.product_id = p.id), '')
+        FROM products p
+        JOIN categories c ON c.id = p.category_id
+        WHERE p.id = OLD.product_id;
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS trg_categories_fts_au
+      AFTER UPDATE OF name ON categories
+      BEGIN
+        DELETE FROM products_search_fts WHERE rowid IN (SELECT id FROM products WHERE category_id = NEW.id);
+        INSERT INTO products_search_fts(rowid, name, sku, category_name, barcodes)
+        SELECT p.id, p.name, p.sku, NEW.name,
+               COALESCE((SELECT GROUP_CONCAT(b.barcode, ' ') FROM product_barcodes b WHERE b.product_id = p.id), '')
+        FROM products p
+        WHERE p.category_id = NEW.id;
+      END;
+    `);
+    const missingRow = db
+      .prepare(
+        "SELECT 1 FROM products p WHERE NOT EXISTS (SELECT 1 FROM products_search_fts f WHERE f.rowid = p.id) LIMIT 1",
+      )
+      .get();
+    if (missingRow) {
+      db.exec(`
+        INSERT INTO products_search_fts(rowid, name, sku, category_name, barcodes)
+        SELECT p.id, p.name, p.sku, c.name,
+               COALESCE((SELECT GROUP_CONCAT(b.barcode, ' ') FROM product_barcodes b WHERE b.product_id = p.id), '')
+        FROM products p
+        JOIN categories c ON c.id = p.category_id
+        WHERE NOT EXISTS (SELECT 1 FROM products_search_fts f WHERE f.rowid = p.id);
+      `);
+    }
+    searchIndexReady = true;
+  }
+
+  function buildFtsTrigramQuery(query: string): { ftsQuery: string | null } {
+    const tokens = query.split(/\s+/).filter(Boolean);
+    const trigramTokens = tokens.filter((token) => Array.from(token).length >= 3);
+    if (trigramTokens.length === 0) {
+      return { ftsQuery: null };
+    }
+    const ftsQuery = trigramTokens.map((token) => `"${token.replace(/"/g, '""')}"`).join(" ");
+    return { ftsQuery };
+  }
 
   function ensureSupplierQuotationTables(): void {
     if (supplierQuotationSchemaReady) return;
@@ -837,41 +948,69 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
       rawQuery === undefined || rawQuery.trim() === ""
         ? null
         : normalizeText(rawQuery, "query", MAX_QUERY_LENGTH);
-    const pattern = query === null ? null : `%${escapeLike(query)}%`;
 
-    const rows = db
-      .prepare(
-        `SELECT p.id, p.category_id, c.name AS category_name, p.sku, p.name,
-                p.price_rp, p.active,
-                COALESCE((SELECT SUM(m.delta) FROM inventory_movements m
-                          WHERE m.product_id = p.id), 0) AS stock_on_hand
-         FROM products p
-         JOIN categories c ON c.id = p.category_id
-         WHERE (? = 1 OR p.active = 1)
-           AND (? IS NULL OR p.name LIKE ? ESCAPE '\\' COLLATE NOCASE
-                OR p.sku LIKE ? ESCAPE '\\' COLLATE NOCASE
-                OR c.name LIKE ? ESCAPE '\\' COLLATE NOCASE
-                OR EXISTS (
-                  SELECT 1 FROM product_barcodes b
-                  WHERE b.product_id = p.id AND b.barcode LIKE ? ESCAPE '\\' COLLATE NOCASE))
-           AND (? IS NULL OR EXISTS (
-                 SELECT 1 FROM product_barcodes b
-                 WHERE b.product_id = p.id AND b.barcode = ?))
-         ORDER BY p.active DESC, p.name COLLATE NOCASE, p.id ASC
-         LIMIT ? OFFSET ?`,
-      )
-      .all(
-        includeInactive ? 1 : 0,
-        pattern,
-        pattern,
-        pattern,
-        pattern,
-        pattern,
-        barcode,
-        barcode,
-        limit,
-        offset,
-      ) as ProductRow[];
+    let rows: ProductRow[];
+    if (query !== null) {
+      ensureSearchIndex();
+      const { ftsQuery } = buildFtsTrigramQuery(query);
+      const pattern = `%${escapeLike(query)}%`;
+      const ftsClause =
+        ftsQuery !== null
+          ? "AND p.id IN (SELECT rowid FROM products_search_fts WHERE products_search_fts MATCH ?)"
+          : "";
+      const ftsParams = ftsQuery !== null ? [ftsQuery] : [];
+      rows = db
+        .prepare(
+          `SELECT p.id, p.category_id, c.name AS category_name, p.sku, p.name,
+                  p.price_rp, p.active,
+                  COALESCE((SELECT SUM(m.delta) FROM inventory_movements m
+                            WHERE m.product_id = p.id), 0) AS stock_on_hand
+           FROM products p
+           JOIN categories c ON c.id = p.category_id
+           WHERE (? = 1 OR p.active = 1)
+             ${ftsClause}
+             AND (p.name LIKE ? ESCAPE '\\' COLLATE NOCASE
+                  OR p.sku LIKE ? ESCAPE '\\' COLLATE NOCASE
+                  OR c.name LIKE ? ESCAPE '\\' COLLATE NOCASE
+                  OR EXISTS (
+                    SELECT 1 FROM product_barcodes b
+                    WHERE b.product_id = p.id AND b.barcode LIKE ? ESCAPE '\\' COLLATE NOCASE))
+             AND (? IS NULL OR EXISTS (
+                   SELECT 1 FROM product_barcodes b
+                   WHERE b.product_id = p.id AND b.barcode = ?))
+           ORDER BY p.active DESC, p.name COLLATE NOCASE, p.id ASC
+           LIMIT ? OFFSET ?`,
+        )
+        .all(
+          includeInactive ? 1 : 0,
+          ...ftsParams,
+          pattern,
+          pattern,
+          pattern,
+          pattern,
+          barcode,
+          barcode,
+          limit,
+          offset,
+        ) as ProductRow[];
+    } else {
+      rows = db
+        .prepare(
+          `SELECT p.id, p.category_id, c.name AS category_name, p.sku, p.name,
+                  p.price_rp, p.active,
+                  COALESCE((SELECT SUM(m.delta) FROM inventory_movements m
+                            WHERE m.product_id = p.id), 0) AS stock_on_hand
+           FROM products p
+           JOIN categories c ON c.id = p.category_id
+           WHERE (? = 1 OR p.active = 1)
+             AND (? IS NULL OR EXISTS (
+                   SELECT 1 FROM product_barcodes b
+                   WHERE b.product_id = p.id AND b.barcode = ?))
+           ORDER BY p.active DESC, p.name COLLATE NOCASE, p.id ASC
+           LIMIT ? OFFSET ?`,
+        )
+        .all(includeInactive ? 1 : 0, barcode, barcode, limit, offset) as ProductRow[];
+    }
     return rows.map(toProductDto);
   }
 
