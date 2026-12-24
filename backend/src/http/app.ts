@@ -1822,10 +1822,12 @@ export function createHttpApp(options: HttpAppOptions): (req: IncomingMessage, r
       pattern: /^\/sync\/sheets\/status$/,
       roles: ["ADMIN"],
       handler: () => ({
-        data: {
-          enabled: Boolean(options.sheetsSync?.enabled),
-          pendingCount: options.sheetsSync?.getPendingCount() ?? 0,
-        },
+        data: options.sheetsSync?.getStatus
+          ? options.sheetsSync.getStatus()
+          : {
+              enabled: Boolean(options.sheetsSync?.enabled),
+              pendingCount: options.sheetsSync?.getPendingCount() ?? 0,
+            },
       }),
     },
     {

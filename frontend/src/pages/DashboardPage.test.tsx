@@ -456,4 +456,60 @@ describe("TASK-040 Dashboard ADMIN", () => {
     expect(screen.queryByTestId("dashboard-profit-na")).toBeNull();
   });
 
+  it("V2-WP-042 (V2-TASK-170/184): menampilkan status sinkronisasi Sheets, waktu ack terakhir, stale & error non-sesi tidak memblokir", async () => {
+    const staleApi = source({
+      getSheetsSyncStatus: vi.fn(async () => ({
+        enabled: true,
+        pendingCount: 3,
+        rejectedCount: 1,
+        lastAckAtMs: null,
+        oldestPendingAtMs: Date.now() - 120_000,
+        lastFailure: "NETWORK" as const,
+        lastFailureAtMs: Date.now() - 5_000,
+      })),
+    });
+    const view1 = render(
+      <DashboardPage dataSource={staleApi} currentUser={ADMIN} onSessionExpired={vi.fn()} />,
+    );
+    expect(await screen.findByTestId("dashboard-sheets-sync")).toBeTruthy();
+    expect(screen.getByTestId("dashboard-sheets-freshness").textContent).toContain("Stale / Tertunda");
+    expect(screen.getByTestId("dashboard-sheets-last-ack").textContent).toContain("Belum pernah ack berhasil");
+    expect(screen.getByTestId("dashboard-sheets-rejected").textContent).toContain("1 ditolak permanen");
+    expect(screen.getByTestId("dashboard-sheets-failure").textContent).toContain("NETWORK");
+    view1.unmount();
+
+    const freshAckMs = Date.now() - 60_000;
+    const freshApi = source({
+      getSheetsSyncStatus: vi.fn(async () => ({
+        enabled: true,
+        pendingCount: 0,
+        rejectedCount: 0,
+        lastAckAtMs: freshAckMs,
+        oldestPendingAtMs: null,
+        lastFailure: null,
+        lastFailureAtMs: null,
+      })),
+    });
+    const view2 = render(
+      <DashboardPage dataSource={freshApi} currentUser={ADMIN} onSessionExpired={vi.fn()} />,
+    );
+    expect(await screen.findByTestId("dashboard-sheets-freshness")).toBeTruthy();
+    expect(screen.getByTestId("dashboard-sheets-freshness").textContent).toContain("Tersinkron");
+    expect(screen.getByTestId("dashboard-sheets-last-ack").textContent).not.toContain("Belum pernah ack berhasil");
+    view2.unmount();
+
+    const onSessionExpired = vi.fn();
+    const failingSyncApi = source({
+      getSheetsSyncStatus: vi.fn(async () => {
+        throw new ApiError(500, "INTERNAL_ERROR", "Sync status gagal");
+      }),
+    });
+    render(
+      <DashboardPage dataSource={failingSyncApi} currentUser={ADMIN} onSessionExpired={onSessionExpired} />,
+    );
+    expect(await screen.findByTestId("dashboard-avg-tx")).toBeTruthy();
+    expect(onSessionExpired).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("dashboard-sheets-sync")).toBeNull();
+  });
+
 });

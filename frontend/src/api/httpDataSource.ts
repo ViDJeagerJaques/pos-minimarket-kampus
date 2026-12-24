@@ -1575,7 +1575,26 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
       if (!isRecord(data) || typeof data.enabled !== "boolean" || !isNonNegativeInt(data.pendingCount)) {
         throw invalidResponse("Status sinkronisasi spreadsheet tidak valid.");
       }
-      return { enabled: data.enabled, pendingCount: data.pendingCount };
+      const failures = ["NETWORK", "UNSAFE_REDIRECT", "HTTP_ERROR", "INVALID_RESPONSE", "SALE_CONFLICT", "NAMESPACE_MISMATCH", "PAYLOAD_TOO_LARGE", "REJECTED"] as const;
+      const lastFailure =
+        typeof data.lastFailure === "string" && (failures as readonly string[]).includes(data.lastFailure)
+          ? (data.lastFailure as import("./types").SheetsSyncFailure | "PAYLOAD_TOO_LARGE")
+          : data.lastFailure === null
+            ? null
+            : undefined;
+      return {
+        enabled: data.enabled,
+        pendingCount: data.pendingCount,
+        ...(isNonNegativeInt(data.rejectedCount) ? { rejectedCount: data.rejectedCount } : {}),
+        ...(typeof data.lastAckAtMs === "number" || data.lastAckAtMs === null ? { lastAckAtMs: data.lastAckAtMs } : {}),
+        ...(typeof data.oldestPendingAtMs === "number" || data.oldestPendingAtMs === null
+          ? { oldestPendingAtMs: data.oldestPendingAtMs }
+          : {}),
+        ...(lastFailure !== undefined ? { lastFailure } : {}),
+        ...(typeof data.lastFailureAtMs === "number" || data.lastFailureAtMs === null
+          ? { lastFailureAtMs: data.lastFailureAtMs }
+          : {}),
+      };
     },
     async syncSheetsNow() {
       const authToken = requireToken();

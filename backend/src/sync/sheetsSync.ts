@@ -32,6 +32,19 @@ type QueueState = {
   pending: QueuedSaleSync[];
   sentKeys: string[];
   rejected?: RejectedSync[];
+  lastAckAtMs?: number | null;
+  lastFailure?: SheetsFailure | null;
+  lastFailureAtMs?: number | null;
+};
+
+export type SheetsSyncStatus = {
+  enabled: boolean;
+  pendingCount: number;
+  rejectedCount: number;
+  lastAckAtMs: number | null;
+  oldestPendingAtMs: number | null;
+  lastFailure: SheetsFailure | null;
+  lastFailureAtMs: number | null;
 };
 
 export type SheetsSyncFlushResult = {
@@ -53,6 +66,7 @@ export type SheetsSyncService = {
   syncNow(options?: SheetsSyncFlushOptions): Promise<SheetsSyncFlushResult>;
   stop(): void;
   getPendingCount(): number;
+  getStatus?: () => SheetsSyncStatus;
 };
 
 export type SheetsSyncOptions = {
@@ -76,6 +90,16 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 // Penolakan permanen: tidak akan berhasil dengan retry buta. Dikarantina, bukan dihapus.
 // SALE_CONFLICT sengaja tetap retryable (receiver dapat memulihkan setelah kondisi berubah).
 const PERMANENT_FAILURES = new Set<SheetsFailure>(["REJECTED", "NAMESPACE_MISMATCH", "PAYLOAD_TOO_LARGE"]);
+const ALL_FAILURES = new Set<SheetsFailure>([
+  "NETWORK",
+  "UNSAFE_REDIRECT",
+  "HTTP_ERROR",
+  "INVALID_RESPONSE",
+  "SALE_CONFLICT",
+  "NAMESPACE_MISMATCH",
+  "PAYLOAD_TOO_LARGE",
+  "REJECTED",
+]);
 const BACKEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 export function resolveDefaultSheetsConfigPath(): string {
@@ -161,9 +185,28 @@ function readQueueState(queuePath: string): QueueState {
             typeof entry.rejectedAtMs === "number",
         )
       : [];
-    return { pending, sentKeys: sentKeys.slice(-MAX_SENT_KEYS), rejected };
+    const lastAckAtMs =
+      typeof parsed.lastAckAtMs === "number" && Number.isFinite(parsed.lastAckAtMs)
+        ? parsed.lastAckAtMs
+        : null;
+    const lastFailure =
+      typeof parsed.lastFailure === "string" && ALL_FAILURES.has(parsed.lastFailure as SheetsFailure)
+        ? (parsed.lastFailure as SheetsFailure)
+        : null;
+    const lastFailureAtMs =
+      typeof parsed.lastFailureAtMs === "number" && Number.isFinite(parsed.lastFailureAtMs)
+        ? parsed.lastFailureAtMs
+        : null;
+    return {
+      pending,
+      sentKeys: sentKeys.slice(-MAX_SENT_KEYS),
+      rejected,
+      lastAckAtMs,
+      lastFailure,
+      lastFailureAtMs,
+    };
   } catch {
-    return { pending: [], sentKeys: [] };
+    return { pending: [], sentKeys: [], lastAckAtMs: null, lastFailure: null, lastFailureAtMs: null };
   }
 }
 
@@ -177,6 +220,9 @@ function writeQueueState(queuePath: string, state: QueueState): void {
       pending: state.pending,
       sentKeys: state.sentKeys.slice(-MAX_SENT_KEYS),
       rejected: state.rejected ?? [],
+      lastAckAtMs: state.lastAckAtMs ?? null,
+      lastFailure: state.lastFailure ?? null,
+      lastFailureAtMs: state.lastFailureAtMs ?? null,
     }),
     "utf8",
   );
@@ -304,6 +350,9 @@ function reconcileCommittedSales(
         pending: [...current.pending, ...missing],
         sentKeys: current.sentKeys,
         rejected: current.rejected ?? [],
+        lastAckAtMs: current.lastAckAtMs ?? null,
+        lastFailure: current.lastFailure ?? null,
+        lastFailureAtMs: current.lastFailureAtMs ?? null,
       },
       recovered: true,
     };
@@ -338,6 +387,17 @@ export function createSheetsSyncService(options: SheetsSyncOptions): SheetsSyncS
       getPendingCount() {
         return 0;
       },
+      getStatus() {
+        return {
+          enabled: false,
+          pendingCount: 0,
+          rejectedCount: 0,
+          lastAckAtMs: null,
+          oldestPendingAtMs: null,
+          lastFailure: null,
+          lastFailureAtMs: null,
+        };
+      },
     };
   }
 
@@ -353,7 +413,14 @@ export function createSheetsSyncService(options: SheetsSyncOptions): SheetsSyncS
   );
   const prunedPending = filteredPending.length !== loadedState.pending.length;
   let state: QueueState = prunedPending
-    ? { pending: filteredPending, sentKeys: loadedState.sentKeys, rejected: loadedState.rejected ?? [] }
+    ? {
+        pending: filteredPending,
+        sentKeys: loadedState.sentKeys,
+        rejected: loadedState.rejected ?? [],
+        lastAckAtMs: loadedState.lastAckAtMs ?? null,
+        lastFailure: loadedState.lastFailure ?? null,
+        lastFailureAtMs: loadedState.lastFailureAtMs ?? null,
+      }
     : loadedState;
   const reconciled = reconcileCommittedSales(options.db, state, durableAckKeys, activeDemo?.afterSaleId ?? 0);
   if (reconciled.recovered || prunedPending) {
@@ -369,7 +436,7 @@ export function createSheetsSyncService(options: SheetsSyncOptions): SheetsSyncS
   let flushRequestedAgain = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let consecutiveFailures = 0;
-  let lastFailure: SheetsFailure | undefined;
+  let lastFailure: SheetsFailure | undefined = state.lastFailure ?? undefined;
   let stopped = false;
 
   function clearRetryTimer(): void {
@@ -414,6 +481,7 @@ export function createSheetsSyncService(options: SheetsSyncOptions): SheetsSyncS
       for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
         const parsedCurrent = new URL(currentUrl);
         if (parsedCurrent.protocol !== "https:") {
+          lastFailure = "UNSAFE_REDIRECT";
           return false;
         }
         const response = await fetchImpl(currentUrl, {
@@ -430,14 +498,17 @@ export function createSheetsSyncService(options: SheetsSyncOptions): SheetsSyncS
 
         if (REDIRECT_STATUSES.has(response.status)) {
           if (hop === MAX_REDIRECTS) {
+            lastFailure = "UNSAFE_REDIRECT";
             return false;
           }
           const location = response.headers.get("location");
           if (!location) {
+            lastFailure = "UNSAFE_REDIRECT";
             return false;
           }
           const nextUrl = new URL(location, currentUrl);
           if (nextUrl.protocol !== "https:") {
+            lastFailure = "UNSAFE_REDIRECT";
             return false;
           }
           if (response.status === 301 || response.status === 302 || response.status === 303) {
@@ -448,13 +519,28 @@ export function createSheetsSyncService(options: SheetsSyncOptions): SheetsSyncS
         }
 
         if (!response.ok) {
+          lastFailure = "HTTP_ERROR";
           return false;
         }
-        const data = (await response.json()) as unknown;
-        return Boolean(data && typeof data === "object" && (data as { ok?: unknown }).ok === true);
+        let data: unknown;
+        try {
+          data = await response.json();
+        } catch {
+          lastFailure = "INVALID_RESPONSE";
+          return false;
+        }
+        const ok = Boolean(data && typeof data === "object" && (data as { ok?: unknown }).ok === true);
+        if (!ok) {
+          lastFailure = "REJECTED";
+        } else {
+          lastFailure = undefined;
+        }
+        return ok;
       }
+      lastFailure = "UNSAFE_REDIRECT";
       return false;
     } catch {
+      lastFailure = "NETWORK";
       return false;
     }
   }
@@ -481,6 +567,8 @@ export function createSheetsSyncService(options: SheetsSyncOptions): SheetsSyncS
       }
       processed += 1;
       if (!delivered) {
+        const failureCode: SheetsFailure = lastFailure ?? "NETWORK";
+        const failedAtMs = Date.now();
         if (activeDemo && lastFailure && PERMANENT_FAILURES.has(lastFailure)) {
           // Karantina: event tetap tercatat dan dapat diamati, tetapi tidak menghalangi
           // event valid di belakangnya. Tidak ada ack, tidak ada penghapusan riwayat.
@@ -489,8 +577,11 @@ export function createSheetsSyncService(options: SheetsSyncOptions): SheetsSyncS
             sentKeys: state.sentKeys,
             rejected: [
               ...(state.rejected ?? []),
-              { item: next, failure: lastFailure, rejectedAtMs: Date.now() },
+              { item: next, failure: lastFailure, rejectedAtMs: failedAtMs },
             ],
+            lastAckAtMs: state.lastAckAtMs ?? null,
+            lastFailure: failureCode,
+            lastFailureAtMs: failedAtMs,
           };
           try {
             writeQueueState(queuePath!, state);
@@ -500,11 +591,22 @@ export function createSheetsSyncService(options: SheetsSyncOptions): SheetsSyncS
           clearRetryTimer();
           continue;
         }
+        state = {
+          ...state,
+          lastAckAtMs: state.lastAckAtMs ?? null,
+          lastFailure: failureCode,
+          lastFailureAtMs: failedAtMs,
+        };
+        try {
+          writeQueueState(queuePath!, state);
+        } catch {
+        }
         consecutiveFailures += 1;
         scheduleRetry();
         break;
       }
       consecutiveFailures = 0;
+      lastFailure = undefined;
       clearRetryTimer();
       durableAckKeys.add(next.attemptKey);
       try {
@@ -515,6 +617,9 @@ export function createSheetsSyncService(options: SheetsSyncOptions): SheetsSyncS
         pending: state.pending.slice(1),
         sentKeys: [...state.sentKeys, next.attemptKey].slice(-MAX_SENT_KEYS),
         rejected: state.rejected ?? [],
+        lastAckAtMs: Date.now(),
+        lastFailure: null,
+        lastFailureAtMs: null,
       };
       try {
         writeQueueState(queuePath!, state);
@@ -577,6 +682,9 @@ export function createSheetsSyncService(options: SheetsSyncOptions): SheetsSyncS
         pending: [...state.pending, entry],
         sentKeys: state.sentKeys,
         rejected: state.rejected ?? [],
+        lastAckAtMs: state.lastAckAtMs ?? null,
+        lastFailure: state.lastFailure ?? null,
+        lastFailureAtMs: state.lastFailureAtMs ?? null,
       };
       try {
         writeQueueState(queuePath!, state);
@@ -623,6 +731,21 @@ export function createSheetsSyncService(options: SheetsSyncOptions): SheetsSyncS
     stop,
     getPendingCount() {
       return state.pending.length;
+    },
+    getStatus() {
+      const oldestPendingAtMs =
+        state.pending.length === 0
+          ? null
+          : Math.min(...state.pending.map((item) => item.committedAtMs));
+      return {
+        enabled: true,
+        pendingCount: state.pending.length,
+        rejectedCount: state.rejected?.length ?? 0,
+        lastAckAtMs: state.lastAckAtMs ?? null,
+        oldestPendingAtMs,
+        lastFailure: state.lastFailure ?? null,
+        lastFailureAtMs: state.lastFailureAtMs ?? null,
+      };
     },
   };
 }

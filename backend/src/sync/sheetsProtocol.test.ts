@@ -19,6 +19,42 @@ test("sender DEMO identitas dan redirect tidak meneruskan secret ke host lain", 
   assert.equal(await sendDemoPayload("https://script.google.com/macros/s/fixture/exec", payload, offline), false);
 });
 
+test("V2-WP-042 NEG-02: payload Sheets meminimalkan data & tidak menyertakan PII member atau kredensial", () => {
+  const secret = randomBytes(32).toString("hex");
+  const dirtyItem = {
+    attemptKey: "co_pii_1",
+    saleNo: "S-PII-1",
+    totalRp: 12000,
+    method: "ALLOCATION",
+    cashier: "kasir.demo",
+    committedAtMs: 123456,
+    items: "Teh Botol x 2",
+    memberId: 77,
+    memberCode: "00123",
+    fullName: "Budi Santoso",
+    phone: "08123456789",
+    email: "budi@example.com",
+    passwordHash: "hash",
+    sessionToken: "tok",
+  };
+  const payload = buildDemoSalePayload(secret, randomBytes(16).toString("hex"), dirtyItem) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(payload).sort(), [
+    "attemptKey",
+    "cashier",
+    "committedAtMs",
+    "databaseNamespace",
+    "items",
+    "method",
+    "operation",
+    "saleNo",
+    "secret",
+    "totalRp",
+  ]);
+  for (const forbidden of ["memberId", "memberCode", "fullName", "phone", "email", "passwordHash", "sessionToken"]) {
+    assert.equal(Object.hasOwn(payload, forbidden), false);
+  }
+});
+
 test("receiver conflict and namespace errors become safe codes without exposing response text", async () => {
  const url = "https://script.google.com/macros/s/fixture/exec";
  for (const [error, failure] of [["nomor struk sudah digunakan", "SALE_CONFLICT"], ["namespace berbeda", "NAMESPACE_MISMATCH"], ["secret and private URL", "REJECTED"]] as const) {

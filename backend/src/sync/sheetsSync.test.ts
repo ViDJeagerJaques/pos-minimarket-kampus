@@ -828,8 +828,24 @@ test("BUG-257: endpoint status dan flush hanya untuk ADMIN dan tidak membocorkan
     const statusText = await statusRes.text();
     assert.equal(statusText.includes(secret), false);
     assert.equal(statusText.includes(webhookUrl), false);
-    const statusJson = JSON.parse(statusText) as { data: { enabled: boolean; pendingCount: number } };
-    assert.deepEqual(statusJson.data, { enabled: true, pendingCount: 1 });
+    const statusJson = JSON.parse(statusText) as {
+      data: {
+        enabled: boolean;
+        pendingCount: number;
+        rejectedCount: number;
+        lastAckAtMs: number | null;
+        oldestPendingAtMs: number | null;
+        lastFailure: string | null;
+        lastFailureAtMs: number | null;
+      };
+    };
+    assert.equal(statusJson.data.enabled, true);
+    assert.equal(statusJson.data.pendingCount, 1);
+    assert.equal(statusJson.data.rejectedCount, 0);
+    assert.equal(statusJson.data.lastAckAtMs, null);
+    assert.equal(typeof statusJson.data.oldestPendingAtMs, "number");
+    assert.equal(statusJson.data.lastFailure, "NETWORK");
+    assert.equal(typeof statusJson.data.lastFailureAtMs, "number");
 
     online = true;
     const flushRes = await fetch(`${ctx.server.url}/api/v1/sync/sheets/flush`, {
@@ -1015,4 +1031,82 @@ test("NEG-01: penolakan permanen dikarantina dan tidak memblokir antrean berikut
     assert.equal(second.pendingCount, 0);
     assert.equal(delivered.length, 2);
   } finally { await ctx.cleanup(); }
+});
+
+test("V2-WP-042 (V2-TASK-184 & NEG-01): lastAckAtMs, oldestPendingAtMs, lastFailure persisten & endpoint lambat/offline tidak menahan checkout", async () => {
+  let failNetwork = true;
+  const fetchImpl: typeof fetch = async () => {
+    if (failNetwork) {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      throw new Error("offline");
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+
+  const ctx = await setupCheckoutHttp({
+    demoOnly: true,
+    writeConfig: { webhookUrl: "https://script.google.com/macros/s/fixture/exec", secret: makeSyntheticSecret() },
+    fetchImpl,
+    retryBaseDelayMs: 60_000,
+  });
+
+  try {
+    // Awal: belum ada ack berhasil
+    const initialStatus = ctx.sheetsSync.getStatus!();
+    assert.equal(initialStatus.enabled, true);
+    assert.equal(initialStatus.lastAckAtMs, null);
+    assert.equal(initialStatus.oldestPendingAtMs, null);
+
+    // Checkout tetap commit cepat walaupun Sheets lambat/offline (NEG-01)
+    await prepareAndCommit(ctx.server.url, ctx.token, ctx.shiftId, ctx.ids.productId, "attempt-fresh-1");
+    await ctx.sheetsSync.syncNow();
+
+    const staleStatus = ctx.sheetsSync.getStatus!();
+    assert.equal(staleStatus.pendingCount, 1);
+    assert.equal(staleStatus.lastAckAtMs, null);
+    assert.equal(typeof staleStatus.oldestPendingAtMs, "number");
+    assert.equal(staleStatus.lastFailure, "NETWORK");
+    assert.equal(typeof staleStatus.lastFailureAtMs, "number");
+
+    // Endpoint HTTP /sync/sheets/status mengembalikan detail freshness untuk ADMIN & tolak non-ADMIN
+    const cashierRes = await fetch(`${ctx.server.url}/api/v1/sync/sheets/status`, {
+      headers: { Authorization: `Bearer ${ctx.token}` },
+    });
+    assert.equal(cashierRes.status, 403);
+
+    const adminPassword = makeSyntheticPassword();
+    ctx.db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(
+      hashPassword(adminPassword),
+      ctx.ids.adminId,
+    );
+    const adminLoginRes = await fetch(`${ctx.server.url}/api/v1/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "admin.fixture", password: adminPassword }),
+    });
+    const adminToken = ((await adminLoginRes.json()) as { data: { token: string } }).data.token;
+
+    const adminRes = await fetch(`${ctx.server.url}/api/v1/sync/sheets/status`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(adminRes.status, 200);
+    const adminBody = (await adminRes.json()) as { data: ReturnType<NonNullable<typeof ctx.sheetsSync.getStatus>> };
+    assert.equal(adminBody.data.pendingCount, 1);
+    assert.equal(adminBody.data.lastAckAtMs, null);
+    assert.equal(adminBody.data.lastFailure, "NETWORK");
+
+    // Setelah online, syncNow mencatat lastAckAtMs dan membersihkan lastFailure
+    failNetwork = false;
+    const synced = await ctx.sheetsSync.syncNow();
+    assert.equal(synced.sentCount, 1);
+    assert.equal(synced.pendingCount, 0);
+
+    const freshStatus = ctx.sheetsSync.getStatus!();
+    assert.equal(freshStatus.pendingCount, 0);
+    assert.equal(freshStatus.oldestPendingAtMs, null);
+    assert.equal(freshStatus.lastFailure, null);
+    assert.equal(typeof freshStatus.lastAckAtMs, "number");
+  } finally {
+    await ctx.cleanup();
+  }
 });
