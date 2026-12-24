@@ -744,3 +744,72 @@ test("V2-WP-040 CodeRabbit: fallback alokasi sebagian, dedup cash_movement_id, f
     database.cleanup();
   }
 });
+
+test("V2-WP-057 NEG-02: paginasi keyset tidak melewati atau menduplikasi transaksi saat ada transaksi baru masuk", () => {
+  const { database, db, admin, cashier } = setup();
+  const previousGate = process.env.POS_BIZ_04_APPROVED;
+  process.env.POS_BIZ_04_APPROVED = "1";
+
+  try {
+    const insAttempt = db.prepare(
+      `INSERT INTO checkout_attempts (attempt_key, shift_id, cashier_id, request_hash, prepared_at_ms)
+       VALUES (?, 10, ?, zeroblob(32), ?)`,
+    );
+    const insSale = db.prepare(
+      `INSERT INTO sales (sale_no, attempt_key, committed_at_ms, total_rp)
+       VALUES (?, ?, ?, ?)`,
+    );
+    const insPay = db.prepare(
+      `INSERT INTO payments (sale_id, method_code, amount_rp, verified_by, verified_at_ms)
+       VALUES (?, 'CASH', 2000, NULL, NULL)`,
+    );
+    const reports = createReportService(db);
+    // Gunakan rentang hari terisolasi agar tidak tercampur fixture shift 10/11
+    const baseMs = MIDNIGHT + 48 * HOUR;
+
+    for (let i = 1; i <= 5; i += 1) {
+      const ts = baseMs + i * 1000;
+      insAttempt.run(`ks-att-${i}`, cashier.userId, ts);
+      const saleId = Number(insSale.run(`KS-${i}`, `ks-att-${i}`, ts, 2000).lastInsertRowid);
+      insPay.run(saleId);
+    }
+
+    const page1 = reports.getDesktopSalesHistory(admin, {
+      startMs: baseMs,
+      endMs: baseMs + 24 * HOUR,
+      limit: 3,
+    });
+    assert.deepEqual(
+      page1.items.map((x) => x.saleNo),
+      ["KS-5", "KS-4", "KS-3"],
+    );
+    assert.equal(page1.hasMore, true);
+
+    // Transaksi baru masuk sesudah halaman 1 diambil
+    const newTs = baseMs + 6000;
+    insAttempt.run("ks-att-6", cashier.userId, newTs);
+    const newSaleId = Number(insSale.run("KS-6-NEW", "ks-att-6", newTs, 2000).lastInsertRowid);
+    insPay.run(newSaleId);
+
+    const page2 = reports.getDesktopSalesHistory(admin, {
+      startMs: baseMs,
+      endMs: baseMs + 24 * HOUR,
+      limit: 3,
+      cursorCommittedAtMs: page1.nextCursor!.committedAtMs,
+      cursorSaleId: page1.nextCursor!.saleId,
+    });
+    assert.deepEqual(
+      page2.items.map((x) => x.saleNo),
+      ["KS-2", "KS-1"],
+    );
+    assert.equal(page2.hasMore, false);
+  } finally {
+    if (previousGate === undefined) {
+      delete process.env.POS_BIZ_04_APPROVED;
+    } else {
+      process.env.POS_BIZ_04_APPROVED = previousGate;
+    }
+    db.close();
+    database.cleanup();
+  }
+});
