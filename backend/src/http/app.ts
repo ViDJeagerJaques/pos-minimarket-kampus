@@ -1065,6 +1065,13 @@ function createReceivingRoutes(receiving: ReceivingService): Route[] {
 
 /** Route laporan QRIS terpisah dari kas; ADMIN saja (DEC-014). */
 function createReportRoutes(reports: ReportService): Route[] {
+  const requiredBound = (raw: string | null, field: string): number | null => {
+    if (raw === null) return null;
+    if (raw.trim().length === 0) {
+      throw new ValidationError(`${field} wajib diisi.`, field);
+    }
+    return Number(raw);
+  };
   return [
     { method: "GET", pattern: /^\/reports\/excel-sales$/, roles: ["ADMIN"], handler: ctx => ({ data: reports.getExcelSales(ctx.actor as SessionUser) }) },
     {
@@ -1077,22 +1084,13 @@ function createReportRoutes(reports: ReportService): Route[] {
       method: "GET",
       pattern: /^\/reports\/daily$/,
       roles: ["ADMIN"],
-      handler: (ctx) => {
-        const requiredBound = (raw: string | null, field: string): number | null => {
-          if (raw === null) return null;
-          if (raw.trim().length === 0) {
-            throw new ValidationError(`${field} wajib diisi.`, field);
-          }
-          return Number(raw);
-        };
-        return {
-          data: reports.getDailyReport(ctx.actor as SessionUser, {
-            startMs: requiredBound(ctx.searchParams.get("start"), "start"),
-            endMs: requiredBound(ctx.searchParams.get("end"), "end"),
-            shiftId: ctx.searchParams.get("shiftId") ?? undefined,
-          }),
-        };
-      },
+      handler: (ctx) => ({
+        data: reports.getDailyReport(ctx.actor as SessionUser, {
+          startMs: requiredBound(ctx.searchParams.get("start"), "start"),
+          endMs: requiredBound(ctx.searchParams.get("end"), "end"),
+          shiftId: ctx.searchParams.get("shiftId") ?? undefined,
+        }),
+      }),
     },
     {
       method: "GET",
@@ -1108,23 +1106,16 @@ function createReportRoutes(reports: ReportService): Route[] {
       method: "GET",
       pattern: /^\/reports\/desktop\/sales-history$/,
       roles: ["ADMIN"],
-      handler: (ctx) => {
-        const reqBound = (raw: string | null, field: string): number | null => {
-          if (raw === null) return null;
-          if (raw.trim().length === 0) throw new ValidationError(`${field} wajib diisi.`, field);
-          return Number(raw);
-        };
-        return {
-          data: reports.getDesktopSalesHistory(ctx.actor as SessionUser, {
-            startMs: reqBound(ctx.searchParams.get("start"), "start"),
-            endMs: reqBound(ctx.searchParams.get("end"), "end"),
-            shiftId: ctx.searchParams.get("shiftId") ?? undefined,
-            limit: ctx.searchParams.get("limit") ?? undefined,
-            cursorCommittedAtMs: ctx.searchParams.get("cursorCommittedAtMs") ?? undefined,
-            cursorSaleId: ctx.searchParams.get("cursorSaleId") ?? undefined,
-          }),
-        };
-      },
+      handler: (ctx) => ({
+        data: reports.getDesktopSalesHistory(ctx.actor as SessionUser, {
+          startMs: requiredBound(ctx.searchParams.get("start"), "start"),
+          endMs: requiredBound(ctx.searchParams.get("end"), "end"),
+          shiftId: ctx.searchParams.get("shiftId") ?? undefined,
+          limit: ctx.searchParams.get("limit") ?? undefined,
+          cursorCommittedAtMs: ctx.searchParams.get("cursorCommittedAtMs") ?? undefined,
+          cursorSaleId: ctx.searchParams.get("cursorSaleId") ?? undefined,
+        }),
+      }),
     },
     {
       method: "GET",
@@ -1132,8 +1123,8 @@ function createReportRoutes(reports: ReportService): Route[] {
       roles: ["ADMIN"],
       handler: (ctx) => ({
         data: reports.getProfitMarginDataset(ctx.actor as SessionUser, {
-          startMs: ctx.searchParams.get("start") === null ? null : Number(ctx.searchParams.get("start")),
-          endMs: ctx.searchParams.get("end") === null ? null : Number(ctx.searchParams.get("end")),
+          startMs: requiredBound(ctx.searchParams.get("start"), "start"),
+          endMs: requiredBound(ctx.searchParams.get("end"), "end"),
           shiftId: ctx.searchParams.get("shiftId") ?? undefined,
         }),
       }),
@@ -1144,8 +1135,8 @@ function createReportRoutes(reports: ReportService): Route[] {
       roles: ["ADMIN"],
       handler: (ctx) => ({
         data: reports.getSupplierPurchasesDataset(ctx.actor as SessionUser, {
-          startMs: ctx.searchParams.get("start") === null ? null : Number(ctx.searchParams.get("start")),
-          endMs: ctx.searchParams.get("end") === null ? null : Number(ctx.searchParams.get("end")),
+          startMs: requiredBound(ctx.searchParams.get("start"), "start"),
+          endMs: requiredBound(ctx.searchParams.get("end"), "end"),
         }),
       }),
     },
@@ -1155,8 +1146,8 @@ function createReportRoutes(reports: ReportService): Route[] {
       roles: ["ADMIN"],
       handler: (ctx) => ({
         data: reports.getTopProductsDataset(ctx.actor as SessionUser, {
-          startMs: ctx.searchParams.get("start") === null ? null : Number(ctx.searchParams.get("start")),
-          endMs: ctx.searchParams.get("end") === null ? null : Number(ctx.searchParams.get("end")),
+          startMs: requiredBound(ctx.searchParams.get("start"), "start"),
+          endMs: requiredBound(ctx.searchParams.get("end"), "end"),
           shiftId: ctx.searchParams.get("shiftId") ?? undefined,
           sortBy: ctx.searchParams.get("sortBy") ?? undefined,
           limit: ctx.searchParams.get("limit") ?? undefined,
@@ -1190,8 +1181,8 @@ function createReportRoutes(reports: ReportService): Route[] {
       roles: ["ADMIN"],
       handler: (ctx) => ({
         data: reports.getOperationalFinanceDataset(ctx.actor as SessionUser, {
-          startMs: ctx.searchParams.get("start") === null ? null : Number(ctx.searchParams.get("start")),
-          endMs: ctx.searchParams.get("end") === null ? null : Number(ctx.searchParams.get("end")),
+          startMs: requiredBound(ctx.searchParams.get("start"), "start"),
+          endMs: requiredBound(ctx.searchParams.get("end"), "end"),
           shiftId: ctx.searchParams.get("shiftId") ?? undefined,
         }),
       }),
@@ -1202,8 +1193,8 @@ function createReportRoutes(reports: ReportService): Route[] {
       roles: ["ADMIN"],
       handler: (ctx) => ({
         data: reports.getShiftDepositsDataset(ctx.actor as SessionUser, {
-          startMs: ctx.searchParams.get("start") === null ? null : Number(ctx.searchParams.get("start")),
-          endMs: ctx.searchParams.get("end") === null ? null : Number(ctx.searchParams.get("end")),
+          startMs: requiredBound(ctx.searchParams.get("start"), "start"),
+          endMs: requiredBound(ctx.searchParams.get("end"), "end"),
           shiftId: ctx.searchParams.get("shiftId") ?? undefined,
         }),
       }),

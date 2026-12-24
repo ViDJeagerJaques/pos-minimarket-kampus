@@ -672,10 +672,17 @@ export function createReportService(db: DatabaseSync): ReportService {
       if (!Number.isSafeInteger(rawLimit) || rawLimit <= 0 || rawLimit > 200) {
         throw new ValidationError("limit harus bilangan bulat antara 1 dan 200.", "limit");
       }
-      const cursorTime =
-        filter.cursorCommittedAtMs === undefined || filter.cursorCommittedAtMs === null
-          ? null
-          : assertNonNegativeInt(Number(filter.cursorCommittedAtMs), "cursorCommittedAtMs");
+      let cursorTime: number | null = null;
+      if (filter.cursorCommittedAtMs !== undefined && filter.cursorCommittedAtMs !== null) {
+        if (typeof filter.cursorCommittedAtMs === "string" && filter.cursorCommittedAtMs.trim() === "") {
+          throw new ValidationError("cursorCommittedAtMs tidak boleh kosong.", "cursorCommittedAtMs");
+        }
+        const rawCursorTime =
+          typeof filter.cursorCommittedAtMs === "number"
+            ? filter.cursorCommittedAtMs
+            : Number(filter.cursorCommittedAtMs);
+        cursorTime = assertNonNegativeInt(rawCursorTime, "cursorCommittedAtMs");
+      }
       const cursorSaleId =
         filter.cursorSaleId === undefined || filter.cursorSaleId === null
           ? null
@@ -728,11 +735,13 @@ export function createReportService(db: DatabaseSync): ReportService {
             method: String(p.method_code),
             amountRp: Number(p.amount_rp),
           }));
-          if (payments.length === 0) {
+          const paidTotal = payments.reduce((sum, p) => sum + p.amountRp, 0);
+          const remainder = Number(r.total_rp) - paidTotal;
+          if (remainder > 0) {
             if (String(r.sale_no).startsWith("ALC-")) {
-              payments.push({ method: "ALLOCATION", amountRp: Number(r.total_rp) });
+              payments.push({ method: "ALLOCATION", amountRp: remainder });
             } else if (String(r.sale_no).startsWith("CRD-")) {
-              payments.push({ method: "CREDIT", amountRp: Number(r.total_rp) });
+              payments.push({ method: "CREDIT", amountRp: remainder });
             }
           }
           return {
@@ -786,13 +795,16 @@ export function createReportService(db: DatabaseSync): ReportService {
           : null;
         const rows = db
           .prepare(
-            `SELECT si.product_id AS product_id, si.sku_snapshot AS sku, si.name_snapshot AS name,
+            `SELECT si.product_id AS product_id,
+                    COALESCE(p.sku, MAX(si.sku_snapshot)) AS sku,
+                    COALESCE(p.name, MAX(si.name_snapshot)) AS name,
                     SUM(si.quantity) AS units_sold, SUM(si.line_total_rp) AS revenue_rp
              FROM sale_items si
              JOIN sales s ON s.id = si.sale_id
              JOIN checkout_attempts ca ON ca.attempt_key = s.attempt_key
+             LEFT JOIN products p ON p.id = si.product_id
              WHERE ${conditions.join(" AND ")}
-             GROUP BY si.product_id, si.sku_snapshot, si.name_snapshot
+             GROUP BY si.product_id
              ORDER BY revenue_rp DESC, si.product_id ASC`,
           )
           .all(...params) as Array<{
@@ -975,14 +987,17 @@ export function createReportService(db: DatabaseSync): ReportService {
       try {
         const rows = db
           .prepare(
-            `SELECT si.product_id AS product_id, si.sku_snapshot AS sku, si.name_snapshot AS name,
+            `SELECT si.product_id AS product_id,
+                    COALESCE(p.sku, MAX(si.sku_snapshot)) AS sku,
+                    COALESCE(p.name, MAX(si.name_snapshot)) AS name,
                     SUM(si.quantity) AS total_units, SUM(si.line_total_rp) AS total_revenue_rp,
                     COUNT(DISTINCT s.id) AS sale_count
              FROM sale_items si
              JOIN sales s ON s.id = si.sale_id
              JOIN checkout_attempts ca ON ca.attempt_key = s.attempt_key
+             LEFT JOIN products p ON p.id = si.product_id
              WHERE ${conditions.join(" AND ")}
-             GROUP BY si.product_id, si.sku_snapshot, si.name_snapshot
+             GROUP BY si.product_id
              ORDER BY ${orderBy}
              LIMIT ?`,
           )
@@ -1213,23 +1228,32 @@ export function createReportService(db: DatabaseSync): ReportService {
           )
           .get(...saleParams) as { cash_sales_rp: number; qris_manual_rp: number };
 
+        const hasCashMovements = tableExists(db, "cash_movements");
+        const hasAllocEntries = tableExists(db, "member_allocation_entries");
+        const hasRecvEntries = tableExists(db, "member_receivable_entries");
+
         let operationalCashInRp = 0;
         let operationalCashOutRp = 0;
         let supplierCashOutRp = 0;
-        if (tableExists(db, "cash_movements")) {
-          const cmCond = ["recorded_at_ms >= ?", "recorded_at_ms < ?"];
+        if (hasCashMovements) {
+          const cmCond = ["cm.recorded_at_ms >= ?", "cm.recorded_at_ms < ?"];
           const cmParams: number[] = [startMs, endMs];
           if (shiftId !== null) {
-            cmCond.push("shift_id = ?");
+            cmCond.push("cm.shift_id = ?");
             cmParams.push(shiftId);
           }
+          // Pelunasan piutang tunai dicatat di cash_movements (OPERATIONAL CASH_IN) dan dirujuk oleh
+          // member_receivable_entries.cash_movement_id; kecualikan dari op_in agar tidak dihitung ganda.
+          const opInCondition = hasRecvEntries
+            ? `cm.direction = 'CASH_IN' AND cm.category = 'OPERATIONAL' AND NOT EXISTS (SELECT 1 FROM member_receivable_entries mre WHERE mre.cash_movement_id = cm.id)`
+            : `cm.direction = 'CASH_IN' AND cm.category = 'OPERATIONAL'`;
           const cmAgg = db
             .prepare(
               `SELECT
-                 COALESCE(SUM(CASE WHEN direction = 'CASH_IN' AND category = 'OPERATIONAL' THEN amount_rp ELSE 0 END), 0) AS op_in,
-                 COALESCE(SUM(CASE WHEN direction = 'CASH_OUT' AND category = 'OPERATIONAL' THEN amount_rp ELSE 0 END), 0) AS op_out,
-                 COALESCE(SUM(CASE WHEN direction = 'CASH_OUT' AND category = 'SUPPLIER_PAYMENT' THEN amount_rp ELSE 0 END), 0) AS sup_out
-               FROM cash_movements WHERE ${cmCond.join(" AND ")}`,
+                 COALESCE(SUM(CASE WHEN ${opInCondition} THEN cm.amount_rp ELSE 0 END), 0) AS op_in,
+                 COALESCE(SUM(CASE WHEN cm.direction = 'CASH_OUT' AND cm.category = 'OPERATIONAL' THEN cm.amount_rp ELSE 0 END), 0) AS op_out,
+                 COALESCE(SUM(CASE WHEN cm.direction = 'CASH_OUT' AND cm.category = 'SUPPLIER_PAYMENT' THEN cm.amount_rp ELSE 0 END), 0) AS sup_out
+               FROM cash_movements cm WHERE ${cmCond.join(" AND ")}`,
             )
             .get(...cmParams) as { op_in: number; op_out: number; sup_out: number };
           operationalCashInRp = Number(cmAgg.op_in);
@@ -1238,14 +1262,18 @@ export function createReportService(db: DatabaseSync): ReportService {
         }
 
         let allocationUsedRp = 0;
-        if (tableExists(db, "member_allocation_entries")) {
-          const allocAgg = db
-            .prepare(
-              `SELECT COALESCE(SUM(CASE WHEN kind = 'CHECKOUT_DEBIT' THEN -delta_rp ELSE 0 END), 0) AS alloc_used
-               FROM member_allocation_entries
-               WHERE created_at_ms >= ? AND created_at_ms < ?`,
-            )
-            .get(startMs, endMs) as { alloc_used: number };
+        if (hasAllocEntries) {
+          const allocSql =
+            shiftId === null
+              ? `SELECT COALESCE(SUM(CASE WHEN e.kind = 'CHECKOUT_DEBIT' THEN -e.delta_rp ELSE 0 END), 0) AS alloc_used
+                 FROM member_allocation_entries e
+                 WHERE e.created_at_ms >= ? AND e.created_at_ms < ?`
+              : `SELECT COALESCE(SUM(CASE WHEN e.kind = 'CHECKOUT_DEBIT' THEN -e.delta_rp ELSE 0 END), 0) AS alloc_used
+                 FROM member_allocation_entries e
+                 JOIN checkout_attempts ca ON ca.attempt_key = e.attempt_key
+                 WHERE e.created_at_ms >= ? AND e.created_at_ms < ? AND ca.shift_id = ?`;
+          const allocParams = shiftId === null ? [startMs, endMs] : [startMs, endMs, shiftId];
+          const allocAgg = db.prepare(allocSql).get(...allocParams) as { alloc_used: number };
           allocationUsedRp = Number(allocAgg.alloc_used);
         }
 
@@ -1253,18 +1281,32 @@ export function createReportService(db: DatabaseSync): ReportService {
         let cashReceivableRepaidRp = 0;
         let bankRepaidRp = 0;
         let salaryDeductionRp = 0;
-        if (tableExists(db, "member_receivable_entries")) {
+        if (hasRecvEntries) {
+          const recvParams: number[] = [startMs, endMs];
+          let recvJoin = "LEFT JOIN checkout_attempts ca ON ca.attempt_key = e.attempt_key";
+          let shiftClause = "";
+          if (shiftId !== null) {
+            if (hasCashMovements) {
+              recvJoin += " LEFT JOIN cash_movements cm ON cm.id = e.cash_movement_id";
+              shiftClause = " AND (ca.shift_id = ? OR cm.shift_id = ?)";
+              recvParams.push(shiftId, shiftId);
+            } else {
+              shiftClause = " AND ca.shift_id = ?";
+              recvParams.push(shiftId);
+            }
+          }
           const recvAgg = db
             .prepare(
               `SELECT
-                 COALESCE(SUM(CASE WHEN kind = 'CREDIT_SALE' THEN delta_rp ELSE 0 END), 0) AS credit_charged,
-                 COALESCE(SUM(CASE WHEN kind = 'REPAYMENT' AND payment_channel = 'CASH' THEN -delta_rp ELSE 0 END), 0) AS cash_repaid,
-                 COALESCE(SUM(CASE WHEN kind = 'REPAYMENT' AND payment_channel = 'BANK_PROOF_MANUAL' THEN -delta_rp ELSE 0 END), 0) AS bank_repaid,
-                 COALESCE(SUM(CASE WHEN kind = 'SALARY_DEDUCTION_SETTLEMENT' THEN -delta_rp ELSE 0 END), 0) AS salary_repaid
-               FROM member_receivable_entries
-               WHERE created_at_ms >= ? AND created_at_ms < ?`,
+                 COALESCE(SUM(CASE WHEN e.kind = 'CREDIT_SALE' THEN e.delta_rp ELSE 0 END), 0) AS credit_charged,
+                 COALESCE(SUM(CASE WHEN e.kind = 'REPAYMENT' AND e.payment_channel = 'CASH' THEN -e.delta_rp ELSE 0 END), 0) AS cash_repaid,
+                 COALESCE(SUM(CASE WHEN e.kind = 'REPAYMENT' AND e.payment_channel = 'BANK_PROOF_MANUAL' THEN -e.delta_rp ELSE 0 END), 0) AS bank_repaid,
+                 COALESCE(SUM(CASE WHEN e.kind = 'SALARY_DEDUCTION_SETTLEMENT' THEN -e.delta_rp ELSE 0 END), 0) AS salary_repaid
+               FROM member_receivable_entries e
+               ${recvJoin}
+               WHERE e.created_at_ms >= ? AND e.created_at_ms < ?${shiftClause}`,
             )
-            .get(startMs, endMs) as {
+            .get(...recvParams) as {
             credit_charged: number;
             cash_repaid: number;
             bank_repaid: number;

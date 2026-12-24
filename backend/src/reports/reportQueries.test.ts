@@ -568,3 +568,179 @@ test("V2-WP-040: 7 dataset domain kandidat (HPP null saat kosong, supplier, top 
     database.cleanup();
   }
 });
+
+test("V2-WP-040 CodeRabbit: fallback alokasi sebagian, dedup cash_movement_id, filter shift alokasi/piutang, grouping product_id, sortBy REVENUE & non-tunai", () => {
+  const { database, db, admin, cashier } = setup();
+  try {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS receipt_item_costs (
+        receipt_item_id INTEGER PRIMARY KEY REFERENCES receipt_items(id),
+        purchase_price_rp INTEGER NOT NULL CHECK (purchase_price_rp >= 0)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS members (
+        id INTEGER PRIMARY KEY,
+        member_code TEXT NOT NULL UNIQUE,
+        full_name TEXT NOT NULL,
+        member_group TEXT NOT NULL,
+        active INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS member_allocation_entries (
+        id INTEGER PRIMARY KEY,
+        entry_key TEXT NOT NULL UNIQUE,
+        request_hash BLOB NOT NULL,
+        member_id INTEGER NOT NULL REFERENCES members(id),
+        period_key TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        delta_rp INTEGER NOT NULL,
+        funding_source TEXT,
+        approval_ref TEXT,
+        sale_id INTEGER,
+        attempt_key TEXT,
+        actor_id INTEGER NOT NULL,
+        created_at_ms INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS member_receivable_entries (
+        id INTEGER PRIMARY KEY,
+        entry_key TEXT NOT NULL UNIQUE,
+        request_hash BLOB NOT NULL,
+        member_id INTEGER NOT NULL REFERENCES members(id),
+        period_key TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        delta_rp INTEGER NOT NULL,
+        payment_channel TEXT,
+        evidence_ref TEXT,
+        cash_movement_id INTEGER,
+        sale_id INTEGER,
+        attempt_key TEXT,
+        actor_id INTEGER NOT NULL,
+        created_at_ms INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS cash_movements (
+        id INTEGER PRIMARY KEY,
+        attempt_key TEXT NOT NULL UNIQUE,
+        shift_id INTEGER NOT NULL REFERENCES shifts(id),
+        direction TEXT NOT NULL,
+        category TEXT NOT NULL,
+        amount_rp INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        reference_code TEXT NOT NULL,
+        approval_id INTEGER,
+        supplier_id INTEGER,
+        receipt_id INTEGER,
+        invoice_id INTEGER,
+        recorded_by INTEGER NOT NULL,
+        approved_by INTEGER,
+        recorded_at_ms INTEGER NOT NULL
+      ) STRICT;
+    `);
+
+    const service = createReportService(db);
+
+    // Temuan #5: cursorCommittedAtMs string kosong ditolak ValidationError
+    assert.throws(
+      () =>
+        service.getDesktopSalesHistory(admin, {
+          startMs: MIDNIGHT,
+          endMs: MIDNIGHT + 24 * HOUR,
+          cursorCommittedAtMs: "   ",
+          cursorSaleId: 1,
+        }),
+      ValidationError,
+    );
+
+    // Temuan #3: penjualan alokasi sebagian (total 5000, CASH 2000 -> fallback ALLOCATION 3000)
+    db.prepare(
+      "INSERT INTO checkout_attempts (attempt_key, shift_id, cashier_id, request_hash, prepared_at_ms) VALUES ('co-alc-part', 10, ?, zeroblob(32), ?)",
+    ).run(cashier.userId, MIDNIGHT + 1000);
+    const alcPartId = Number(
+      db.prepare("INSERT INTO sales (sale_no, attempt_key, committed_at_ms, total_rp) VALUES ('ALC-PART-1', 'co-alc-part', ?, 5000)").run(MIDNIGHT + 1000).lastInsertRowid,
+    );
+    db.prepare("INSERT INTO payments (sale_id, method_code, amount_rp) VALUES (?, 'CASH', 2000)").run(alcPartId);
+    const hist = service.getDesktopSalesHistory(admin, { startMs: MIDNIGHT, endMs: MIDNIGHT + 24 * HOUR });
+    const partRow = hist.items.find((i) => i.saleNo === "ALC-PART-1");
+    assert.ok(partRow);
+    assert.deepEqual(partRow!.payments, [
+      { method: "CASH", amountRp: 2000 },
+      { method: "ALLOCATION", amountRp: 3000 },
+    ]);
+
+    // Temuan #6 & #8: grouping product_id saja saat snapshot nama berbeda + sortBy REVENUE & tie-break
+    db.prepare(
+      "INSERT INTO checkout_attempts (attempt_key, shift_id, cashier_id, request_hash, prepared_at_ms) VALUES ('co-ren-1', 10, ?, zeroblob(32), ?), ('co-ren-2', 10, ?, zeroblob(32), ?)",
+    ).run(cashier.userId, MIDNIGHT + 2000, cashier.userId, MIDNIGHT + 3000);
+    const sRen1 = Number(db.prepare("INSERT INTO sales (sale_no, attempt_key, committed_at_ms, total_rp) VALUES ('S-REN-1', 'co-ren-1', ?, 1000)").run(MIDNIGHT + 2000).lastInsertRowid);
+    const sRen2 = Number(db.prepare("INSERT INTO sales (sale_no, attempt_key, committed_at_ms, total_rp) VALUES ('S-REN-2', 'co-ren-2', ?, 2000)").run(MIDNIGHT + 3000).lastInsertRowid);
+    db.prepare("INSERT INTO sale_items (sale_id, product_id, sku_snapshot, name_snapshot, quantity, unit_price_rp, line_total_rp) VALUES (?, 2, 'FX-002-OLD', 'Produk Dua Lama', 1, 1000, 1000)").run(sRen1);
+    db.prepare("INSERT INTO sale_items (sale_id, product_id, sku_snapshot, name_snapshot, quantity, unit_price_rp, line_total_rp) VALUES (?, 2, 'FX-002', 'Produk Dua', 2, 1000, 2000)").run(sRen2);
+    // Sekarang product 1 punya totalUnits=3 (rev 7500), product 2 punya totalUnits=3 (rev 3000) -> tie-break UNITS memihak product 1
+    const topUnits = service.getTopProductsDataset(admin, { startMs: MIDNIGHT, endMs: MIDNIGHT + 24 * HOUR, sortBy: "UNITS" });
+    assert.equal(topUnits.products.filter((p) => p.productId === 2).length, 1);
+    assert.equal(topUnits.products.find((p) => p.productId === 2)?.totalUnits, 3);
+    assert.deepEqual(topUnits.products.map((p) => p.productId), [1, 2]);
+    const topRev = service.getTopProductsDataset(admin, { startMs: MIDNIGHT, endMs: MIDNIGHT + 24 * HOUR, sortBy: "REVENUE" });
+    assert.equal(topRev.sortBy, "REVENUE");
+    assert.equal(topRev.products[0]!.productId, 1);
+    const profitGrouped = service.getProfitMarginDataset(admin, { startMs: MIDNIGHT, endMs: MIDNIGHT + 24 * HOUR });
+    assert.equal(profitGrouped.products.filter((p) => p.productId === 2).length, 1);
+    assert.equal(profitGrouped.products.find((p) => p.productId === 2)?.unitsSold, 3);
+
+    // Temuan #4, #7, #8: dedup cash_movement_id, filter shiftId lintas 2 shift, & totalNonCashRepaidRp
+    db.prepare("INSERT INTO members (id, member_code, full_name, member_group, active) VALUES (1, '00123', 'Budi', 'DOSEN', 1)").run();
+    // Shift 10: debit alokasi 3000, kredit 6000, cash repayment 2000 (cash_movement_id=101), op_in murni 500 (id=102)
+    // Shift 11: debit alokasi 4000, kredit 5000, cash repayment 1000 (cash_movement_id=103)
+    // Non-shift: bank repayment 1500 & salary deduction 500
+    const shift11CashierId = (
+      db.prepare("SELECT cashier_id FROM shifts WHERE id = 11").get() as { cashier_id: number }
+    ).cashier_id;
+    db.prepare(
+      "INSERT INTO checkout_attempts (attempt_key, shift_id, cashier_id, request_hash, prepared_at_ms) VALUES ('co-s10-m', 10, ?, zeroblob(32), ?), ('co-s11-m', 11, ?, zeroblob(32), ?)",
+    ).run(cashier.userId, MIDNIGHT + 4000, shift11CashierId, MIDNIGHT + 5000);
+    db.prepare(
+      "INSERT INTO member_allocation_entries (entry_key, request_hash, member_id, period_key, kind, delta_rp, attempt_key, actor_id, created_at_ms) VALUES ('a10', zeroblob(32), 1, '2026-11', 'CHECKOUT_DEBIT', -3000, 'co-s10-m', ?, ?), ('a11', zeroblob(32), 1, '2026-11', 'CHECKOUT_DEBIT', -4000, 'co-s11-m', ?, ?)",
+    ).run(cashier.userId, MIDNIGHT + 4000, cashier.userId, MIDNIGHT + 5000);
+    db.prepare(
+      "INSERT INTO cash_movements (id, attempt_key, shift_id, direction, category, amount_rp, reason, reference_code, recorded_by, recorded_at_ms) VALUES (101, 'cm-rep-10', 10, 'CASH_IN', 'OPERATIONAL', 2000, 'Pelunasan piutang', 'REP-10', ?, ?), (102, 'cm-op-10', 10, 'CASH_IN', 'OPERATIONAL', 500, 'Modal tambahan', 'OP-10', ?, ?), (103, 'cm-rep-11', 11, 'CASH_IN', 'OPERATIONAL', 1000, 'Pelunasan piutang', 'REP-11', ?, ?)",
+    ).run(cashier.userId, MIDNIGHT + 4100, cashier.userId, MIDNIGHT + 4200, cashier.userId, MIDNIGHT + 5100);
+    db.prepare(
+      `INSERT INTO member_receivable_entries (entry_key, request_hash, member_id, period_key, kind, delta_rp, payment_channel, attempt_key, cash_movement_id, actor_id, created_at_ms)
+       VALUES
+         ('c10', zeroblob(32), 1, '2026-11', 'CREDIT_SALE', 6000, NULL, 'co-s10-m', NULL, ?, ?),
+         ('c11', zeroblob(32), 1, '2026-11', 'CREDIT_SALE', 5000, NULL, 'co-s11-m', NULL, ?, ?),
+         ('r10', zeroblob(32), 1, '2026-11', 'REPAYMENT', -2000, 'CASH', NULL, 101, ?, ?),
+         ('r11', zeroblob(32), 1, '2026-11', 'REPAYMENT', -1000, 'CASH', NULL, 103, ?, ?),
+         ('rbank', zeroblob(32), 1, '2026-11', 'REPAYMENT', -1500, 'BANK_PROOF_MANUAL', NULL, NULL, ?, ?),
+         ('rsal', zeroblob(32), 1, '2026-11', 'SALARY_DEDUCTION_SETTLEMENT', -500, 'SALARY_DEDUCTION', NULL, NULL, ?, ?)`,
+    ).run(
+      cashier.userId, MIDNIGHT + 4000,
+      cashier.userId, MIDNIGHT + 5000,
+      cashier.userId, MIDNIGHT + 4100,
+      cashier.userId, MIDNIGHT + 5100,
+      admin.userId, MIDNIGHT + 6000,
+      admin.userId, MIDNIGHT + 6100,
+    );
+
+    const recvAll = service.getReceivablesDataset(admin, { periodKey: "2026-11" });
+    assert.equal(recvAll.totalCreditAddedRp, 11000);
+    assert.equal(recvAll.totalCashRepaidRp, 3000);
+    assert.equal(recvAll.totalNonCashRepaidRp, 2000);
+    assert.equal(recvAll.totalOutstandingRp, 6000);
+
+    // Filter shift 10: kecualikan shift 11 serta bank/salary tanpa tautan shift, dan tidak hitung ganda cash_movement_id=101
+    const finShift10 = service.getOperationalFinanceDataset(admin, {
+      startMs: MIDNIGHT,
+      endMs: MIDNIGHT + 24 * HOUR,
+      shiftId: 10,
+    });
+    assert.equal(finShift10.physicalCash.operationalCashInRp, 500);
+    assert.equal(finShift10.physicalCash.cashReceivableRepaidRp, 2000);
+    assert.equal(finShift10.nonCash.allocationUsedRp, 3000);
+    assert.equal(finShift10.nonCash.creditChargedRp, 6000);
+    assert.equal(finShift10.nonCash.bankRepaidRp, 0);
+    assert.equal(finShift10.nonCash.salaryDeductionRp, 0);
+    assert.equal(finShift10.physicalCash.cashSalesRp, 4500); // S-000003 (2500) + ALC-PART-1 (2000)
+    assert.equal(finShift10.physicalCash.netPhysicalCashFlowRp, 4500 + 2000 + 500);
+  } finally {
+    db.close();
+    database.cleanup();
+  }
+});

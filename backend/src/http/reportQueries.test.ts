@@ -237,6 +237,19 @@ test("HTTP V2-WP-040: endpoint /reports/desktop/* menegakkan ADMIN, validasi inp
       (await call(base, `/reports/desktop/sales-history?start=${MIDNIGHT + HOUR}&end=${MIDNIGHT}`, adminToken)).status,
       422,
     );
+    // Temuan #2 & #5: string kosong/spasi pada start/end/cursorCommittedAtMs ditolak 422, bukan jadi 0
+    assert.equal(
+      (await call(base, `/reports/desktop/profit-margin?start=&end=${MIDNIGHT + HOUR}`, adminToken)).status,
+      422,
+    );
+    assert.equal(
+      (await call(base, `/reports/desktop/operational-finance?start=${MIDNIGHT}&end=%20%20`, adminToken)).status,
+      422,
+    );
+    assert.equal(
+      (await call(base, `/reports/desktop/sales-history?start=0&end=${MIDNIGHT + HOUR}&cursorCommittedAtMs=&cursorSaleId=1`, adminToken)).status,
+      422,
+    );
 
     process.env.POS_DB_PROFILE = "operational";
     delete process.env.POS_BIZ_04_APPROVED;
