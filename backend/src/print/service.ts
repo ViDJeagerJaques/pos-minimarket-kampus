@@ -3,7 +3,13 @@ import type { CheckoutPaymentMethod } from "../../../shared/checkoutHash.ts";
 import { AuthRequiredError, ForbiddenError } from "../auth/errors.ts";
 import type { SessionUser } from "../auth/session.ts";
 import { PrintError, PrintValidationError, PrinterUnavailableError, SaleNotFoundError } from "./errors.ts";
-import { createVirtualPrinterAdapter } from "./printer.ts";
+import {
+  createVirtualPrinterAdapter,
+  formatTestSlipText,
+  validatePrinterConfigInput,
+  type PrinterChannel,
+  type PrinterConfig,
+} from "./printer.ts";
 import { formatReceiptText, validateStoreIdentity, type StoreIdentity } from "./receipt.ts";
 import type { PrintPaymentMethod, PrintResult, PrinterAdapter, Receipt, ReceiptView } from "./types.ts";
 
@@ -22,6 +28,18 @@ export type PrintService = {
   getStoreIdentity(actor: SessionUser): StoreIdentity | null;
   /** Menyimpan identitas toko tervalidasi (khusus ADMIN). Tidak mengubah transaksi lama. */
   setStoreIdentity(actor: SessionUser, input: unknown): StoreIdentity;
+  /** Membaca konfigurasi printer lokal (tanpa mutasi DB). */
+  getPrinterConfig(actor: SessionUser): PrinterConfig;
+  /** Menyimpan konfigurasi printer (khusus ADMIN, fail-closed sebelum VAL-04). */
+  setPrinterConfig(actor: SessionUser, input: unknown): PrinterConfig;
+  /** Mencetak test slip tanpa membuat sale/transaksi. */
+  printTestSlip(actor: SessionUser): {
+    status: "PRINTED";
+    channel: string;
+    printedAtMs: number;
+    text: string;
+    demo: true;
+  };
 };
 
 type SaleRow = {
@@ -92,7 +110,49 @@ export function createPrintService(
       updated_by INTEGER NOT NULL REFERENCES users(id),
       updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms >= 0)
     ) STRICT;
+
+    CREATE TABLE IF NOT EXISTS printer_config (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      channel TEXT NOT NULL CHECK (channel IN ('VIRTUAL', 'WINDOWS_SPOOLER_PENDING_VAL04')),
+      device_name TEXT,
+      paper_width_mm INTEGER NOT NULL CHECK (paper_width_mm IN (58, 80)),
+      updated_by INTEGER NOT NULL REFERENCES users(id),
+      updated_at_ms INTEGER NOT NULL CHECK (updated_at_ms >= 0)
+    ) STRICT;
   `);
+
+  function readPrinterConfig(): PrinterConfig {
+    const val04Verified = process.env.POS_VAL_04_APPROVED === "1";
+    const row = db
+      .prepare("SELECT channel, device_name, paper_width_mm, updated_at_ms FROM printer_config WHERE id = 1")
+      .get() as
+      | { channel: string; device_name: string | null; paper_width_mm: number; updated_at_ms: number }
+      | undefined;
+    if (!row) {
+      return {
+        channel: "VIRTUAL",
+        deviceName: null,
+        paperWidthMm: 58,
+        val04Verified,
+        updatedAtMs: null,
+      };
+    }
+    return {
+      channel: row.channel as PrinterChannel,
+      deviceName: row.device_name === null ? null : String(row.device_name),
+      paperWidthMm: Number(row.paper_width_mm) === 80 ? 80 : 58,
+      val04Verified,
+      updatedAtMs: Number(row.updated_at_ms),
+    };
+  }
+
+  function assertPrinterChannelReady(config: PrinterConfig): void {
+    if (config.channel === "WINDOWS_SPOOLER_PENDING_VAL04" && !config.val04Verified) {
+      throw new PrinterUnavailableError(
+        "Printer fisik model toko (VAL-04) belum diverifikasi; gunakan kanal VIRTUAL di sandbox.",
+      );
+    }
+  }
 
   function readStoredIdentity(): StoreIdentity | null {
     const row = db
@@ -367,6 +427,68 @@ export function createPrintService(
       return valid;
     },
 
+    getPrinterConfig(actor) {
+      assertActiveActor(actor);
+      if (actor.role !== "ADMIN" && actor.role !== "CASHIER") {
+        throw new ForbiddenError("Akses konfigurasi printer ditolak.");
+      }
+      return readPrinterConfig();
+    },
+
+    setPrinterConfig(actor, input) {
+      assertActiveActor(actor);
+      if (actor.role !== "ADMIN") {
+        throw new ForbiddenError("Hanya ADMIN yang boleh mengubah konfigurasi printer.");
+      }
+      const valid = validatePrinterConfigInput(input);
+      const updatedAtMs = (deps.now ?? (() => Date.now()))();
+      db.prepare(
+        `INSERT INTO printer_config (id, channel, device_name, paper_width_mm, updated_by, updated_at_ms)
+         VALUES (1, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           channel = excluded.channel,
+           device_name = excluded.device_name,
+           paper_width_mm = excluded.paper_width_mm,
+           updated_by = excluded.updated_by,
+           updated_at_ms = excluded.updated_at_ms`,
+      ).run(valid.channel, valid.deviceName, valid.paperWidthMm, actor.userId, updatedAtMs);
+      return readPrinterConfig();
+    },
+
+    printTestSlip(actor) {
+      assertActiveActor(actor);
+      if (actor.role !== "ADMIN" && actor.role !== "CASHIER") {
+        throw new ForbiddenError("Akses cetak test slip ditolak.");
+      }
+      const config = readPrinterConfig();
+      assertPrinterChannelReady(config);
+      const identity = readStoredIdentity();
+      const nowMs = (deps.now ?? (() => Date.now()))();
+      const text = formatTestSlipText(config, identity ?? undefined, nowMs);
+      const attempt = printer.print(
+        {
+          saleId: 0,
+          saleNo: "TEST-SLIP",
+          committedAtMs: nowMs,
+          totalRp: 0,
+          cashierUsername: actor.username,
+          items: [{ sku: "TEST-SLIP", name: "Test Slip Printer", quantity: 1, unitPriceRp: 0, lineTotalRp: 0 }],
+          payment: { method: "CASH", amountRp: 0, cashReceivedRp: 0, changeRp: 0, evidenceRef: null, verifiedAtMs: null },
+        },
+        identity ?? undefined,
+      );
+      if (!attempt.ok) {
+        throw new PrinterUnavailableError(attempt.reason);
+      }
+      return {
+        status: "PRINTED",
+        channel: printer.channel,
+        printedAtMs: attempt.printedAtMs,
+        text,
+        demo: true,
+      };
+    },
+
     print(actor, saleIdInput, body) {
       // Lapisan pertahanan kedua: route sudah membatasi POST ke CASHIER.
       if (actor.role !== "CASHIER") {
@@ -376,6 +498,7 @@ export function createPrintService(
         throw new PrintValidationError("Body cetak belum sesuai.");
       }
       const receipt = loadCommittedReceipt(actor, saleIdInput);
+      assertPrinterChannelReady(readPrinterConfig());
       const identity = readStoredIdentity();
       const attempt = printer.print(receipt, identity ?? undefined);
       if (!attempt.ok) {

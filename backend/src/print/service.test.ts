@@ -292,3 +292,88 @@ test("V2-WP-029 (V2-TASK-171/098/095/096, NEG-01, NEG-02): identitas toko terval
     ctx.cleanup();
   }
 });
+
+test("V2-WP-045 (V2-TASK-189 & NEG-01): konfigurasi printer, test slip tanpa sale, fail-closed VAL-04, & preservasi upgrade SQLite", () => {
+  const ctx = setup();
+  const prevVal04 = process.env.POS_VAL_04_APPROVED;
+  delete process.env.POS_VAL_04_APPROVED;
+  try {
+    const admin: SessionUser = { userId: ids.adminId, username: "admin.fixture", role: "ADMIN" };
+    const cashier: SessionUser = { userId: ids.cashierId, username: "kasir.pagi", role: "CASHIER" };
+    const before = counts(ctx.db);
+
+    // Default sandbox adalah VIRTUAL dan val04Verified=false
+    const initial = ctx.print.getPrinterConfig(cashier);
+    assert.equal(initial.channel, "VIRTUAL");
+    assert.equal(initial.val04Verified, false);
+
+    // CASHIER ditolak mengubah konfigurasi printer (403 tanpa mutasi)
+    assert.throws(
+      () => ctx.print.setPrinterConfig(cashier, { channel: "VIRTUAL", deviceName: "EPSON-TM-T82", paperWidthMm: 80 }),
+      ForbiddenError,
+    );
+
+    // Path berbahaya ditolak
+    assert.throws(
+      () => ctx.print.setPrinterConfig(admin, { channel: "VIRTUAL", deviceName: "../evil/printer", paperWidthMm: 58 }),
+      PrintValidationError,
+    );
+
+    // ADMIN set konfigurasi VIRTUAL 80mm & cetak test slip tanpa membuat sale
+    const savedVirtual = ctx.print.setPrinterConfig(admin, {
+      channel: "VIRTUAL",
+      deviceName: "EPSON-TM-T82-SANDBOX",
+      paperWidthMm: 80,
+    });
+    assert.equal(savedVirtual.paperWidthMm, 80);
+    assert.equal(savedVirtual.deviceName, "EPSON-TM-T82-SANDBOX");
+
+    const slip = ctx.print.printTestSlip(cashier);
+    assert.equal(slip.status, "PRINTED");
+    assert.match(slip.text, /TEST SLIP PRINTER \(BUKAN STRUK PENJUALAN\)/);
+    assert.match(slip.text, /EPSON-TM-T82-SANDBOX/);
+    assert.match(slip.text, /BELUM DIUJI FISIK/);
+    assert.deepEqual(counts(ctx.db), before);
+
+    // Fail-closed: memilih kanal fisik sebelum VAL-04 ditolak 503 saat test slip / cetak tanpa memutasi sale
+    ctx.print.setPrinterConfig(admin, {
+      channel: "WINDOWS_SPOOLER_PENDING_VAL04",
+      deviceName: "POS-58",
+      paperWidthMm: 58,
+    });
+    assert.throws(() => ctx.print.printTestSlip(cashier), PrinterUnavailableError);
+    assert.throws(() => ctx.print.print(cashier, 20), PrinterUnavailableError);
+    assert.deepEqual(counts(ctx.db), before);
+
+    // NEG-01 (simulasi upgrade DB): menjalankan ulang migrasi + createPrintService mempertahankan sales & printer_config
+    const upgradeDb = createTempDatabase("pos-print-upgrade-");
+    try {
+      migrateFresh(upgradeDb);
+      const db1 = upgradeDb.open();
+      insertBaseFixture(db1);
+      const { saleId: upSaleId } = insertSaleFixture(db1);
+      db1.prepare("INSERT INTO payments (sale_id, method_code, amount_rp) VALUES (?, 'CASH', 5000)").run(upSaleId);
+      const svc1 = createPrintService(db1);
+      svc1.setPrinterConfig(admin, {
+        channel: "VIRTUAL",
+        deviceName: "POS-58-SAVED",
+        paperWidthMm: 58,
+      });
+      db1.close();
+
+      migrateFresh(upgradeDb);
+      const db2 = upgradeDb.open();
+      const svc2 = createPrintService(db2);
+      const afterUpgrade = svc2.getPrinterConfig(admin);
+      assert.equal(afterUpgrade.deviceName, "POS-58-SAVED");
+      assert.equal((db2.prepare("SELECT COUNT(*) AS c FROM sales").get() as { c: number }).c, 1);
+      db2.close();
+    } finally {
+      upgradeDb.cleanup();
+    }
+  } finally {
+    if (prevVal04 === undefined) delete process.env.POS_VAL_04_APPROVED;
+    else process.env.POS_VAL_04_APPROVED = prevVal04;
+    ctx.cleanup();
+  }
+});

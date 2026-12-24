@@ -176,6 +176,34 @@ test("TASK-021 HTTP AC-04.03: cetak dari sale committed, gagal cetak, reprint, d
     // Sale/ID tidak ditemukan tidak membocorkan data lain.
     assert.equal((await call(running.url, "/sales/999999/receipt", { token: ownerToken })).status, 404);
     assert.equal((await call(running.url, "/sales/999999/print", { token: ownerToken, payload: {} })).status, 404);
+
+    // V2-WP-045: route HTTP /print/config (ADMIN-only PUT) & POST /print/test-slip
+    assert.equal((await call(running.url, "/print/config")).status, 401);
+    assert.equal((await call(running.url, "/print/config", { token: ownerToken })).status, 200);
+    assert.equal(
+      (
+        await call(running.url, "/print/config", {
+          token: ownerToken,
+          method: "POST",
+          payload: { channel: "VIRTUAL", deviceName: "Kasir-1", paperWidthMm: 58 },
+        })
+      ).status,
+      403,
+    );
+    const putAdmin = await call(running.url, "/print/config", {
+      token: adminToken,
+      method: "POST",
+      payload: { channel: "VIRTUAL", deviceName: "Kasir-1", paperWidthMm: 80 },
+    });
+    assert.equal(putAdmin.status, 200);
+    const testSlip = await call(running.url, "/print/test-slip", {
+      token: ownerToken,
+      method: "POST",
+      payload: {},
+    });
+    assert.equal(testSlip.status, 200);
+    assert.match((testSlip.json.data as { text: string }).text, /TEST SLIP PRINTER/);
+    assert.deepEqual(counts(db), before);
   } finally {
     await running.close();
     db.close();

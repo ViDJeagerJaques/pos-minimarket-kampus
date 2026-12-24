@@ -1242,6 +1242,24 @@ function createPrintRoutes(print: PrintService): Route[] {
       roles: ["CASHIER"],
       handler: (ctx) => ({ data: print.print(actorOf(ctx), Number(ctx.params.id), ctx.body) }),
     },
+    {
+      method: "GET",
+      pattern: /^\/print\/config$/,
+      roles: ["ADMIN", "CASHIER"],
+      handler: (ctx) => ({ data: print.getPrinterConfig(actorOf(ctx)) }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/print\/config$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => ({ data: print.setPrinterConfig(actorOf(ctx), ctx.body) }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/print\/test-slip$/,
+      roles: ["ADMIN", "CASHIER"],
+      handler: (ctx) => ({ data: print.printTestSlip(actorOf(ctx)) }),
+    },
   ];
 }
 
