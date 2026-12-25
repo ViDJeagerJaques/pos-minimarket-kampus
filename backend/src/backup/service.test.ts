@@ -10,13 +10,16 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 import { test } from "node:test";
 import {
   createTempDatabase,
   FIXED_NOW,
+  fixtureIds,
   insertBaseFixture,
   migrateFresh,
 } from "../../db/test/helpers.ts";
+import { applyOpeningFixture, stageRitelteamExport } from "../inventory/openingFixture.ts";
 import { openDatabase } from "../../db/src/db.ts";
 import { REPO_ROOT } from "../../db/src/paths.ts";
 import {
@@ -296,6 +299,120 @@ test("BUG-099: baris di WAL sidecar tidak boleh hilang saat restore salinan uji"
       /Salinan uji tidak cocok/,
     );
     assert.equal(readdirCount(options.env!.POS_RESTORE_TEST_DIR!), 0);
+  } finally {
+    database.cleanup();
+  }
+});
+
+test("V2-WP-047 (V2-TASK-191, NEG-01, NEG-02): rehearsal backup/migrasi/rollback pada salinan, jaga transaksi pasca-cutover, & 50k SKU tanpa lock gagal", () => {
+  const { database, options } = setup();
+  try {
+    // 1. Pre-migration backup & checksum/integrity verification
+    const preBackup = createBackup(options);
+    const preVerify = verifyBackup(preBackup.destinationPath);
+    assert.equal(preVerify.counts.sales, 1);
+
+    // 2. Rehearsal dry-run staging + apply opening fixture pada salinan terpisah (tidak menyentuh DB asal)
+    const staged = stageRitelteamExport({
+      batchKey: "REHEARSAL-1",
+      rows: [{ sku: "FX-001", name: "Produk Satu", barcode: "00899000001", priceRp: 5000, openingStock: 25, costRp: 4000 }],
+      sourceTotals: { skuCount: 1, totalOpeningStockUnits: 25, totalStockValueRp: 100_000, totalReceivablesRp: 0 },
+    });
+    assert.equal(staged.reconciliation.matched, true);
+
+    const copyDbPath = path.join(database.dir, "rehearsal-copy.sqlite");
+    copyFileSync(preBackup.destinationPath, copyDbPath);
+    const copyDb = openDatabase(copyDbPath);
+    try {
+      copyDb
+        .prepare("INSERT INTO products (id, category_id, sku, name, price_rp, active) VALUES (2, 1, 'FX-002', 'Produk Dua', 5000, 1)")
+        .run();
+      applyOpeningFixture(copyDb, {
+        batchRef: "REHEARSAL-1",
+        entries: [{ productId: 2, quantity: 25 }],
+        actorId: fixtureIds().adminId,
+        now: () => FIXED_NOW,
+      });
+      assert.equal(Number((copyDb.prepare("SELECT SUM(delta) AS s FROM inventory_movements WHERE product_id = 2").get() as { s: number }).s), 25);
+      assert.equal(
+        (copyDb.prepare("PRAGMA integrity_check").get() as { integrity_check: string }).integrity_check,
+        "ok",
+      );
+      assert.equal((copyDb.prepare("PRAGMA foreign_key_check").all() as unknown[]).length, 0);
+    } finally {
+      copyDb.close();
+    }
+
+    // 3. Simulasi kegagalan / rollback ke salinan uji: DB hasil restore cocok persis dengan pre-migration backup
+    const restoredCopy = restoreBackupToTestCopy({ backupPath: preBackup.destinationPath, env: options.env });
+    const restoredVerify = verifyBackup(restoredCopy.destinationPath);
+    assert.deepEqual(restoredVerify.counts, preVerify.counts);
+
+    // 4. NEG-01: transaksi baru pasca-cutover pada DB live terdeteksi & tidak pernah tertimpa oleh restoreBackupToTestCopy
+    const liveDb = openDatabase(database.dbPath);
+    try {
+      const shiftRow = liveDb.prepare("SELECT id, cashier_id FROM shifts LIMIT 1").get() as {
+        id: number;
+        cashier_id: number;
+      };
+      liveDb
+        .prepare(
+          `INSERT INTO checkout_attempts (attempt_key, shift_id, cashier_id, request_hash, prepared_at_ms)
+           VALUES ('att-post-cutover-1', ?, ?, zeroblob(32), ?)`,
+        )
+        .run(shiftRow.id, shiftRow.cashier_id, FIXED_NOW);
+      liveDb
+        .prepare(
+          `INSERT INTO sales (sale_no, attempt_key, committed_at_ms, total_rp)
+           VALUES ('POST-CUTOVER-1', 'att-post-cutover-1', ?, 5000)`,
+        )
+        .run(FIXED_NOW);
+      const liveVerify = verifyBackup(database.dbPath);
+      assert.equal(liveVerify.counts.sales > preVerify.counts.sales, true, "delta transaksi pasca-cutover wajib terdeteksi sebelum rollback");
+      const postCutoverRestore = restoreBackupToTestCopy({
+        backupPath: preBackup.destinationPath,
+        env: options.env,
+      });
+      assert.equal(verifyBackup(postCutoverRestore.destinationPath).counts.sales, preVerify.counts.sales);
+      const liveAfterRestore = verifyBackup(database.dbPath);
+      assert.equal(liveAfterRestore.counts.sales, liveVerify.counts.sales, "restore kedua tidak boleh menimpa hitungan sales pasca-cutover");
+      assert.equal(
+        Number((liveDb.prepare("SELECT COUNT(*) AS c FROM sales WHERE sale_no = 'POST-CUTOVER-1'").get() as { c: number }).c),
+        1,
+        "transaksi pasca-cutover tetap utuh sesudah restore kedua",
+      );
+    } finally {
+      liveDb.close();
+    }
+
+    // 5. NEG-02: rehearsal migrasi + integrity_check pada salinan 50.000 SKU bebas lock SQLite gagal & dalam jendela cutover
+    const perfDbPath = path.join(database.dir, "rehearsal-50k.sqlite");
+    copyFileSync(preBackup.destinationPath, perfDbPath);
+    const perfDb = openDatabase(perfDbPath);
+    try {
+      perfDb.exec(`
+        BEGIN;
+        WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 50000)
+        INSERT INTO products (id, category_id, sku, name, price_rp, active)
+        SELECT 100 + x, 1, printf('REH-SKU-%05d', x), printf('Produk Rehearsal %05d', x), 5000, 1 FROM cnt;
+        COMMIT;
+      `);
+    } finally {
+      perfDb.close();
+    }
+
+    const t0 = performance.now();
+    const migDatabase = {
+      dir: database.dir,
+      dbPath: perfDbPath,
+      open: () => openDatabase(perfDbPath),
+      cleanup: () => {},
+    };
+    migrateFresh(migDatabase);
+    const verified50k = verifyBackup(perfDbPath);
+    const elapsedMs = performance.now() - t0;
+    assert.equal(verified50k.counts.products >= 50_000, true);
+    assert.equal(elapsedMs < 30_000, true, `rehearsal 50k SKU terlalu lambat: ${elapsedMs.toFixed(1)}ms`);
   } finally {
     database.cleanup();
   }
