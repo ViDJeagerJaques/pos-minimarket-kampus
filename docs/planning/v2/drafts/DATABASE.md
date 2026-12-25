@@ -250,7 +250,7 @@ Seluruh `DB-INV-01..11` dari `DATABASE.md` `v0.3.0` §8 dipertahankan dan diperj
 
 - **Backfill `BASE` Identity:** Setiap baris `products` memperoleh 1 `sale_identities` bertipe `BASE` (`1/1`), dan `product_barcodes` dipetakan ke `identity_barcodes` dengan menjaga `leading zero` sebagai `TEXT`.
 - **Legacy Cost (`NULL`):** Kolom `cost_snapshot` / `purchase_unit_cost_rp` pada `receipt_items`/`sale_items` lama diisi `NULL` jika biaya historis tidak tersedia (tidak pernah diisi `0`).
-- **Staging RitelTeam (`DM-01..06`, `VAL-03`):** Impor melalui `migration_batches` dan `migration_row_map` dengan *dry-run*, log penolakan per baris, deduplikasi barcode, dan rekonsiliasi 100% jumlah SKU, total stok awal, total piutang, dan total utang sebelum aktivasi.
+- **Staging RitelTeam (`DM-01..06`, `VAL-03`, `V2-WP-046` kandidat):** Impor melalui `migration_batches` dan `migration_row_map` (dengan helper *dry-run* `stageRitelteamExport` pada `backend/src/inventory/openingFixture.ts`) dengan *dry-run*, log penolakan/karantina per baris (menolak barcode tipe numerik `NEG-01` agar *leading zero* tetap `TEXT`, menolak duplikat/FK hilang, menjaga `costRp` tak diketahui sebagai `NULL` alih-alih `0`), dukungan kolom opsional ekspor pembelian `OBS-12` (menunggu file asli `VAL-03`), serta rekonsiliasi 100% jumlah SKU, total stok awal, total nilai stok diketahui, dan total piutang (`NEG-02`) sebelum aktivasi.
 
 ## 16. Backup and Restore Compatibility
 
