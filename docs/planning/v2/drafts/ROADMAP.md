@@ -39,7 +39,7 @@ Seluruh jadwal berikut berstatus **`HISTORICAL`** dan **tidak** berlaku sebagai 
 | Jalur Rilis | Fokus Utama | Status Saat Ini | Pemilik Gate |
 | --- | --- | --- | --- |
 | **Track 1 — Demo Sandbox** | Alur terkurasi mode `DEMO` + mitigasi UI `GAP-V2-001` + *smoke test* `.exe` sandbox | `CONDITIONAL` | David, Syafroni, Naazmi |
-| **Track 2 — Production Day-One** | Operasi inti SAM Mart UMRI, akses pemulihan minimum `SYSTEM_ADMIN` (`FR-077`, `PERM-094`) & emergency recovery, `GAP-V2-001/004/012` & `GAP-083` tertutup, migrasi RitelTeam 100%, uji hardware fisik, UAT, pilot | `FAIL` (target bersyarat Jan 2027) | Pengelola UMRI + Tim |
+| **Track 2 — Production Day-One** | Operasi umum hari-1 (`25 Des 2026`), akses pemulihan minimum `SYSTEM_ADMIN` (`FR-077`, `PERM-094`) & emergency recovery, `GAP-V2-001/004/012` & `GAP-083` tertutup penuh, migrasi 100% (`VAL-03`), uji hardware fisik (`VAL-04`), regresi `V2-WP-048` (`654/654 PASS` di sandbox `3f0f66f`), UAT (`REL-24`), pilot | `FAIL` (`REL-24` ditahan sampai `BIZ`, `VAL-03/04`, & UAT lulus) | Tim + Pengelola |
 | **Track 3 — Post-Launch** | Fitur opsional pascarilis (mis. `FR-050` retur jika ditunda `VAL-02`, `FR-073` Telegram, `FR-074` Drive, `FR-075` custom app, `ADD-019` feature flags) | `DEFERRED` | Pengelola + David |
 | **Track 4 — Commercial & Future** | Support Bundle komprehensif (`INV-DOM20-003`), DCC Rp0 (`ADD-023`), code signing/auto-updater, tenant isolation, multi-outlet (`DOM-07`/`GAP-V2-016B`), Pareto lanjutan (`GAP-V2-016A`) | `FAIL` / `FUTURE` | Koordinator + Tim |
 
