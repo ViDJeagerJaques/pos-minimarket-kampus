@@ -202,7 +202,7 @@ Setiap alur kritis di bawah ini mempertahankan ID historis `FLOW-01..14` dari `P
 - **Acceptance (`AC-B02-14`):** *Given* jaringan terputus, *when* kasir melakukan checkout dan tutup shift, *then* seluruh transaksi lokal berhasil; saat jaringan pulih, data terkirim sekali tanpa duplikasi.
 
 ### `FLOW-14` — Retur Penjualan/Pembelian, Void & Refund (`FR-050`, `FR-092..093`, `BR-19`, `DEC-017`)
-- **Status:** `DEFERRED` sampai `VAL-02` & `DR-V2-015` disahkan pengelola.
+- **Status:** `DEFERRED` sampai `VAL-02`, `BR-19`, & `DR-V2-015` disahkan tertulis (evaluasi `V2-WP-050` 26 Desember 2026 selesai tanpa implementasi/aktivasi untuk produk umum).
 - **Normal (Desain Target):** Void hanya sebelum commit; retur pasca-commit wajib merujuk nomor struk/faktur asli, memvalidasi batas kuantitas/nilai sisa, memerlukan otorisasi Admin, dan menulis transaksi pembalik + mutasi ledger + penyesuaian kas/piutang/utang tanpa menghapus histori asli (`AC-B02-09`).
 - **Failure & Acceptance:** Tanpa SOP disahkan, endpoint retur/refund tetap nonaktif dan ditolak oleh backend; setelah disahkan, retur melebihi qty transaksi asli ditolak.
 
@@ -395,3 +395,4 @@ Tabel berikut memastikan integrasi ke `docs/product/PRD.md` tidak menghilangkan 
 | `0.4.0` | 2026-12-03 | Perluasan pascademo (112 requirement, 103 fitur, `FLOW-01..14`); dokumen aktif saat ini di `docs/product/PRD.md`. | `DRAFT` (dokumen aktif) |
 | `0.5.0-DRAFT` | 2026-12-14 | Draf paket `B-05`: resolusi konflik versi `CF-B04-01`, rekonsiliasi 157 requirement/`201 INV`/`30 ADD`, penambahan `FLOW-15/16`, pemisahan 3 gerbang rilis, dan penetapan pemulihan produksi wajib (§11.5). | `DRAFT` — menunggu review koordinator |
 | `0.5.1-DRAFT` | 2026-12-14 | Penambahan subbagian §22.1 tabel disposisi 15 bagian `PRD.md` aktif `v0.4.0` (`Dipertahankan` / `Diganti draf ini` / `Dibuang` beserta alasan) agar integrasi tidak menghilangkan detail diam-diam. | `DRAFT` — menunggu review koordinator |
+| `0.5.1-DRAFT+WP050` | 2026-12-26 | Catatan evaluasi `V2-WP-050` untuk produk umum (`FLOW-14` retur/void/refund & `FR-075` custom dashboard Apps Script): studi selesai tanpa kode/aktivasi; `VAL-02`, `BR-19`, `BIZ-21`, `BIZ-22` tetap `PENDING`. | `SEBAGIAN` — fitur tetap nonaktif |
