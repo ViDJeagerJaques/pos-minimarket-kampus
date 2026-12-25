@@ -17,6 +17,7 @@ export type PageId =
   | "suppliers"
   | "receiving"
   | "stock-adjustment"
+  | "opname-batch"
   | "inventory"
   | "reports"
   | "accounts"
@@ -60,6 +61,7 @@ export const NAV_BY_ROLE: Record<Role, readonly NavItem[]> = {
     { id: "suppliers", label: "Supplier", group: "Barang & Persediaan" },
     { id: "receiving", label: "Penerimaan", group: "Barang & Persediaan" },
     { id: "stock-adjustment", label: "Koreksi Stok", group: "Barang & Persediaan" },
+    { id: "opname-batch", label: "Opname & Batch", group: "Barang & Persediaan" },
     { id: "reports", label: "Laporan", group: "Pelaporan" },
     { id: "members", label: "Member", group: "Member & Promo" },
     { id: "promo", label: "Promo Diskon", group: "Member & Promo" },
