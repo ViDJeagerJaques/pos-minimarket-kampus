@@ -22,6 +22,7 @@ export type PageId =
   | "reports"
   | "accounts"
   | "sync"
+  | "printer"
   | "password"
   | "backup";
 
@@ -40,6 +41,7 @@ export const NAV_BY_ROLE: Record<Role, readonly NavItem[]> = {
     { id: "shift", label: "Shift" },
     { id: "members", label: "Member", group: "Member & Promo" },
     { id: "promo", label: "Promo Diskon", group: "Member & Promo" },
+    { id: "printer", label: "Printer", group: "Sistem" },
     { id: "password", label: "Ganti Sandi" },
   ],
   /**
@@ -68,6 +70,7 @@ export const NAV_BY_ROLE: Record<Role, readonly NavItem[]> = {
     { id: "promo", label: "Promo Diskon", group: "Member & Promo" },
     { id: "accounts", label: "Akun", group: "Sistem" },
     { id: "sync", label: "Sinkronisasi", group: "Sistem" },
+    { id: "printer", label: "Printer", group: "Sistem" },
     { id: "backup", label: "Cadangan Data", group: "Sistem" },
   ],
 };

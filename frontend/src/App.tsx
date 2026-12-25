@@ -17,6 +17,7 @@ import { InventoryViewPage } from "./pages/InventoryViewPage";
 import { LoginPage } from "./pages/LoginPage";
 import { MembersPage } from "./pages/MembersPage";
 import { OpnameBatchPage } from "./pages/OpnameBatchPage";
+import { PrinterPage } from "./pages/PrinterPage";
 import { PricingPage } from "./pages/PricingPage";
 import { PromoPage } from "./pages/PromoPage";
 import { SetupAdminPage } from "./pages/SetupAdminPage";
@@ -54,6 +55,7 @@ const PAGE_LABEL: Record<PageId, string> = {
   reports: "Laporan",
   accounts: "Akun",
   sync: "Sinkronisasi",
+  printer: "Printer",
   password: "Ganti Sandi",
   backup: "Cadangan Data",
 };
@@ -591,6 +593,7 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
     if (activePage === "stock-adjustment") return <StockAdjustmentPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
     if (activePage === "opname-batch") return <OpnameBatchPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
     if (activePage === "sync") return <SyncPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
+    if (activePage === "printer") return <PrinterPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
     if (activePage === "members") return <MembersPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
     if (activePage === "promo") return <PromoPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
     if (activePage === "suppliers") return <SuppliersPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;

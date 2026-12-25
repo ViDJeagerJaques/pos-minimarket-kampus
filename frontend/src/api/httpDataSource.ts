@@ -86,6 +86,8 @@ import type {
   SetMemberStatusInput,
   PriceProposalDto,
   PrintResult,
+  PrinterConfigDto,
+  PrintTestSlipResultDto,
   ProductSummary,
   ProductStockReport,
   PurchasePriceHistoryEntryDto,
@@ -1477,6 +1479,21 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     );
   }
 
+  async function getPrinterConfig() {
+    const activeToken = requireToken();
+    return (await request("GET", "/print/config", undefined, activeToken)) as PrinterConfigDto;
+  }
+
+  async function setPrinterConfig(input: { channel: string; deviceName: string; paperWidthMm: number }) {
+    const activeToken = requireToken();
+    return (await request("POST", "/print/config", input, activeToken)) as PrinterConfigDto;
+  }
+
+  async function printTestSlip() {
+    const activeToken = requireToken();
+    return (await request("POST", "/print/test-slip", {}, activeToken)) as PrintTestSlipResultDto;
+  }
+
   async function receiveGoods(input: ReceiveGoodsInput): Promise<ReceiptResult> {
     const receiptKey = typeof input?.receiptKey === "string" ? input.receiptKey.trim() : "";
     const valid =
@@ -1663,6 +1680,9 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     adjustStock, listBackups, createBackup, restoreBackupTest,
     getSaleReceipt,
     printSaleReceipt,
+    getPrinterConfig,
+    setPrinterConfig,
+    printTestSlip,
     getPaymentReport,
     receiveGoods,
     getDailyReport,

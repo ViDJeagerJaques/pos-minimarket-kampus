@@ -9,12 +9,14 @@ describe("V2-WP-016 navigasi role-specific", () => {
     expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "suppliers")).toBe(true);
     expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "opname-batch")).toBe(true);
     expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "sync")).toBe(true);
+    expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "printer")).toBe(true);
     expect(NAV_BY_ROLE.CASHIER.map((item) => item.id)).toEqual([
       "cashier",
       "history",
       "shift",
       "members",
       "promo",
+      "printer",
       "password",
     ]);
   });

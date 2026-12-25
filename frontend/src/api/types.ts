@@ -398,6 +398,22 @@ export interface BootstrapAdminInput {
   password: string;
 }
 export interface AdjustmentResult { productId: number; previousOnHand: number; onHand: number; delta: number; duplicate: boolean }
+export interface PrinterConfigDto {
+  channel: string;
+  deviceName: string | null;
+  paperWidthMm: number;
+  updatedAtMs?: number | null;
+  demo?: boolean;
+}
+
+export interface PrintTestSlipResultDto {
+  status: "PRINTED";
+  channel: string;
+  printedAtMs: number;
+  text: string;
+  demo: true;
+}
+
 export interface BackupEntry { name: string; valid: boolean; createdAtMs: number | null }
 export interface SheetsSyncStatus {
   enabled: boolean;
@@ -655,6 +671,9 @@ export interface PosDataSource {
   getRecentSales(options?: { startMs?: number; endMs?: number; limit?: number; offset?: number }): Promise<Array<{ saleId: number; saleNo: string; committedAtMs: number; totalRp: number; method: SaleDisplayMethod }>>;
   getSaleReceipt(saleId: number): Promise<ReceiptView>;
   printSaleReceipt(saleId: number): Promise<PrintResult>;
+  getPrinterConfig?: () => Promise<PrinterConfigDto>;
+  setPrinterConfig?: (input: { channel: string; deviceName: string; paperWidthMm: number }) => Promise<PrinterConfigDto>;
+  printTestSlip?: () => Promise<PrintTestSlipResultDto>;
   /** Laporan ADMIN: omzet CASH dan QRIS dipisah (TASK-037). */
   getPaymentReport(): Promise<PaymentReport>;
   /** Penerimaan ADMIN (TASK-025). Draft dibatalkan di UI tanpa memanggil ini. */
