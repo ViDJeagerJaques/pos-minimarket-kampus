@@ -1193,6 +1193,11 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     return toSupplier(await request("POST", "/suppliers", { name }, activeToken));
   }
 
+  async function updateSupplier(supplierId: number, name: string): Promise<SupplierSummary> {
+    const activeToken = requireToken();
+    return toSupplier(await request("PATCH", `/suppliers/${supplierId}`, { name }, activeToken));
+  }
+
   async function listCatalogProducts(query: CatalogQuery = {}): Promise<CatalogProduct[]> {
     const activeToken = requireToken();
     const params = new URLSearchParams();
@@ -1632,6 +1637,7 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     createCategory,
     listSuppliers,
     createSupplier,
+    updateSupplier,
     listCatalogProducts,
     createProduct,
     updateProduct,

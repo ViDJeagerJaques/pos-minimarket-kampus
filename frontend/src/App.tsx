@@ -25,6 +25,7 @@ import { ReceiptPage } from "./pages/ReceiptPage";
 import { ReceivingPage } from "./pages/ReceivingPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { ShiftDemoPage } from "./pages/ShiftDemoPage";
+import { SuppliersPage } from "./pages/SuppliersPage";
 
 interface AppProps {
   dataSource: PosDataSource;
@@ -41,6 +42,7 @@ const PAGE_LABEL: Record<PageId, string> = {
   dashboard: "Dashboard",
   products: "Barang/Stok",
   "product-list": "Daftar Barang",
+  suppliers: "Supplier",
   receiving: "Penerimaan",
   "stock-adjustment": "Koreksi Stok",
   inventory: "Inventaris",
@@ -583,6 +585,7 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
     if (activePage === "stock-adjustment") return <StockAdjustmentPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
     if (activePage === "members") return <MembersPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
     if (activePage === "promo") return <PromoPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
+    if (activePage === "suppliers") return <SuppliersPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
     if (activePage === "inventory") return <InventoryViewPage dataSource={dataSource} onSessionExpired={handleSessionExpired} />;
     return <BackupPage dataSource={dataSource} onSessionExpired={handleSessionExpired} />;
   }

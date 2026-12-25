@@ -624,6 +624,7 @@ export interface PosDataSource {
   createCategory(name: string): Promise<CategorySummary>;
   listSuppliers(): Promise<SupplierSummary[]>;
   createSupplier(name: string): Promise<SupplierSummary>;
+  updateSupplier?(supplierId: number, name: string): Promise<SupplierSummary>;
   listCatalogProducts(options?: CatalogQuery): Promise<CatalogProduct[]>;
   createProduct(input: CreateProductInput): Promise<CatalogProduct>;
   updateProduct(productId: number, input: UpdateProductInput): Promise<CatalogProduct>;
