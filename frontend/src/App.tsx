@@ -15,6 +15,7 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { ForbiddenPage } from "./pages/ForbiddenPage";
 import { InventoryViewPage } from "./pages/InventoryViewPage";
 import { LoginPage } from "./pages/LoginPage";
+import { MembersPage } from "./pages/MembersPage";
 import { SetupAdminPage } from "./pages/SetupAdminPage";
 import { StockAdjustmentPage } from "./pages/StockAdjustmentPage";
 import { BackupPage } from "./pages/BackupPage";
@@ -34,6 +35,7 @@ const PAGE_LABEL: Record<PageId, string> = {
   cashier: "Kasir",
   history: "Riwayat/Struk",
   shift: "Shift",
+  members: "Member",
   dashboard: "Dashboard",
   products: "Barang/Stok",
   "product-list": "Daftar Barang",
@@ -577,6 +579,7 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
       );
     }
     if (activePage === "stock-adjustment") return <StockAdjustmentPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
+    if (activePage === "members") return <MembersPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
     if (activePage === "inventory") return <InventoryViewPage dataSource={dataSource} onSessionExpired={handleSessionExpired} />;
     return <BackupPage dataSource={dataSource} onSessionExpired={handleSessionExpired} />;
   }

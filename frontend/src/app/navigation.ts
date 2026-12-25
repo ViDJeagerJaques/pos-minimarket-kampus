@@ -8,6 +8,7 @@ export type PageId =
   | "cashier"
   | "history"
   | "shift"
+  | "members"
   | "dashboard"
   | "products"
   | "product-list"
@@ -19,7 +20,7 @@ export type PageId =
   | "password"
   | "backup";
 
-export type NavGroup = "Utama" | "Barang & Persediaan" | "Pelaporan" | "Sistem";
+export type NavGroup = "Utama" | "Barang & Persediaan" | "Member & Promo" | "Pelaporan" | "Sistem";
 
 export interface NavItem {
   id: PageId;
@@ -32,6 +33,7 @@ export const NAV_BY_ROLE: Record<Role, readonly NavItem[]> = {
     { id: "cashier", label: "Kasir" },
     { id: "history", label: "Riwayat/Struk" },
     { id: "shift", label: "Shift" },
+    { id: "members", label: "Member", group: "Member & Promo" },
     { id: "password", label: "Ganti Sandi" },
   ],
   /**
@@ -53,6 +55,7 @@ export const NAV_BY_ROLE: Record<Role, readonly NavItem[]> = {
     { id: "receiving", label: "Penerimaan", group: "Barang & Persediaan" },
     { id: "stock-adjustment", label: "Koreksi Stok", group: "Barang & Persediaan" },
     { id: "reports", label: "Laporan", group: "Pelaporan" },
+    { id: "members", label: "Member", group: "Member & Promo" },
     { id: "accounts", label: "Akun", group: "Sistem" },
     { id: "backup", label: "Cadangan Data", group: "Sistem" },
   ],
