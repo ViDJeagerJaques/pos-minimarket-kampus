@@ -16,6 +16,7 @@ import { ForbiddenPage } from "./pages/ForbiddenPage";
 import { InventoryViewPage } from "./pages/InventoryViewPage";
 import { LoginPage } from "./pages/LoginPage";
 import { MembersPage } from "./pages/MembersPage";
+import { PricingPage } from "./pages/PricingPage";
 import { PromoPage } from "./pages/PromoPage";
 import { SetupAdminPage } from "./pages/SetupAdminPage";
 import { StockAdjustmentPage } from "./pages/StockAdjustmentPage";
@@ -42,6 +43,7 @@ const PAGE_LABEL: Record<PageId, string> = {
   dashboard: "Dashboard",
   products: "Barang/Stok",
   "product-list": "Daftar Barang",
+  pricing: "Harga & Pajak",
   suppliers: "Supplier",
   receiving: "Penerimaan",
   "stock-adjustment": "Koreksi Stok",
@@ -586,6 +588,7 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
     if (activePage === "members") return <MembersPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
     if (activePage === "promo") return <PromoPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
     if (activePage === "suppliers") return <SuppliersPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
+    if (activePage === "pricing") return <PricingPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
     if (activePage === "inventory") return <InventoryViewPage dataSource={dataSource} onSessionExpired={handleSessionExpired} />;
     return <BackupPage dataSource={dataSource} onSessionExpired={handleSessionExpired} />;
   }
