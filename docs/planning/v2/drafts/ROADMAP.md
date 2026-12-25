@@ -80,7 +80,7 @@ Mempertahankan gate fase **`G00`..`G10`** dari `ROADMAP.md` `v0.1.1` §6 dan mem
 | `M-PROD-DOC` (Dokumen & Keputusan) | `G00`, `G02` | Batch B (`B-01..B-13`) & Batch C (`C-01..C-05`) selesai | Seluruh `BIZ` hari-1 & `VAL-01..08` ditandatangani pengelola; kontrak DB/API/RBAC direview | David & Pengelola UMRI |
 | `M-PROD-CORE` (Stabilitas & Fitur Hari-1) | `G03`–`G08` | `M-PROD-DOC` lulus | `GAP-V2-001/004/012` & `GAP-083` tertutup; `LIMIT 1` dihapus; `FR-077/107/108/110` siap; regresi & keamanan `AUTH-*` `PASS` | Rahmat, Syafroni, Naazmi |
 | `M-PROD-MIG` (Migrasi & Hardware) | `G09` (pra-UAT) | `VAL-03` & `VAL-04` tersedia | Dry-run RitelTeam 100% cocok (jumlah, stok, piutang/utang); benchmark `50k` SKU (`NFR-09`) & uji scanner/printer/power-off `PASS` | David, Rahmat, Naazmi |
-| `M-PROD-GO` (Go-Live Bersyarat) | `G09` (final) | `M-PROD-CORE` + `M-PROD-MIG` lulus | BCP/DRP + drill restore + teknisi cadangan siap; UAT & pilot paralel `PASS`; tanda tangan tertulis `GO` Pengelola | Pengelola UMRI + Tim |
+| `M-PROD-GO` (Go-Live Bersyarat) | `G09` (final) | `M-PROD-CORE` + `M-PROD-MIG` lulus | BCP/DRP + drill restore + teknisi cadangan siap; UAT & pilot paralel `PASS`; tanda tangan tertulis `GO` pengelola/pemilik produk umum (**`V2-WP-049`: keputusan sementara `NO-GO` sampai `BIZ-23`, `VAL-03/04`, & pelatihan operator lulus**) | Pemilik Produk + Tim |
 | `M-COMM` (Commercial & Future) | `G10` | `M-PROD-GO` berjalan stabil | DCC Rp0 (`CT-06`) & ToS/code signing terverifikasi; Support Bundle penuh, updater/rollback teruji; modul `POST-LAUNCH`/`FUTURE` | Koordinator & Tim |
 
 ## 8. Work Package Crosswalk
