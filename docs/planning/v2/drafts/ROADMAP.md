@@ -199,3 +199,4 @@ Setiap perubahan scope, fase, atau target tanggal wajib melalui review koordinat
 | `0.1.0` | 2026-12-03 | Draft awal 11 fase (`PH-00`–`PH-10`), gate, dependensi, kapasitas sementara, strategi Git, tracker V2, dan skenario go-live. | `HISTORICAL` |
 | `0.1.1` | 2026-12-03 | Revisi terkoordinasi; dokumen aktif saat ini di `docs/product/ROADMAP.md`. | `DRAFT` (dokumen aktif) |
 | `0.2.0-DRAFT` | 2026-12-14 | Draf paket `B-09`: pemisahan jadwal historis vs 4 track rilis, matriks 201 `INV` A-04, milestone & §11.5 wajib hari-1, Plan B cutover, disposisi `v0.1.1` §16.1, & quality gate. | `DRAFT` — menunggu review koordinator |
+| `0.2.0-DRAFT+WP052` | 2026-12-26 | Catatan kerangka evaluasi pascarilis `V2-WP-052` (`V2-TASK-200`, `ADD-019`, `GAP-V2-016A`) untuk produk umum: disusun tanpa klaim metrik pascarilis (`GO` & `V2-WP-051` belum terpenuhi) dan menjaga analitik komersial terpisah dari Hari-1. | `SEBAGIAN` — fitur nonaktif |
