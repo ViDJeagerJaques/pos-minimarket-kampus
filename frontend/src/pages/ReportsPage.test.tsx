@@ -263,6 +263,25 @@ describe("V2-WP-041: Laporan Desktop Admin, NEG-01 paginasi >100, NEG-02 non-ADM
     expect(getProfitMarginDataset).not.toHaveBeenCalled();
   });
 
+  it("ADMIN tetap melihat tab Laporan Desktop dengan penjelasan polos saat flag kandidat nonaktif", async () => {
+    const user = userEvent.setup();
+    const disabledDesktopSource: PosDataSource = {
+      ...sourceWith(REPORT),
+      candidateDesktopReportsEnabled: false,
+    };
+    render(
+      <ReportsPage
+        dataSource={disabledDesktopSource}
+        currentUser={ADMIN}
+        onSessionExpired={vi.fn()}
+      />,
+    );
+    const tab = screen.getByRole("tab", { name: /Laporan Desktop/ });
+    expect(tab).toBeTruthy();
+    await user.click(tab);
+    expect(await screen.findByText(/Laporan Desktop saat ini nonaktif/i)).toBeTruthy();
+  });
+
   it("NEG-01 & OBS-15: paginasi >100 transaksi bebas duplikat & pencarian member dalam halaman", async () => {
     const page1Items = Array.from({ length: 100 }, (_, i) => ({
       saleId: 200 - i,
