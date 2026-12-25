@@ -162,7 +162,7 @@ Arah berikut disepakati koordinator pada tingkat perencanaan (PC v0.1.1 §16). K
 | Target biaya layanan perangkat lunak Rp0 | `CONFIRMED` tingkat koordinator | Dipertahankan (DEC-008). ToS dan kuota `UNKNOWN`. |
 | Penggunaan kembali desain existing | `CONFIRMED` tingkat koordinator | Dipertahankan (prinsip bukan greenfield). |
 | Apps Script custom dashboard | `DEFERRED` | Tetap `DEFERRED ACTIVATION` (`INV-DOM17-011`). |
-| Telegram Bot dan Drive backup terenkripsi | `PROPOSED` | Tetap `PROPOSED` (`INV-DOM17-008`, `INV-DOM16-008`). |
+| Telegram Bot dan Drive backup terenkripsi | `PROPOSED` | Tetap `PROPOSED` (`INV-DOM17-008`, `INV-DOM16-008`); evaluasi kelayakan dibuka pada `V2-WP-044` (25 Des 2026) untuk produk umum tanpa implementasi/aktivasi (`BIZ-21` tetap `PENDING`). |
 | Persetujuan jarak jauh | `DEFERRED` | Tetap ditahan (`CT-04`; `V2-WP-056`). |
 | Observasi 7 Desember dan go-live Januari | `PROPOSED` | Observasi dilaporkan pada 4 dan 7 Desember. Go-live Januari tetap target bersyarat. |
 
