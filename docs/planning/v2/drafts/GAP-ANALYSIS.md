@@ -95,7 +95,7 @@ Audit terhadap [`ARCHITECTURE.md`](ARCHITECTURE.md) (`B-07`) dan [`AUTHORIZATION
 - **Skalabilitas & Performa (`GAP-V2-002` — `OPEN` / `HIGH`):** `ProductsPage.tsx` memuat penuh katalog secara berulang (`limit=100`), `listProducts` memakai `LIKE '%query%'` + subquery, dan `getDailyReport` memakai `LIMIT 101` + N+1 query. Benchmark target `50.000`–`100.000` SKU, `200.000` barcode, `5.000.000` baris transaksi berstatus **`NOT RUN`** (`scripts/task-031_catalog_bench.mjs` baru `1.000` SKU).
 - **Close Guard & Graceful Shutdown (`GAP-V2-004` — `OPEN` / `CRITICAL`):** Belum ada guard penutupan aplikasi Electron (`before-quit`) saat checkout/cetak/sync/opname berjalan, maupun penyimpanan draft pra-prepare tahan *crash*.
 - **Backup, Restore, & BCP/DRP (`GAP-V2-012`, `GAP-V2-017` — `OPEN` / `CRITICAL`/`HIGH`):** `VACUUM INTO` & `restoreBackupToTestCopy` tersedia untuk `11` tabel awal (`GAP-V2-017` perlu cakupan penuh tabel V2), namun belum ada jadwal otomatis, salinan eksternal otomatis, restore operasional teruji, maupun dokumen BCP/DRP/RPO/RTO (`REL-17` `NOT RUN`).
-- **Hardware & Migrasi:** Scanner USB HID, printer ESC/POS fisik, cash drawer (`VAL-04`), sampel RitelTeam (`VAL-03`), UAT (`REL-24`), & pilot (`REL-25`) seluruhnya **`NOT RUN`**.
+- **Hardware & Migrasi (`V2-WP-048` regresi `3f0f66f`):** Suite terisolasi kandidat rilis `654/654 PASS` (`292` backend + `354` frontend + `8` desktop sandbox-env), namun scanner USB HID, printer ESC/POS fisik, cash drawer (`VAL-04`), sampel ekspor nyata (`VAL-03`), uji interaktif close guard X/Alt+F4, UAT (`REL-24`), & pilot (`REL-25`) seluruhnya tetap **`NOT RUN`** sehingga **`REL-24` ditahan (`NEG-01`/`NEG-02`)**.
 
 ## 9. Sync / DCC / Update
 
