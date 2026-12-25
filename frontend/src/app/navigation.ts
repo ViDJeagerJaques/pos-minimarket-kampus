@@ -9,6 +9,7 @@ export type PageId =
   | "history"
   | "shift"
   | "members"
+  | "promo"
   | "dashboard"
   | "products"
   | "product-list"
@@ -34,6 +35,7 @@ export const NAV_BY_ROLE: Record<Role, readonly NavItem[]> = {
     { id: "history", label: "Riwayat/Struk" },
     { id: "shift", label: "Shift" },
     { id: "members", label: "Member", group: "Member & Promo" },
+    { id: "promo", label: "Promo Diskon", group: "Member & Promo" },
     { id: "password", label: "Ganti Sandi" },
   ],
   /**
@@ -56,6 +58,7 @@ export const NAV_BY_ROLE: Record<Role, readonly NavItem[]> = {
     { id: "stock-adjustment", label: "Koreksi Stok", group: "Barang & Persediaan" },
     { id: "reports", label: "Laporan", group: "Pelaporan" },
     { id: "members", label: "Member", group: "Member & Promo" },
+    { id: "promo", label: "Promo Diskon", group: "Member & Promo" },
     { id: "accounts", label: "Akun", group: "Sistem" },
     { id: "backup", label: "Cadangan Data", group: "Sistem" },
   ],

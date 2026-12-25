@@ -1,0 +1,151 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../api/errors";
+import type { DiscountRuleDto, PosDataSource, SessionUser } from "../api/types";
+import { isPageAllowed } from "../app/navigation";
+import { PromoPage } from "./PromoPage";
+
+afterEach(cleanup);
+
+const ADMIN_USER: SessionUser = {
+  userId: 1,
+  username: "demo.admin",
+  displayName: "Demo Admin",
+  role: "ADMIN",
+};
+
+const CASHIER_USER: SessionUser = {
+  userId: 2,
+  username: "demo.kasir.pagi",
+  displayName: "Demo Kasir Pagi",
+  role: "CASHIER",
+};
+
+const SAMPLE_RULE: DiscountRuleDto = {
+  id: 1,
+  code: "HEMAT5K",
+  name: "Potongan 5 Ribu",
+  kind: "NOMINAL",
+  value: 5000,
+  maxDiscountRp: null,
+  minSubtotalRp: 20000,
+  stackable: false,
+  allowedRoles: ["ADMIN", "CASHIER"],
+  active: true,
+  createdBy: 1,
+  createdAtMs: 1700000000000,
+};
+
+function makeDataSource(overrides: Partial<PosDataSource> = {}): PosDataSource {
+  return {
+    authMode: "REAL",
+    login: vi.fn(),
+    logout: vi.fn(),
+    getCurrentUser: vi.fn(),
+    listProducts: vi.fn().mockResolvedValue([]),
+    createProduct: vi.fn(),
+    updateProduct: vi.fn(),
+    deleteProduct: vi.fn(),
+    openShift: vi.fn(),
+    getCurrentShift: vi.fn(),
+    closeShift: vi.fn(),
+    getClosePreview: vi.fn(),
+    prepareCheckout: vi.fn(),
+    commitCheckout: vi.fn(),
+    getCheckoutStatus: vi.fn(),
+    getReceipt: vi.fn(),
+    listRecentSales: vi.fn(),
+    printReceipt: vi.fn(),
+    getDailyReport: vi.fn(),
+    getPaymentReport: vi.fn(),
+    getStockReport: vi.fn(),
+    listAccounts: vi.fn(),
+    createAccount: vi.fn(),
+    updateAccount: vi.fn(),
+    resetAccountPassword: vi.fn(),
+    changePassword: vi.fn(),
+    listCategories: vi.fn(),
+    listSuppliers: vi.fn(),
+    receiveGoods: vi.fn(),
+    adjustStock: vi.fn(),
+    listBackups: vi.fn(),
+    createBackup: vi.fn(),
+    restoreTestBackup: vi.fn(),
+    listDiscountRules: vi.fn().mockResolvedValue([SAMPLE_RULE]),
+    configureDiscountRule: vi.fn().mockResolvedValue({
+      ...SAMPLE_RULE,
+      id: 2,
+      code: "HEMAT10",
+      name: "Diskon 10 Persen",
+    }),
+    evaluateCheckoutDiscounts: vi.fn().mockResolvedValue({
+      subtotalRp: 50000,
+      totalDiscountRp: 5000,
+      finalTotalRp: 45000,
+      appliedCodes: ["HEMAT5K"],
+    }),
+    simulateMarkupVsMargin: vi.fn().mockResolvedValue({
+      costRp: 10000,
+      sellingPriceRp: 12500,
+      diffRp: 2500,
+      markupBps: 2500,
+      marginBps: 2000,
+      markupPct: 25,
+      marginPct: 20,
+    }),
+    ...overrides,
+  } as unknown as PosDataSource;
+}
+
+describe("PromoPage", () => {
+  it("menu promo tampil untuk ADMIN dan CASHIER, ditolak untuk STOCK_CREW", () => {
+    expect(isPageAllowed("ADMIN", "promo")).toBe(true);
+    expect(isPageAllowed("CASHIER", "promo")).toBe(true);
+    expect(isPageAllowed("STOCK_CREW", "promo")).toBe(false);
+  });
+
+  it("ADMIN dapat melihat daftar aturan, menyimpan aturan, dan menguji simulasi diskon", async () => {
+    const user = userEvent.setup();
+    const ds = makeDataSource();
+    render(<PromoPage dataSource={ds} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
+
+    expect(await screen.findByText("Potongan 5 Ribu")).toBeTruthy();
+
+    await user.type(screen.getByLabelText("Kode Aturan"), "HEMAT10");
+    await user.type(screen.getByLabelText("Nama Aturan"), "Diskon 10 Persen");
+    await user.click(screen.getByRole("button", { name: "Simpan Aturan Diskon" }));
+
+    await waitFor(() => {
+      expect(ds.configureDiscountRule).toHaveBeenCalledWith(
+        expect.objectContaining({ code: "HEMAT10", name: "Diskon 10 Persen" }),
+      );
+    });
+
+    await user.type(screen.getByLabelText("Kode Aturan (pisah koma)"), "HEMAT5K");
+    await user.click(screen.getByRole("button", { name: "Hitung Simulasi Diskon" }));
+    expect(await screen.findByTestId("discount-eval-result")).toBeTruthy();
+    expect(screen.getByText(/Rp\s?45\.000/)).toBeTruthy();
+  });
+
+  it("CASHIER hanya melihat uji simulasi diskon tanpa memanggil listDiscountRules", async () => {
+    const ds = makeDataSource();
+    render(<PromoPage dataSource={ds} currentUser={CASHIER_USER} onSessionExpired={vi.fn()} />);
+
+    expect(screen.getByRole("button", { name: "Hitung Simulasi Diskon" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Simpan Aturan Diskon" })).toBeNull();
+    expect(ds.listDiscountRules).not.toHaveBeenCalled();
+  });
+
+  it("menampilkan pesan error API saat backend menolak daftar aturan", async () => {
+    const ds = makeDataSource({
+      listDiscountRules: vi
+        .fn()
+        .mockRejectedValue(new ApiError(403, "FORBIDDEN", "Aturan promo belum diaktifkan.")),
+    });
+    render(<PromoPage dataSource={ds} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
+
+    expect(await screen.findByText("Aturan promo belum diaktifkan.")).toBeTruthy();
+  });
+});

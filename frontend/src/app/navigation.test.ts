@@ -2,13 +2,15 @@ import { describe, expect, it } from "vitest";
 import { defaultPage, isPageAllowed, NAV_BY_ROLE } from "./navigation";
 
 describe("V2-WP-016 navigasi role-specific", () => {
-  it("ADMIN dan CASHIER memiliki entri Member", () => {
+  it("ADMIN dan CASHIER memiliki entri Member dan Promo Diskon", () => {
     expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "members")).toBe(true);
+    expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "promo")).toBe(true);
     expect(NAV_BY_ROLE.CASHIER.map((item) => item.id)).toEqual([
       "cashier",
       "history",
       "shift",
       "members",
+      "promo",
       "password",
     ]);
   });
