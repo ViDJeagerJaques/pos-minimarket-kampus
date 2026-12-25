@@ -13,6 +13,7 @@ export type PageId =
   | "dashboard"
   | "products"
   | "product-list"
+  | "categories"
   | "pricing"
   | "suppliers"
   | "receiving"
@@ -60,6 +61,7 @@ export const NAV_BY_ROLE: Record<Role, readonly NavItem[]> = {
     { id: "dashboard", label: "Dashboard", group: "Utama" },
     { id: "products", label: "Barang/Stok", group: "Barang & Persediaan" },
     { id: "product-list", label: "Daftar Barang", group: "Barang & Persediaan" },
+    { id: "categories", label: "Kategori", group: "Barang & Persediaan" },
     { id: "pricing", label: "Harga & Pajak", group: "Barang & Persediaan" },
     { id: "suppliers", label: "Supplier", group: "Barang & Persediaan" },
     { id: "receiving", label: "Penerimaan", group: "Barang & Persediaan" },

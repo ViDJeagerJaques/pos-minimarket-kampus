@@ -6,6 +6,7 @@ describe("V2-WP-016 navigasi role-specific", () => {
     expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "members")).toBe(true);
     expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "promo")).toBe(true);
     expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "pricing")).toBe(true);
+    expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "categories")).toBe(true);
     expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "suppliers")).toBe(true);
     expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "opname-batch")).toBe(true);
     expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "sync")).toBe(true);
