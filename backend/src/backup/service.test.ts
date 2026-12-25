@@ -369,10 +369,17 @@ test("V2-WP-047 (V2-TASK-191, NEG-01, NEG-02): rehearsal backup/migrasi/rollback
         .run(FIXED_NOW);
       const liveVerify = verifyBackup(database.dbPath);
       assert.equal(liveVerify.counts.sales > preVerify.counts.sales, true, "delta transaksi pasca-cutover wajib terdeteksi sebelum rollback");
+      const postCutoverRestore = restoreBackupToTestCopy({
+        backupPath: preBackup.destinationPath,
+        env: options.env,
+      });
+      assert.equal(verifyBackup(postCutoverRestore.destinationPath).counts.sales, preVerify.counts.sales);
+      const liveAfterRestore = verifyBackup(database.dbPath);
+      assert.equal(liveAfterRestore.counts.sales, liveVerify.counts.sales, "restore kedua tidak boleh menimpa hitungan sales pasca-cutover");
       assert.equal(
         Number((liveDb.prepare("SELECT COUNT(*) AS c FROM sales WHERE sale_no = 'POST-CUTOVER-1'").get() as { c: number }).c),
         1,
-        "transaksi pasca-cutover tetap utuh",
+        "transaksi pasca-cutover tetap utuh sesudah restore kedua",
       );
     } finally {
       liveDb.close();
