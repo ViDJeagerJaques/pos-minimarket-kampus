@@ -28,6 +28,7 @@ import { ReceivingPage } from "./pages/ReceivingPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { ShiftDemoPage } from "./pages/ShiftDemoPage";
 import { SuppliersPage } from "./pages/SuppliersPage";
+import { SyncPage } from "./pages/SyncPage";
 
 interface AppProps {
   dataSource: PosDataSource;
@@ -52,6 +53,7 @@ const PAGE_LABEL: Record<PageId, string> = {
   inventory: "Inventaris",
   reports: "Laporan",
   accounts: "Akun",
+  sync: "Sinkronisasi",
   password: "Ganti Sandi",
   backup: "Cadangan Data",
 };
@@ -588,6 +590,7 @@ export function App({ dataSource, onAfterLogout = () => window.location.reload()
     }
     if (activePage === "stock-adjustment") return <StockAdjustmentPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
     if (activePage === "opname-batch") return <OpnameBatchPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
+    if (activePage === "sync") return <SyncPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
     if (activePage === "members") return <MembersPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
     if (activePage === "promo") return <PromoPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;
     if (activePage === "suppliers") return <SuppliersPage dataSource={dataSource} currentUser={currentUser} onSessionExpired={handleSessionExpired} />;

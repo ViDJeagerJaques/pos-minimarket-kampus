@@ -21,6 +21,7 @@ export type PageId =
   | "inventory"
   | "reports"
   | "accounts"
+  | "sync"
   | "password"
   | "backup";
 
@@ -66,6 +67,7 @@ export const NAV_BY_ROLE: Record<Role, readonly NavItem[]> = {
     { id: "members", label: "Member", group: "Member & Promo" },
     { id: "promo", label: "Promo Diskon", group: "Member & Promo" },
     { id: "accounts", label: "Akun", group: "Sistem" },
+    { id: "sync", label: "Sinkronisasi", group: "Sistem" },
     { id: "backup", label: "Cadangan Data", group: "Sistem" },
   ],
 };
