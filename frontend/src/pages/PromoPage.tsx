@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "../api/errors";
 import type {
   DiscountEvaluationResult,
@@ -34,6 +34,9 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const [editingRuleId, setEditingRuleId] = useState<number | null>(null);
+  const [editingAllowedRoles, setEditingAllowedRoles] = useState<Array<"ADMIN" | "CASHIER"> | null>(
+    null,
+  );
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [kind, setKind] = useState<DiscountRuleKind>("NOMINAL");
@@ -46,6 +49,8 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
   const [savingRule, setSavingRule] = useState(false);
   const [confirmToggle, setConfirmToggle] = useState<DiscountRuleDto | null>(null);
   const [toggling, setToggling] = useState(false);
+  const formDraftRevRef = useRef(0);
+  const canUpdateRule = typeof dataSource.updateDiscountRule === "function";
 
   const [evalSubtotal, setEvalSubtotal] = useState("50000");
   const [evalCodes, setEvalCodes] = useState("");
@@ -91,7 +96,9 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
   }, [loadRules]);
 
   function fillFormForEdit(rule: DiscountRuleDto): void {
+    formDraftRevRef.current += 1;
     setEditingRuleId(rule.id);
+    setEditingAllowedRoles([...rule.allowedRoles]);
     setCode(rule.code);
     setName(rule.name);
     setKind(rule.kind);
@@ -106,7 +113,9 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
   }
 
   function resetForm(): void {
+    formDraftRevRef.current += 1;
     setEditingRuleId(null);
+    setEditingAllowedRoles(null);
     setCode("");
     setName("");
     setKind("NOMINAL");
@@ -145,10 +154,25 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
       return;
     }
 
+    const submitRev = formDraftRevRef.current;
     setSavingRule(true);
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
+      let resolvedRoles: Array<"ADMIN" | "CASHIER">;
+      if (editingRuleId !== null && editingAllowedRoles !== null) {
+        const hadCashier = editingAllowedRoles.includes("CASHIER");
+        if (allowCashier === hadCashier) {
+          resolvedRoles = [...editingAllowedRoles];
+        } else if (allowCashier) {
+          resolvedRoles = Array.from(new Set([...editingAllowedRoles, "CASHIER"]));
+        } else {
+          const withoutCashier = editingAllowedRoles.filter((role) => role !== "CASHIER");
+          resolvedRoles = withoutCashier.length > 0 ? withoutCashier : ["ADMIN"];
+        }
+      } else {
+        resolvedRoles = allowCashier ? ["ADMIN", "CASHIER"] : ["ADMIN"];
+      }
       const payload = {
         code: trimmedCode,
         name: trimmedName,
@@ -157,14 +181,16 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
         maxDiscountRp: maxDisc,
         minSubtotalRp: minSub,
         stackable,
-        allowedRoles: allowCashier ? (["ADMIN", "CASHIER"] as Array<"ADMIN" | "CASHIER">) : (["ADMIN"] as Array<"ADMIN" | "CASHIER">),
+        allowedRoles: resolvedRoles,
         active: activeFlag,
       };
       const saved =
         editingRuleId !== null && dataSource.updateDiscountRule
           ? await dataSource.updateDiscountRule(editingRuleId, payload)
           : await dataSource.configureDiscountRule!(payload);
-      resetForm();
+      if (formDraftRevRef.current === submitRev) {
+        resetForm();
+      }
       setSuccessMsg(`Aturan diskon "${saved.name}" (${saved.code}) berhasil disimpan.`);
       await loadRules();
     } catch (failure: unknown) {
@@ -186,14 +212,6 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
     setSuccessMsg(null);
     try {
       const updated = await dataSource.updateDiscountRule(target.id, {
-        code: target.code,
-        name: target.name,
-        kind: target.kind,
-        value: target.value,
-        maxDiscountRp: target.maxDiscountRp,
-        minSubtotalRp: target.minSubtotalRp,
-        stackable: target.stackable,
-        allowedRoles: target.allowedRoles,
         active: !target.active,
       });
       setConfirmToggle(null);
@@ -332,13 +350,20 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
                       </td>
                       <td>
                         <div className="action-row">
-                          <Button type="button" variant="secondary" onClick={() => fillFormForEdit(r)}>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            disabled={!canUpdateRule}
+                            title={!canUpdateRule ? "Ubah aturan belum tersedia pada sumber data ini." : undefined}
+                            onClick={() => fillFormForEdit(r)}
+                          >
                             Ubah
                           </Button>
                           <Button
                             type="button"
                             variant="secondary"
-                            disabled={toggling}
+                            disabled={toggling || !canUpdateRule}
+                            title={!canUpdateRule ? "Ubah status belum tersedia pada sumber data ini." : undefined}
                             onClick={() => setConfirmToggle(r)}
                           >
                             {r.active ? "Nonaktifkan" : "Aktifkan"}
@@ -366,7 +391,10 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
                 id={`${formId}-code`}
                 type="text"
                 value={code}
-                onChange={(e) => setCode(e.target.value)}
+                onChange={(e) => {
+                  formDraftRevRef.current += 1;
+                  setCode(e.target.value);
+                }}
                 placeholder="HEMAT10"
                 required
               />
@@ -377,7 +405,10 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
                 id={`${formId}-name`}
                 type="text"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  formDraftRevRef.current += 1;
+                  setName(e.target.value);
+                }}
                 placeholder="Diskon Hemat"
                 required
               />

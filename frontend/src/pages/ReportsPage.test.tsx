@@ -263,11 +263,15 @@ describe("V2-WP-041: Laporan Desktop Admin, NEG-01 paginasi >100, NEG-02 non-ADM
     expect(getProfitMarginDataset).not.toHaveBeenCalled();
   });
 
-  it("ADMIN tetap melihat tab Laporan Desktop dengan penjelasan polos saat flag kandidat nonaktif", async () => {
+  it("ADMIN tetap melihat tab Laporan Desktop dengan penjelasan polos saat flag kandidat nonaktif dan tidak dapat memuat dataset", async () => {
     const user = userEvent.setup();
+    const getProfitMarginDataset = vi.fn();
+    const getOperationalFinanceDataset = vi.fn();
     const disabledDesktopSource: PosDataSource = {
       ...sourceWith(REPORT),
       candidateDesktopReportsEnabled: false,
+      getProfitMarginDataset,
+      getOperationalFinanceDataset,
     };
     render(
       <ReportsPage
@@ -280,6 +284,9 @@ describe("V2-WP-041: Laporan Desktop Admin, NEG-01 paginasi >100, NEG-02 non-ADM
     expect(tab).toBeTruthy();
     await user.click(tab);
     expect(await screen.findByText(/Flag kandidat hanya membuka uji sandbox/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Muat Laporan Desktop/i })).toBeNull();
+    expect(getProfitMarginDataset).not.toHaveBeenCalled();
+    expect(getOperationalFinanceDataset).not.toHaveBeenCalled();
   });
 
   it("NEG-01 & OBS-15: paginasi >100 transaksi bebas duplikat & pencarian member dalam halaman", async () => {

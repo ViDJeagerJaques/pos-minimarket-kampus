@@ -147,11 +147,56 @@ describe("PromoPage", () => {
     await user.click(screen.getByRole("button", { name: "Nonaktifkan" }));
     await user.click(screen.getByRole("button", { name: "Ya, Nonaktifkan" }));
     await waitFor(() => {
+      expect(ds.updateDiscountRule).toHaveBeenLastCalledWith(1, { active: false });
+    });
+  });
+
+  it("menonaktifkan tombol Ubah/Nonaktifkan bila updateDiscountRule tidak tersedia, menjaga allowedRoles, dan tidak mereset draf baru saat simpan async berjalan", async () => {
+    const user = userEvent.setup();
+    const dsNoUpdate = makeDataSource({ updateDiscountRule: undefined });
+    render(<PromoPage dataSource={dsNoUpdate} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
+    expect(await screen.findByText("Potongan 5 Ribu")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Ubah" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Nonaktifkan" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    cleanup();
+
+    let resolveSave!: (value: DiscountRuleDto) => void;
+    const deferredSave = new Promise<DiscountRuleDto>((resolve) => {
+      resolveSave = resolve;
+    });
+    const customRule: DiscountRuleDto = {
+      ...SAMPLE_RULE,
+      id: 7,
+      allowedRoles: ["CASHIER", "ADMIN"],
+    };
+    const ds = makeDataSource({
+      listDiscountRules: vi.fn().mockResolvedValue([customRule]),
+      configureDiscountRule: vi.fn().mockReturnValue(deferredSave),
+    });
+    render(<PromoPage dataSource={ds} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
+    expect(await screen.findByText("Potongan 5 Ribu")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Ubah" }));
+    await user.click(screen.getByRole("button", { name: "Simpan Perubahan Aturan" }));
+    await waitFor(() => {
       expect(ds.updateDiscountRule).toHaveBeenCalledWith(
-        1,
-        expect.objectContaining({ code: "HEMAT5K", active: false }),
+        7,
+        expect.objectContaining({ allowedRoles: ["CASHIER", "ADMIN"] }),
       );
     });
+
+    await user.type(screen.getByLabelText("Kode Aturan"), "BARU1");
+    await user.type(screen.getByLabelText("Nama Aturan"), "Promo Pertama");
+    await user.click(screen.getByRole("button", { name: "Simpan Aturan Diskon" }));
+
+    await user.clear(screen.getByLabelText("Kode Aturan"));
+    await user.type(screen.getByLabelText("Kode Aturan"), "DRAF2");
+
+    resolveSave({ ...SAMPLE_RULE, id: 9, code: "BARU1", name: "Promo Pertama" });
+    expect(await screen.findByText(/Promo Pertama/i)).toBeTruthy();
+    expect((screen.getByLabelText("Kode Aturan") as HTMLInputElement).value).toBe("DRAF2");
   });
 
   it("CASHIER hanya melihat uji simulasi diskon tanpa memanggil listDiscountRules", async () => {

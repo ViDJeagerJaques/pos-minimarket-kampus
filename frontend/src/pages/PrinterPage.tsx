@@ -68,6 +68,12 @@ export function PrinterPage({ dataSource, currentUser, onSessionExpired }: Print
     event.preventDefault();
     if (!isAdmin || !dataSource.setPrinterConfig) return;
     const width = Number(paperWidthMm);
+    if (channel.trim() !== "VIRTUAL") {
+      setErrorMsg(
+        "Saluran printer fisik belum divalidasi (VAL-04); hanya saluran VIRTUAL yang dapat diaktifkan.",
+      );
+      return;
+    }
     if (width !== 58 && width !== 80) {
       setErrorMsg("Lebar kertas hanya mendukung 58 mm atau 80 mm.");
       return;
@@ -151,8 +157,8 @@ export function PrinterPage({ dataSource, currentUser, onSessionExpired }: Print
                 onChange={(e) => setChannel(e.target.value)}
               >
                 <option value="VIRTUAL">Virtual (Simulasi DEMO)</option>
-                <option value="WINDOWS_SPOOLER_PENDING_VAL04">
-                  Windows Spooler (Menunggu Validasi VAL-04)
+                <option value="WINDOWS_SPOOLER_PENDING_VAL04" disabled>
+                  Windows Spooler (Menunggu Validasi VAL-04 — Nonaktif)
                 </option>
               </select>
             </label>

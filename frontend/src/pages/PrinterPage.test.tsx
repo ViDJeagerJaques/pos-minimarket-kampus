@@ -93,7 +93,10 @@ describe("PrinterPage", () => {
 
     expect(await screen.findByDisplayValue("Virtual Demo")).toBeTruthy();
     expect(screen.queryByText(/USB \/ ESC-POS/i)).toBeNull();
-    expect(screen.getByRole("option", { name: /Windows Spooler \(Menunggu Validasi VAL-04\)/i })).toBeTruthy();
+    const pendingOption = screen.getByRole("option", {
+      name: /Windows Spooler \(Menunggu Validasi VAL-04 — Nonaktif\)/i,
+    }) as HTMLOptionElement;
+    expect(pendingOption.disabled).toBe(true);
 
     await user.clear(screen.getByLabelText("Nama Perangkat"));
     await user.click(screen.getByRole("button", { name: "Simpan Pengaturan Printer" }));

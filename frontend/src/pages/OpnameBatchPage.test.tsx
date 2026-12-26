@@ -254,10 +254,20 @@ describe("OpnameBatchPage", () => {
 
     await user.type(screen.getByLabelText("Catatan Sesi Baru"), "Opname rak");
     await user.click(screen.getByRole("button", { name: "Buat Sesi Opname" }));
+    expect(await screen.findByText(/Pilih minimal 1 barang/i)).toBeTruthy();
+    expect(openOpnameSession).not.toHaveBeenCalled();
+
+    await user.click(screen.getByLabelText("SKU-1 — Barang 1"));
+    await user.click(screen.getByRole("button", { name: "Buat Sesi Opname" }));
     expect(await screen.findByText("Timeout sementara.")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Buat Sesi Opname" }));
     expect(await screen.findByText("OPN-0005")).toBeTruthy();
+    expect(openOpnameSession.mock.calls[0]![0]).toEqual(
+      expect.objectContaining({
+        productIds: [1],
+      }),
+    );
     expect(openOpnameSession.mock.calls[0]![0].sessionKey).toBe(
       openOpnameSession.mock.calls[1]![0].sessionKey,
     );

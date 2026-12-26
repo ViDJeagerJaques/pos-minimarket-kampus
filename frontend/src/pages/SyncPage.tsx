@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "../api/errors";
 import type { PosDataSource, SessionUser, SheetsSyncStatus } from "../api/types";
 import { Button } from "../components/Button";
@@ -55,7 +55,7 @@ export function SyncPage({
   } | null>(null);
   const [webhookUrl, setWebhookUrl] = useState("");
   const [secret, setSecret] = useState("");
-  const [futureSalesOnly, setFutureSalesOnly] = useState(true);
+  const [futureSalesOnly, setFutureSalesOnly] = useState<boolean | null>(null);
   const [sheetsBusy, setSheetsBusy] = useState(false);
 
   const [excelStatus, setExcelStatus] = useState<{
@@ -65,43 +65,56 @@ export function SyncPage({
   const [excelFile, setExcelFile] = useState("");
   const [excelDirty, setExcelDirty] = useState(false);
   const [excelBusy, setExcelBusy] = useState(false);
+  const excelRevRef = useRef(0);
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      if (dataSource.getSheetsSyncStatus) {
-        setSheetsStatus(await dataSource.getSheetsSyncStatus());
+  const loadAll = useCallback(
+    async (options?: { preserveMessages?: boolean }) => {
+      setLoading(true);
+      if (!options?.preserveMessages) {
+        setErrorMsg(null);
       }
-      if (dataSource.getSheetsConfig) {
-        setSheetsConfigured(await dataSource.getSheetsConfig());
-      }
-    } catch (failure: unknown) {
-      if (failure instanceof ApiError && failure.isSessionExpired) {
-        onSessionExpired();
-        return;
-      }
-      setErrorMsg(getErrorText(failure, "Status sinkronisasi Google Sheets gagal dimuat."));
-    }
-
-    try {
-      if (dataSource.getExcelSync) {
-        const ex = await dataSource.getExcelSync();
-        setExcelStatus(ex);
-        if (!excelDirty) {
-          setExcelFile(ex.file ?? "");
+      try {
+        if (dataSource.getSheetsSyncStatus) {
+          setSheetsStatus(await dataSource.getSheetsSyncStatus());
         }
+        if (dataSource.getSheetsConfig) {
+          setSheetsConfigured(await dataSource.getSheetsConfig());
+        }
+      } catch (failure: unknown) {
+        if (failure instanceof ApiError && failure.isSessionExpired) {
+          onSessionExpired();
+          return;
+        }
+        setErrorMsg((prev) =>
+          options?.preserveMessages && prev
+            ? prev
+            : getErrorText(failure, "Status sinkronisasi Google Sheets gagal dimuat."),
+        );
       }
-    } catch (failure: unknown) {
-      if (failure instanceof ApiError && failure.isSessionExpired) {
-        onSessionExpired();
-        return;
+
+      const reqExcelRev = excelRevRef.current;
+      try {
+        if (dataSource.getExcelSync) {
+          const ex = await dataSource.getExcelSync();
+          setExcelStatus(ex);
+          if (!excelDirty && excelRevRef.current === reqExcelRev) {
+            setExcelFile(ex.file ?? "");
+          }
+        }
+      } catch (failure: unknown) {
+        if (failure instanceof ApiError && failure.isSessionExpired) {
+          onSessionExpired();
+          return;
+        }
+        setErrorMsg(
+          (prev) => prev ?? getErrorText(failure, "Status sinkronisasi Excel gagal dimuat."),
+        );
+      } finally {
+        setLoading(false);
       }
-      setErrorMsg((prev) => prev ?? getErrorText(failure, "Status sinkronisasi Excel gagal dimuat."));
-    } finally {
-      setLoading(false);
-    }
-  }, [dataSource, excelDirty, onSessionExpired]);
+    },
+    [dataSource, excelDirty, onSessionExpired],
+  );
 
   useEffect(() => {
     void loadAll();
@@ -128,7 +141,7 @@ export function SyncPage({
           `Pengiriman selesai: ${res.sentCount} transaksi terkirim, ${res.pendingCount} antrean tertunda.`,
         );
       }
-      await loadAll();
+      await loadAll({ preserveMessages: true });
     } catch (failure: unknown) {
       if (failure instanceof ApiError && failure.isSessionExpired) {
         onSessionExpired();
@@ -177,6 +190,10 @@ export function SyncPage({
       setErrorMsg("URL Apps Script dan kunci rahasia wajib diisi.");
       return;
     }
+    if (futureSalesOnly === null) {
+      setErrorMsg("Pilih persetujuan cakupan data Google Sheets secara eksplisit terlebih dahulu.");
+      return;
+    }
     setSheetsBusy(true);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -192,7 +209,7 @@ export function SyncPage({
           ? "Konfigurasi Google Sheets tersimpan. Mulai ulang aplikasi agar pengaturan aktif."
           : "Konfigurasi Google Sheets berhasil disimpan.",
       );
-      await loadAll();
+      await loadAll({ preserveMessages: true });
     } catch (failure: unknown) {
       if (failure instanceof ApiError && failure.isSessionExpired) {
         onSessionExpired();
@@ -211,14 +228,17 @@ export function SyncPage({
       setErrorMsg("Path file Excel wajib diisi.");
       return;
     }
+    const reqExcelRev = excelRevRef.current;
     setExcelBusy(true);
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
       const updated = await dataSource.configureExcelSync(excelFile.trim());
       setExcelStatus(updated);
-      setExcelDirty(false);
-      setExcelFile(updated.file ?? "");
+      if (excelRevRef.current === reqExcelRev) {
+        setExcelDirty(false);
+        setExcelFile(updated.file ?? "");
+      }
       setSuccessMsg("Konfigurasi file Excel berhasil disimpan.");
     } catch (failure: unknown) {
       if (failure instanceof ApiError && failure.isSessionExpired) {
@@ -233,13 +253,14 @@ export function SyncPage({
 
   async function handleRunExcel(): Promise<void> {
     if (!dataSource.runExcelSync) return;
+    const reqExcelRev = excelRevRef.current;
     setExcelBusy(true);
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
       const res = await dataSource.runExcelSync();
       setExcelStatus(res);
-      if (!excelDirty) {
+      if (!excelDirty && excelRevRef.current === reqExcelRev) {
         setExcelFile(res.file ?? "");
       }
       setSuccessMsg("Sinkronisasi ke file Excel berhasil dijalankan.");
@@ -336,15 +357,37 @@ export function SyncPage({
               placeholder="Isi secret baru"
             />
           </label>
-          <label className="checkbox-inline" htmlFor={`${formId}-future`}>
-            <input
-              id={`${formId}-future`}
-              type="checkbox"
-              checked={futureSalesOnly}
-              onChange={(e) => setFutureSalesOnly(e.target.checked)}
-            />
-            <span>Kirim transaksi baru saja</span>
-          </label>
+          <fieldset
+            style={{
+              border: "1px solid var(--border, #d0d7de)",
+              borderRadius: "6px",
+              padding: "10px 12px",
+            }}
+          >
+            <legend>Persetujuan Cakupan Kirim Pertama Kali (Wajib Dipilih Admin)</legend>
+            <div className="stack">
+              <label className="checkbox-inline" htmlFor={`${formId}-future-yes`}>
+                <input
+                  id={`${formId}-future-yes`}
+                  type="radio"
+                  name={`${formId}-future-consent`}
+                  checked={futureSalesOnly === true}
+                  onChange={() => setFutureSalesOnly(true)}
+                />
+                <span>Hanya kirim transaksi baru setelah pengaturan disimpan</span>
+              </label>
+              <label className="checkbox-inline" htmlFor={`${formId}-future-no`}>
+                <input
+                  id={`${formId}-future-no`}
+                  type="radio"
+                  name={`${formId}-future-consent`}
+                  checked={futureSalesOnly === false}
+                  onChange={() => setFutureSalesOnly(false)}
+                />
+                <span>Sertakan seluruh antrean transaksi yang belum terkirim</span>
+              </label>
+            </div>
+          </fieldset>
           <div className="action-row">
             <Button
               type="button"
@@ -377,6 +420,7 @@ export function SyncPage({
               type="text"
               value={excelFile}
               onChange={(e) => {
+                excelRevRef.current += 1;
                 setExcelFile(e.target.value);
                 setExcelDirty(true);
               }}

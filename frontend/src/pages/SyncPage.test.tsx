@@ -2,7 +2,6 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError } from "../api/errors";
 import type { PosDataSource, SessionUser } from "../api/types";
 import { isPageAllowed } from "../app/navigation";
 import { SyncPage } from "./SyncPage";
@@ -59,6 +58,7 @@ function makeDataSource(overrides: Partial<PosDataSource> = {}): PosDataSource {
       lastFailure: "NETWORK",
     }),
     getSheetsConfig: vi.fn().mockResolvedValue({ configured: true, restartRequired: false }),
+    saveSheetsConfig: vi.fn().mockResolvedValue({ configured: true, restartRequired: true }),
     syncSheetsNow: vi.fn().mockResolvedValue({ enabled: true, sentCount: 3, pendingCount: 0 }),
     getExcelSync: vi.fn().mockResolvedValue({ file: "C:\\POS\\sales.xlsx", lastSync: null }),
     configureExcelSync: vi.fn().mockResolvedValue({ file: "C:\\POS\\baru.xlsx", lastSync: null }),
@@ -94,10 +94,30 @@ describe("SyncPage", () => {
       expect(ds.syncSheetsNow).toHaveBeenCalled();
     });
     expect(await screen.findByText(/3 transaksi terkirim/i)).toBeTruthy();
+
+    await user.type(screen.getByLabelText("URL Apps Script (HTTPS)"), "https://script.google.com/macros/s/abc/exec");
+    await user.type(screen.getByLabelText("Kunci Rahasia"), "rahasia-123");
+    await user.click(screen.getByRole("button", { name: "Simpan Pengaturan Sheets" }));
+    expect(await screen.findByText(/Pilih persetujuan cakupan data Google Sheets/i)).toBeTruthy();
+    expect(ds.saveSheetsConfig).not.toHaveBeenCalled();
+
+    await user.click(screen.getByLabelText("Hanya kirim transaksi baru setelah pengaturan disimpan"));
+    await user.click(screen.getByRole("button", { name: "Simpan Pengaturan Sheets" }));
+    await waitFor(() => {
+      expect(ds.saveSheetsConfig).toHaveBeenCalledWith({
+        webhookUrl: "https://script.google.com/macros/s/abc/exec",
+        secret: "rahasia-123",
+        futureSalesOnly: true,
+      });
+    });
   });
 
-  it("menolak mengklaim sukses bila syncSheetsNow mengembalikan failure atau nonaktif, dan Excel tetap tampil saat Sheets gagal", async () => {
+  it("menolak mengklaim sukses bila syncSheetsNow mengembalikan failure, mempertahankan error setelah refresh, dan menjaga draf Excel saat run async", async () => {
     const user = userEvent.setup();
+    let resolveExcel!: (value: { file: string | null; lastSync: number | null }) => void;
+    const deferredExcel = new Promise<{ file: string | null; lastSync: number | null }>((resolve) => {
+      resolveExcel = resolve;
+    });
     const ds = makeDataSource({
       syncSheetsNow: vi.fn().mockResolvedValue({
         enabled: true,
@@ -105,16 +125,23 @@ describe("SyncPage", () => {
         pendingCount: 3,
         failure: "NETWORK",
       }),
-      getSheetsSyncStatus: vi
-        .fn()
-        .mockRejectedValue(new ApiError(500, "INTERNAL_ERROR", "Sheets down.")),
+      runExcelSync: vi.fn().mockReturnValue(deferredExcel),
     });
     render(<SyncPage dataSource={ds} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
 
-    expect(await screen.findByText("Sheets down.")).toBeTruthy();
-    expect(screen.getByText("C:\\POS\\sales.xlsx")).toBeTruthy();
+    expect(await screen.findByText(/Antrean tertunda/i)).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Kirim Ulang Antrean" }));
+    expect(await screen.findByText(/Pengiriman Sheets gagal:.*3 tertunda/i)).toBeTruthy();
+    expect(screen.queryByText(/transaksi terkirim/i)).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Jalankan Sinkronisasi Excel" }));
+    await user.type(screen.getByLabelText("Path File Excel (.xlsx)"), "-baru");
+    resolveExcel({ file: "C:\\POS\\sales.xlsx", lastSync: 1700000000000 });
+
     expect(await screen.findByText(/Sinkronisasi ke file Excel berhasil dijalankan/i)).toBeTruthy();
+    expect((screen.getByLabelText("Path File Excel (.xlsx)") as HTMLInputElement).value).toBe(
+      "C:\\POS\\sales.xlsx-baru",
+    );
   });
 });

@@ -2536,20 +2536,81 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
     requireAdmin(actor);
     ensurePricingCandidateTables();
     const id = assertId(ruleIdInput, "discountRuleId");
-    const parsed = parseDiscountRuleFields(input);
+    const definedKeys = Object.keys(input).filter(
+      (key) => input[key as keyof typeof input] !== undefined,
+    );
+    const isStatusOnly = definedKeys.length === 1 && definedKeys[0] === "active";
+    if (isStatusOnly && typeof input.active !== "boolean") {
+      throw new ValidationError("active wajib boolean.", "active");
+    }
+    const parsed = isStatusOnly ? null : parseDiscountRuleFields(input);
     const nowMs = now();
 
     return withTransaction(() => {
       assertActiveActor(actor);
       const existing = db
         .prepare(
-          `SELECT id, created_by, created_at_ms
+          `SELECT id, code, name, kind, value, max_discount_rp, min_subtotal_rp,
+                  stackable, allowed_roles_json, active, created_by, created_at_ms
            FROM pricing_discount_rules
            WHERE id = ?`,
         )
-        .get(id) as { id: number; created_by: number; created_at_ms: number } | undefined;
+        .get(id) as
+        | {
+            id: number;
+            code: string;
+            name: string;
+            kind: DiscountRuleKind;
+            value: number;
+            max_discount_rp: number | null;
+            min_subtotal_rp: number | null;
+            stackable: number;
+            allowed_roles_json: string;
+            active: number;
+            created_by: number;
+            created_at_ms: number;
+          }
+        | undefined;
       if (!existing) {
         throw new NotFoundError(`Aturan diskon ${id} tidak ditemukan.`);
+      }
+      if (isStatusOnly) {
+        const nextActive = input.active === true;
+        db.prepare(`UPDATE pricing_discount_rules SET active = ? WHERE id = ?`).run(
+          nextActive ? 1 : 0,
+          id,
+        );
+        writeAudit(db, {
+          actorId: actor.userId,
+          action: "DISCOUNT_RULE_CONFIGURED",
+          entityType: "pricing_discount_rules",
+          entityId: id,
+          details: {
+            code: existing.code,
+            active: nextActive,
+            statusOnly: true,
+          },
+          nowMs,
+        });
+        return {
+          id,
+          code: existing.code,
+          name: existing.name,
+          kind: existing.kind,
+          value: Number(existing.value),
+          maxDiscountRp:
+            existing.max_discount_rp === null ? null : Number(existing.max_discount_rp),
+          minSubtotalRp:
+            existing.min_subtotal_rp === null ? null : Number(existing.min_subtotal_rp),
+          stackable: existing.stackable === 1,
+          allowedRoles: JSON.parse(existing.allowed_roles_json) as Array<"ADMIN" | "CASHIER">,
+          active: nextActive,
+          createdBy: Number(existing.created_by),
+          createdAtMs: Number(existing.created_at_ms),
+        };
+      }
+      if (!parsed) {
+        throw new ValidationError("Data aturan diskon tidak valid.");
       }
       try {
         db.prepare(

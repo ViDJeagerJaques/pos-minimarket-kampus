@@ -734,6 +734,41 @@ export function createMockDataSource(options: { latencyMs?: number } = {}): PosD
       discountRules.unshift(created);
       return created;
     },
+    async updateDiscountRule(
+      ruleId: number,
+      input: ConfigureDiscountRuleInput | { active: boolean },
+    ): Promise<DiscountRuleDto> {
+      requireMockAdmin();
+      const idx = discountRules.findIndex((r) => r.id === ruleId);
+      if (idx === -1) {
+        throw new ApiError(404, "NOT_FOUND", `Aturan diskon ${ruleId} tidak ditemukan.`);
+      }
+      const existing = discountRules[idx]!;
+      if (!("code" in input)) {
+        const updated: DiscountRuleDto = { ...existing, active: input.active };
+        discountRules[idx] = updated;
+        return updated;
+      }
+      const code = input.code.trim().toUpperCase();
+      if (!code) throw new ApiError(400, "VALIDATION_ERROR", "Kode diskon wajib diisi.");
+      if (discountRules.some((r) => r.code === code && r.id !== ruleId)) {
+        throw new ApiError(409, "DUPLICATE_SKU", `Aturan diskon ${code} sudah ada.`);
+      }
+      const updated: DiscountRuleDto = {
+        ...existing,
+        code,
+        name: input.name.trim(),
+        kind: input.kind,
+        value: input.value,
+        maxDiscountRp: input.maxDiscountRp,
+        minSubtotalRp: input.minSubtotalRp,
+        stackable: input.stackable,
+        allowedRoles: [...input.allowedRoles],
+        active: input.active,
+      };
+      discountRules[idx] = updated;
+      return updated;
+    },
     async evaluateCheckoutDiscounts(
       input: EvaluateCheckoutDiscountsInput,
     ): Promise<DiscountEvaluationResult> {

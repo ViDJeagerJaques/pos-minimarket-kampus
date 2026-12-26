@@ -733,7 +733,10 @@ export interface PosDataSource {
   rejectPriceProposal?: (proposalId: number, reviewReason: string) => Promise<PriceProposalDto>;
   listDiscountRules?: () => Promise<DiscountRuleDto[]>;
   configureDiscountRule?: (input: ConfigureDiscountRuleInput) => Promise<DiscountRuleDto>;
-  updateDiscountRule?: (ruleId: number, input: ConfigureDiscountRuleInput) => Promise<DiscountRuleDto>;
+  updateDiscountRule?: (
+    ruleId: number,
+    input: ConfigureDiscountRuleInput | { active: boolean },
+  ) => Promise<DiscountRuleDto>;
   evaluateCheckoutDiscounts?: (
     input: EvaluateCheckoutDiscountsInput,
   ) => Promise<DiscountEvaluationResult>;

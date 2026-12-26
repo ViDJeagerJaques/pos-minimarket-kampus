@@ -2238,6 +2238,17 @@ test("PR #119 CodeRabbit: PATCH /suppliers/:id dan PATCH /pricing/discount-rules
     assert.equal(updatedRule.value, 3000);
     assert.equal(updatedRule.active, false);
 
+    const statusOnlyRule = await call(handle.running.url, `/pricing/discount-rules/${ruleId}`, {
+      method: "PATCH",
+      token: adminToken,
+      payload: JSON.stringify({ active: true }),
+    });
+    assert.equal(statusOnlyRule.status, 200);
+    const statusUpdated = (statusOnlyRule.json as { data: { name: string; value: number; active: boolean } }).data;
+    assert.equal(statusUpdated.name, "Diskon Diperbarui");
+    assert.equal(statusUpdated.value, 3000);
+    assert.equal(statusUpdated.active, true);
+
     const missingRule = await call(handle.running.url, "/pricing/discount-rules/999999", {
       method: "PATCH",
       token: adminToken,
