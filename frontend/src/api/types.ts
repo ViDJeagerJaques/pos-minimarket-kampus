@@ -398,6 +398,22 @@ export interface BootstrapAdminInput {
   password: string;
 }
 export interface AdjustmentResult { productId: number; previousOnHand: number; onHand: number; delta: number; duplicate: boolean }
+export interface PrinterConfigDto {
+  channel: string;
+  deviceName: string | null;
+  paperWidthMm: number;
+  updatedAtMs?: number | null;
+  demo?: boolean;
+}
+
+export interface PrintTestSlipResultDto {
+  status: "PRINTED";
+  channel: string;
+  printedAtMs: number;
+  text: string;
+  demo: true;
+}
+
 export interface BackupEntry { name: string; valid: boolean; createdAtMs: number | null }
 export interface SheetsSyncStatus {
   enabled: boolean;
@@ -624,6 +640,7 @@ export interface PosDataSource {
   createCategory(name: string): Promise<CategorySummary>;
   listSuppliers(): Promise<SupplierSummary[]>;
   createSupplier(name: string): Promise<SupplierSummary>;
+  updateSupplier?(supplierId: number, name: string): Promise<SupplierSummary>;
   listCatalogProducts(options?: CatalogQuery): Promise<CatalogProduct[]>;
   createProduct(input: CreateProductInput): Promise<CatalogProduct>;
   updateProduct(productId: number, input: UpdateProductInput): Promise<CatalogProduct>;
@@ -654,6 +671,9 @@ export interface PosDataSource {
   getRecentSales(options?: { startMs?: number; endMs?: number; limit?: number; offset?: number }): Promise<Array<{ saleId: number; saleNo: string; committedAtMs: number; totalRp: number; method: SaleDisplayMethod }>>;
   getSaleReceipt(saleId: number): Promise<ReceiptView>;
   printSaleReceipt(saleId: number): Promise<PrintResult>;
+  getPrinterConfig?: () => Promise<PrinterConfigDto>;
+  setPrinterConfig?: (input: { channel: string; deviceName: string | null; paperWidthMm: number }) => Promise<PrinterConfigDto>;
+  printTestSlip?: () => Promise<PrintTestSlipResultDto>;
   /** Laporan ADMIN: omzet CASH dan QRIS dipisah (TASK-037). */
   getPaymentReport(): Promise<PaymentReport>;
   /** Penerimaan ADMIN (TASK-025). Draft dibatalkan di UI tanpa memanggil ini. */
@@ -713,6 +733,10 @@ export interface PosDataSource {
   rejectPriceProposal?: (proposalId: number, reviewReason: string) => Promise<PriceProposalDto>;
   listDiscountRules?: () => Promise<DiscountRuleDto[]>;
   configureDiscountRule?: (input: ConfigureDiscountRuleInput) => Promise<DiscountRuleDto>;
+  updateDiscountRule?: (
+    ruleId: number,
+    input: Partial<ConfigureDiscountRuleInput> & { expectedVersion?: string },
+  ) => Promise<DiscountRuleDto>;
   evaluateCheckoutDiscounts?: (
     input: EvaluateCheckoutDiscountsInput,
   ) => Promise<DiscountEvaluationResult>;
@@ -975,6 +999,7 @@ export interface DiscountRuleDto {
   active: boolean;
   createdBy: number;
   createdAtMs: number;
+  version?: string;
 }
 
 export interface ConfigureDiscountRuleInput {

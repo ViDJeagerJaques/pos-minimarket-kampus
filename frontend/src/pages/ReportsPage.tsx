@@ -1189,7 +1189,7 @@ export function ReportsPage({
             <span>Tagihan Member</span>
           </button>
         )}
-        {candidateDesktopEnabled && (
+        {isAdmin && (
           <button
             type="button"
             role="tab"
@@ -2003,6 +2003,24 @@ export function ReportsPage({
         <p className="field-error" role="alert">
           Laporan desktop kandidat hanya dapat diakses oleh ADMIN.
         </p>
+      )}
+      {activeTab === "desktop" && isAdmin && !candidateDesktopEnabled && (
+        <div className="admin-card" aria-label="Laporan desktop lintas domain nonaktif">
+          <div className="admin-card__header">
+            <div>
+              <h2 className="admin-card__title">Laporan Desktop Lintas Domain</h2>
+              <p className="admin-card__desc">
+                Mencakup keanggotaan, keuangan operasional, laba &amp; margin, piutang, riwayat
+                penjualan, setoran shift, pembelian supplier, dan produk terlaris.
+              </p>
+            </div>
+            <span className="cashier-chip cashier-chip--warning">Nonaktif</span>
+          </div>
+          <StatusMessage
+            tone="warning"
+            text="Laporan Desktop saat ini nonaktif (fail-closed). Flag kandidat hanya membuka uji sandbox; untuk pemakaian toko tetap wajib persetujuan tertulis kebijakan bisnis BIZ-04 sampai BIZ-17."
+          />
+        </div>
       )}
       {activeTab === "desktop" && candidateDesktopEnabled && (
         <div className="admin-card" aria-label="Laporan desktop lintas domain kandidat">

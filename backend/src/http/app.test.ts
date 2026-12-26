@@ -2141,3 +2141,174 @@ test("HTTP V2-WP-034 CodeRabbit: RBAC pelunasan per channel, persetujuan harga, 
     database?.cleanup();
   }
 });
+
+test("PR #119 CodeRabbit: PATCH /suppliers/:id dan PATCH /pricing/discount-rules/:id (ADMIN 200, CASHIER 403, missing 404)", async () => {
+  const { database, db } = createDatabase();
+  let handle: ServerHandle | undefined;
+  try {
+    handle = await startServerFor(db);
+    const adminRes = await login(handle.running.url, "admin.http", ADMIN_PASSWORD);
+    const cashierRes = await login(handle.running.url, "kasir.http", CASHIER_PASSWORD);
+    const adminToken = (adminRes.json as { data: { token: string } }).data.token;
+    const cashierToken = (cashierRes.json as { data: { token: string } }).data.token;
+
+    const createSup = await call(handle.running.url, "/suppliers", {
+      method: "POST",
+      token: adminToken,
+      payload: JSON.stringify({ name: "PT Lama" }),
+    });
+    assert.equal(createSup.status, 201);
+    const supId = (createSup.json as { data: { id: number } }).data.id;
+
+    const cashierPatchSup = await call(handle.running.url, `/suppliers/${supId}`, {
+      method: "PATCH",
+      token: cashierToken,
+      payload: JSON.stringify({ name: "PT Ditolak" }),
+    });
+    assert.equal(cashierPatchSup.status, 403);
+
+    const renameSup = await call(handle.running.url, `/suppliers/${supId}`, {
+      method: "PATCH",
+      token: adminToken,
+      payload: JSON.stringify({ name: "PT Baru" }),
+    });
+    assert.equal(renameSup.status, 200);
+    assert.equal((renameSup.json as { data: { name: string } }).data.name, "PT Baru");
+
+    const missingSup = await call(handle.running.url, "/suppliers/999999", {
+      method: "PATCH",
+      token: adminToken,
+      payload: JSON.stringify({ name: "PT Tidak Ada" }),
+    });
+    assert.equal(missingSup.status, 404);
+
+    const createRule = await call(handle.running.url, "/pricing/discount-rules", {
+      method: "POST",
+      token: adminToken,
+      payload: JSON.stringify({
+        code: "HEMAT10",
+        name: "Diskon Awal",
+        kind: "NOMINAL",
+        value: 2000,
+        maxDiscountRp: null,
+        minSubtotalRp: 10000,
+        stackable: false,
+        allowedRoles: ["ADMIN", "CASHIER"],
+        active: true,
+      }),
+    });
+    assert.equal(createRule.status, 201);
+    const ruleId = (createRule.json as { data: { id: number } }).data.id;
+
+    const cashierPatchRule = await call(handle.running.url, `/pricing/discount-rules/${ruleId}`, {
+      method: "PATCH",
+      token: cashierToken,
+      payload: JSON.stringify({
+        code: "HEMAT10",
+        name: "Ubah Ditolak",
+        kind: "NOMINAL",
+        value: 2500,
+        maxDiscountRp: null,
+        minSubtotalRp: 10000,
+        stackable: false,
+        allowedRoles: ["ADMIN", "CASHIER"],
+        active: false,
+      }),
+    });
+    assert.equal(cashierPatchRule.status, 403);
+
+    const updateRule = await call(handle.running.url, `/pricing/discount-rules/${ruleId}`, {
+      method: "PATCH",
+      token: adminToken,
+      payload: JSON.stringify({
+        code: "HEMAT10",
+        name: "Diskon Diperbarui",
+        kind: "NOMINAL",
+        value: 3000,
+        maxDiscountRp: null,
+        minSubtotalRp: 10000,
+        stackable: false,
+        allowedRoles: ["ADMIN", "CASHIER"],
+        active: false,
+      }),
+    });
+    assert.equal(updateRule.status, 200);
+    const updatedRule = (updateRule.json as { data: { name: string; value: number; active: boolean } }).data;
+    assert.equal(updatedRule.name, "Diskon Diperbarui");
+    assert.equal(updatedRule.value, 3000);
+    assert.equal(updatedRule.active, false);
+
+    const statusOnlyRule = await call(handle.running.url, `/pricing/discount-rules/${ruleId}`, {
+      method: "PATCH",
+      token: adminToken,
+      payload: JSON.stringify({ active: true }),
+    });
+    assert.equal(statusOnlyRule.status, 200);
+    const statusUpdated = (
+      statusOnlyRule.json as { data: { name: string; value: number; active: boolean; version: string } }
+    ).data;
+    assert.equal(statusUpdated.name, "Diskon Diperbarui");
+    assert.equal(statusUpdated.value, 3000);
+    assert.equal(statusUpdated.active, true);
+    assert.equal(typeof statusUpdated.version, "string");
+
+    const stalePartial = await call(handle.running.url, `/pricing/discount-rules/${ruleId}`, {
+      method: "PATCH",
+      token: adminToken,
+      payload: JSON.stringify({ name: "Stale Name", expectedVersion: "stale-version" }),
+    });
+    assert.equal(stalePartial.status, 409);
+
+    const staleStatus = await call(handle.running.url, `/pricing/discount-rules/${ruleId}`, {
+      method: "PATCH",
+      token: adminToken,
+      payload: JSON.stringify({ active: false, expectedVersion: "stale-version" }),
+    });
+    assert.equal(staleStatus.status, 409);
+
+    const partialUpdate = await call(handle.running.url, `/pricing/discount-rules/${ruleId}`, {
+      method: "PATCH",
+      token: adminToken,
+      payload: JSON.stringify({ name: "Nama Parsial Baru", expectedVersion: statusUpdated.version }),
+    });
+    assert.equal(partialUpdate.status, 200);
+    const partialData = (partialUpdate.json as { data: { name: string; value: number } }).data;
+    assert.equal(partialData.name, "Nama Parsial Baru");
+    assert.equal(partialData.value, 3000);
+
+    const invalidBoolStatus = await call(handle.running.url, `/pricing/discount-rules/${ruleId}`, {
+      method: "PATCH",
+      token: adminToken,
+      payload: JSON.stringify({ active: "true" }),
+    });
+    assert.equal(invalidBoolStatus.status, 422);
+
+    const invalidBoolStackable = await call(handle.running.url, `/pricing/discount-rules/${ruleId}`, {
+      method: "PATCH",
+      token: adminToken,
+      payload: JSON.stringify({ stackable: 1 }),
+    });
+    assert.equal(invalidBoolStackable.status, 422);
+
+    const missingRule = await call(handle.running.url, "/pricing/discount-rules/999999", {
+      method: "PATCH",
+      token: adminToken,
+      payload: JSON.stringify({
+        code: "NOPE",
+        name: "Tidak Ada",
+        kind: "NOMINAL",
+        value: 1000,
+        maxDiscountRp: null,
+        minSubtotalRp: null,
+        stackable: false,
+        allowedRoles: ["ADMIN"],
+        active: true,
+      }),
+    });
+    assert.equal(missingRule.status, 404);
+  } finally {
+    await handle?.running.close();
+    db.close();
+    database.cleanup();
+  }
+});

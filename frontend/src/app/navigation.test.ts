@@ -2,12 +2,22 @@ import { describe, expect, it } from "vitest";
 import { defaultPage, isPageAllowed, NAV_BY_ROLE } from "./navigation";
 
 describe("V2-WP-016 navigasi role-specific", () => {
-  it("ADMIN memiliki 8 entri dan CASHIER tetap pada PageId existing", () => {
-    expect(NAV_BY_ROLE.ADMIN).toHaveLength(8);
+  it("ADMIN memiliki entri Member, Promo Diskon, Harga & Pajak, Supplier, dan Opname & Batch; CASHIER hanya Member dan Promo Diskon", () => {
+    expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "members")).toBe(true);
+    expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "promo")).toBe(true);
+    expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "pricing")).toBe(true);
+    expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "categories")).toBe(true);
+    expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "suppliers")).toBe(true);
+    expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "opname-batch")).toBe(true);
+    expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "sync")).toBe(true);
+    expect(NAV_BY_ROLE.ADMIN.some((item) => item.id === "printer")).toBe(true);
     expect(NAV_BY_ROLE.CASHIER.map((item) => item.id)).toEqual([
       "cashier",
       "history",
       "shift",
+      "members",
+      "promo",
+      "printer",
       "password",
     ]);
   });

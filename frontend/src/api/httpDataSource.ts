@@ -86,6 +86,8 @@ import type {
   SetMemberStatusInput,
   PriceProposalDto,
   PrintResult,
+  PrinterConfigDto,
+  PrintTestSlipResultDto,
   ProductSummary,
   ProductStockReport,
   PurchasePriceHistoryEntryDto,
@@ -1193,6 +1195,11 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     return toSupplier(await request("POST", "/suppliers", { name }, activeToken));
   }
 
+  async function updateSupplier(supplierId: number, name: string): Promise<SupplierSummary> {
+    const activeToken = requireToken();
+    return toSupplier(await request("PATCH", `/suppliers/${supplierId}`, { name }, activeToken));
+  }
+
   async function listCatalogProducts(query: CatalogQuery = {}): Promise<CatalogProduct[]> {
     const activeToken = requireToken();
     const params = new URLSearchParams();
@@ -1472,6 +1479,21 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     );
   }
 
+  async function getPrinterConfig() {
+    const activeToken = requireToken();
+    return (await request("GET", "/print/config", undefined, activeToken)) as PrinterConfigDto;
+  }
+
+  async function setPrinterConfig(input: { channel: string; deviceName: string | null; paperWidthMm: number }) {
+    const activeToken = requireToken();
+    return (await request("POST", "/print/config", input, activeToken)) as PrinterConfigDto;
+  }
+
+  async function printTestSlip() {
+    const activeToken = requireToken();
+    return (await request("POST", "/print/test-slip", {}, activeToken)) as PrintTestSlipResultDto;
+  }
+
   async function receiveGoods(input: ReceiveGoodsInput): Promise<ReceiptResult> {
     const receiptKey = typeof input?.receiptKey === "string" ? input.receiptKey.trim() : "";
     const valid =
@@ -1632,6 +1654,7 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     createCategory,
     listSuppliers,
     createSupplier,
+    updateSupplier,
     listCatalogProducts,
     createProduct,
     updateProduct,
@@ -1657,6 +1680,9 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     adjustStock, listBackups, createBackup, restoreBackupTest,
     getSaleReceipt,
     printSaleReceipt,
+    getPrinterConfig,
+    setPrinterConfig,
+    printTestSlip,
     getPaymentReport,
     receiveGoods,
     getDailyReport,
@@ -1734,6 +1760,19 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     },
     async configureDiscountRule(input: ConfigureDiscountRuleInput): Promise<DiscountRuleDto> {
       const data = await request("POST", "/pricing/discount-rules", input, requireToken());
+      if (!isRecord(data) || !isPositiveInt(data.id)) {
+        throw invalidResponse("Respons aturan diskon tidak valid.");
+      }
+      return data as unknown as DiscountRuleDto;
+    },
+    async updateDiscountRule(
+      ruleId: number,
+      input: Partial<ConfigureDiscountRuleInput> & { expectedVersion?: string },
+    ): Promise<DiscountRuleDto> {
+      if (!isPositiveInt(ruleId)) {
+        throw new ApiError(422, "VALIDATION_ERROR", "ID aturan diskon tidak valid.");
+      }
+      const data = await request("PATCH", `/pricing/discount-rules/${ruleId}`, input, requireToken());
       if (!isRecord(data) || !isPositiveInt(data.id)) {
         throw invalidResponse("Respons aturan diskon tidak valid.");
       }

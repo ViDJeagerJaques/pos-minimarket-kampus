@@ -714,6 +714,12 @@ export function createMockDataSource(options: { latencyMs?: number } = {}): PosD
       const actor = requireMockAdmin();
       const code = input.code.trim().toUpperCase();
       if (!code) throw new ApiError(400, "VALIDATION_ERROR", "Kode diskon wajib diisi.");
+      if (!Number.isInteger(input.value) || input.value < 0) {
+        throw new ApiError(422, "VALIDATION_ERROR", "Nilai diskon wajib bilangan bulat >= 0.");
+      }
+      if (input.kind === "PERCENT_BPS" && input.value > 10000) {
+        throw new ApiError(422, "VALIDATION_ERROR", "Persentase diskon maksimal 100% (10000 bps).");
+      }
       if (discountRules.some((r) => r.code === code)) {
         throw new ApiError(409, "DUPLICATE_SKU", `Aturan diskon ${code} sudah ada.`);
       }
@@ -730,9 +736,63 @@ export function createMockDataSource(options: { latencyMs?: number } = {}): PosD
         active: input.active,
         createdBy: actor.userId,
         createdAtMs: Date.now(),
+        version: `mock-v1-${code}`,
       };
       discountRules.unshift(created);
       return created;
+    },
+    async updateDiscountRule(
+      ruleId: number,
+      input: Partial<ConfigureDiscountRuleInput> & { expectedVersion?: string },
+    ): Promise<DiscountRuleDto> {
+      requireMockAdmin();
+      const idx = discountRules.findIndex((r) => r.id === ruleId);
+      if (idx === -1) {
+        throw new ApiError(404, "NOT_FOUND", `Aturan diskon ${ruleId} tidak ditemukan.`);
+      }
+      const existing = discountRules[idx]!;
+      if (input.expectedVersion !== undefined && input.expectedVersion !== existing.version) {
+        throw new ApiError(
+          409,
+          "CONFLICT",
+          "Aturan diskon sudah diubah admin lain. Muat ulang data sebelum menyimpan.",
+        );
+      }
+      const nextCode = input.code !== undefined ? input.code.trim().toUpperCase() : existing.code;
+      const nextName = input.name !== undefined ? input.name.trim() : existing.name;
+      const nextKind = input.kind ?? existing.kind;
+      const nextValue = input.value ?? existing.value;
+      if (!nextCode || !nextName) {
+        throw new ApiError(422, "VALIDATION_ERROR", "Kode dan nama aturan diskon wajib diisi.");
+      }
+      if (!Number.isInteger(nextValue) || nextValue < 0) {
+        throw new ApiError(422, "VALIDATION_ERROR", "Nilai diskon wajib bilangan bulat >= 0.");
+      }
+      if (nextKind === "PERCENT_BPS" && nextValue > 10000) {
+        throw new ApiError(422, "VALIDATION_ERROR", "Persentase diskon maksimal 100% (10000 bps).");
+      }
+      if (discountRules.some((r) => r.code === nextCode && r.id !== ruleId)) {
+        throw new ApiError(409, "DUPLICATE_SKU", `Aturan diskon ${nextCode} sudah ada.`);
+      }
+      const nextVersion = `mock-v-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const updated: DiscountRuleDto = {
+        ...existing,
+        code: nextCode,
+        name: nextName,
+        kind: nextKind,
+        value: nextValue,
+        maxDiscountRp:
+          input.maxDiscountRp !== undefined ? input.maxDiscountRp : existing.maxDiscountRp,
+        minSubtotalRp:
+          input.minSubtotalRp !== undefined ? input.minSubtotalRp : existing.minSubtotalRp,
+        stackable: input.stackable ?? existing.stackable,
+        allowedRoles:
+          input.allowedRoles !== undefined ? [...input.allowedRoles] : [...existing.allowedRoles],
+        active: input.active ?? existing.active,
+        version: nextVersion,
+      };
+      discountRules[idx] = updated;
+      return updated;
     },
     async evaluateCheckoutDiscounts(
       input: EvaluateCheckoutDiscountsInput,
