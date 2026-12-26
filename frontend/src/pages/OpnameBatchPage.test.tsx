@@ -257,6 +257,13 @@ describe("OpnameBatchPage", () => {
     expect(await screen.findByText(/Pilih minimal 1 barang/i)).toBeTruthy();
     expect(openOpnameSession).not.toHaveBeenCalled();
 
+    await user.type(screen.getByLabelText("Cari Barang Opname"), "SKU-101");
+    await user.click(screen.getByRole("button", { name: /Pilih Terlihat/i }));
+    expect(screen.getByText(/Dipilih untuk opname:/i).textContent).toContain("1");
+    expect((screen.getByLabelText("SKU-101 — Barang 101") as HTMLInputElement).checked).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Kosongkan Pilihan" }));
+    await user.clear(screen.getByLabelText("Cari Barang Opname"));
+
     await user.click(screen.getByLabelText("SKU-1 — Barang 1"));
     await user.click(screen.getByRole("button", { name: "Buat Sesi Opname" }));
     expect(await screen.findByText("Timeout sementara.")).toBeTruthy();

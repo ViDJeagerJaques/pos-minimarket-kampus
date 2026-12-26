@@ -11,7 +11,8 @@ export type CatalogErrorCode =
   | "DUPLICATE_SKU"
   | "DUPLICATE_BARCODE"
   | "DUPLICATE_CATEGORY"
-  | "PRODUCT_INACTIVE";
+  | "PRODUCT_INACTIVE"
+  | "CONFLICT";
 
 export class CatalogError extends Error {
   readonly code: CatalogErrorCode;

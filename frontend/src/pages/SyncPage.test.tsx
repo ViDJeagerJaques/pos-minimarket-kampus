@@ -6,7 +6,10 @@ import type { PosDataSource, SessionUser } from "../api/types";
 import { isPageAllowed } from "../app/navigation";
 import { SyncPage } from "./SyncPage";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const ADMIN_USER: SessionUser = {
   userId: 1,
@@ -76,16 +79,18 @@ describe("SyncPage", () => {
 
   it("menampilkan antrean tertunda, error polos, dan tombol kirim ulang bekerja", async () => {
     const user = userEvent.setup();
+    const chooseExcelFile = vi.fn().mockResolvedValue("C:\\POS\\terpilih.xlsx");
+    vi.stubGlobal("POS_SPIKE", { chooseExcelFile });
     const ds = makeDataSource();
     render(<SyncPage dataSource={ds} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
 
     expect(await screen.findByText(/Gagal terhubung ke jaringan/i)).toBeTruthy();
-    await user.type(screen.getByLabelText("Path File Excel (.xlsx)"), "-draf");
-    await user.click(screen.getByRole("button", { name: "Segarkan Status" }));
+    expect(screen.queryByLabelText("Path File Excel (.xlsx)")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Pilih File Excel (.xlsx)" }));
     await waitFor(() => {
-      expect((screen.getByLabelText("Path File Excel (.xlsx)") as HTMLInputElement).value).toBe(
-        "C:\\POS\\sales.xlsx-draf",
-      );
+      expect(chooseExcelFile).toHaveBeenCalled();
+      expect(ds.configureExcelSync).toHaveBeenCalledWith("C:\\POS\\terpilih.xlsx");
     });
 
     await user.click(screen.getByRole("button", { name: "Kirim Ulang Antrean" }));
@@ -112,12 +117,8 @@ describe("SyncPage", () => {
     });
   });
 
-  it("menolak mengklaim sukses bila syncSheetsNow mengembalikan failure, mempertahankan error setelah refresh, dan menjaga draf Excel saat run async", async () => {
+  it("menolak mengklaim sukses bila syncSheetsNow mengembalikan failure, mempertahankan error setelah refresh, dan menonaktifkan picker bila di luar Electron", async () => {
     const user = userEvent.setup();
-    let resolveExcel!: (value: { file: string | null; lastSync: number | null }) => void;
-    const deferredExcel = new Promise<{ file: string | null; lastSync: number | null }>((resolve) => {
-      resolveExcel = resolve;
-    });
     const ds = makeDataSource({
       syncSheetsNow: vi.fn().mockResolvedValue({
         enabled: true,
@@ -125,23 +126,21 @@ describe("SyncPage", () => {
         pendingCount: 3,
         failure: "NETWORK",
       }),
-      runExcelSync: vi.fn().mockReturnValue(deferredExcel),
     });
     render(<SyncPage dataSource={ds} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
 
     expect(await screen.findByText(/Antrean tertunda/i)).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "Pilih File Excel (.xlsx)" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(screen.getByText(/dialog desktop Electron/i)).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Kirim Ulang Antrean" }));
     expect(await screen.findByText(/Pengiriman Sheets gagal:.*3 tertunda/i)).toBeTruthy();
     expect(screen.queryByText(/transaksi terkirim/i)).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Jalankan Sinkronisasi Excel" }));
-    await user.type(screen.getByLabelText("Path File Excel (.xlsx)"), "-baru");
-    resolveExcel({ file: "C:\\POS\\sales.xlsx", lastSync: 1700000000000 });
-
     expect(await screen.findByText(/Sinkronisasi ke file Excel berhasil dijalankan/i)).toBeTruthy();
-    expect((screen.getByLabelText("Path File Excel (.xlsx)") as HTMLInputElement).value).toBe(
-      "C:\\POS\\sales.xlsx-baru",
-    );
   });
 });

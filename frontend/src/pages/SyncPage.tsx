@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { ApiError } from "../api/errors";
 import type { PosDataSource, SessionUser, SheetsSyncStatus } from "../api/types";
 import { Button } from "../components/Button";
@@ -62,10 +62,7 @@ export function SyncPage({
     file: string | null;
     lastSync: number | null;
   } | null>(null);
-  const [excelFile, setExcelFile] = useState("");
-  const [excelDirty, setExcelDirty] = useState(false);
   const [excelBusy, setExcelBusy] = useState(false);
-  const excelRevRef = useRef(0);
 
   const loadAll = useCallback(
     async (options?: { preserveMessages?: boolean }) => {
@@ -92,14 +89,10 @@ export function SyncPage({
         );
       }
 
-      const reqExcelRev = excelRevRef.current;
       try {
         if (dataSource.getExcelSync) {
           const ex = await dataSource.getExcelSync();
           setExcelStatus(ex);
-          if (!excelDirty && excelRevRef.current === reqExcelRev) {
-            setExcelFile(ex.file ?? "");
-          }
         }
       } catch (failure: unknown) {
         if (failure instanceof ApiError && failure.isSessionExpired) {
@@ -113,7 +106,7 @@ export function SyncPage({
         setLoading(false);
       }
     },
-    [dataSource, excelDirty, onSessionExpired],
+    [dataSource, onSessionExpired],
   );
 
   useEffect(() => {
@@ -221,25 +214,21 @@ export function SyncPage({
     }
   }
 
-  async function handleSaveExcel(event: FormEvent): Promise<void> {
-    event.preventDefault();
-    if (!dataSource.configureExcelSync) return;
-    if (!excelFile.trim()) {
-      setErrorMsg("Path file Excel wajib diisi.");
+  async function handleChooseExcelFile(): Promise<void> {
+    const picker = window.POS_SPIKE?.chooseExcelFile;
+    if (!picker || !dataSource.configureExcelSync) {
+      setErrorMsg("Pemilih lokasi file Excel hanya tersedia di aplikasi desktop Electron.");
       return;
     }
-    const reqExcelRev = excelRevRef.current;
     setExcelBusy(true);
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      const updated = await dataSource.configureExcelSync(excelFile.trim());
+      const chosenPath = await picker();
+      if (!chosenPath) return;
+      const updated = await dataSource.configureExcelSync(chosenPath);
       setExcelStatus(updated);
-      if (excelRevRef.current === reqExcelRev) {
-        setExcelDirty(false);
-        setExcelFile(updated.file ?? "");
-      }
-      setSuccessMsg("Konfigurasi file Excel berhasil disimpan.");
+      setSuccessMsg("Lokasi file Excel berhasil disimpan melalui pemilih sistem.");
     } catch (failure: unknown) {
       if (failure instanceof ApiError && failure.isSessionExpired) {
         onSessionExpired();
@@ -253,16 +242,12 @@ export function SyncPage({
 
   async function handleRunExcel(): Promise<void> {
     if (!dataSource.runExcelSync) return;
-    const reqExcelRev = excelRevRef.current;
     setExcelBusy(true);
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
       const res = await dataSource.runExcelSync();
       setExcelStatus(res);
-      if (!excelDirty && excelRevRef.current === reqExcelRev) {
-        setExcelFile(res.file ?? "");
-      }
       setSuccessMsg("Sinkronisasi ke file Excel berhasil dijalankan.");
     } catch (failure: unknown) {
       if (failure instanceof ApiError && failure.isSessionExpired) {
@@ -412,28 +397,28 @@ export function SyncPage({
           File aktif: <strong>{excelStatus?.file ?? "Belum diatur"}</strong> · Terakhir sinkron:{" "}
           <strong>{formatDateTimeId(excelStatus?.lastSync)}</strong>
         </p>
-        <form className="report-toolbar" onSubmit={(e) => void handleSaveExcel(e)}>
-          <label className="field-inline" htmlFor={`${formId}-exfile`}>
-            <span>Path File Excel (.xlsx)</span>
-            <input
-              id={`${formId}-exfile`}
-              type="text"
-              value={excelFile}
-              onChange={(e) => {
-                excelRevRef.current += 1;
-                setExcelFile(e.target.value);
-                setExcelDirty(true);
-              }}
-              placeholder="C:\POS\laporan.xlsx"
-            />
-          </label>
-          <Button type="submit" variant="secondary" disabled={excelBusy}>
-            Simpan Path Excel
+        {!window.POS_SPIKE?.chooseExcelFile && (
+          <p className="muted">
+            Pemilih lokasi file Excel hanya tersedia melalui dialog desktop Electron.
+          </p>
+        )}
+        <div className="action-row">
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={excelBusy || !window.POS_SPIKE?.chooseExcelFile || !dataSource.configureExcelSync}
+            onClick={() => void handleChooseExcelFile()}
+          >
+            Pilih File Excel (.xlsx)
           </Button>
-          <Button type="button" disabled={excelBusy} onClick={() => void handleRunExcel()}>
+          <Button
+            type="button"
+            disabled={excelBusy || !excelStatus?.file}
+            onClick={() => void handleRunExcel()}
+          >
             {excelBusy ? "Menyinkronkan..." : "Jalankan Sinkronisasi Excel"}
           </Button>
-        </form>
+        </div>
       </section>
     </div>
   );

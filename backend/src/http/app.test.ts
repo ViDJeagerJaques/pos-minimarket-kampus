@@ -2244,10 +2244,37 @@ test("PR #119 CodeRabbit: PATCH /suppliers/:id dan PATCH /pricing/discount-rules
       payload: JSON.stringify({ active: true }),
     });
     assert.equal(statusOnlyRule.status, 200);
-    const statusUpdated = (statusOnlyRule.json as { data: { name: string; value: number; active: boolean } }).data;
+    const statusUpdated = (
+      statusOnlyRule.json as { data: { name: string; value: number; active: boolean; version: string } }
+    ).data;
     assert.equal(statusUpdated.name, "Diskon Diperbarui");
     assert.equal(statusUpdated.value, 3000);
     assert.equal(statusUpdated.active, true);
+    assert.equal(typeof statusUpdated.version, "string");
+
+    const stalePartial = await call(handle.running.url, `/pricing/discount-rules/${ruleId}`, {
+      method: "PATCH",
+      token: adminToken,
+      payload: JSON.stringify({ name: "Stale Name", expectedVersion: "stale-version" }),
+    });
+    assert.equal(stalePartial.status, 409);
+
+    const staleStatus = await call(handle.running.url, `/pricing/discount-rules/${ruleId}`, {
+      method: "PATCH",
+      token: adminToken,
+      payload: JSON.stringify({ active: false, expectedVersion: "stale-version" }),
+    });
+    assert.equal(staleStatus.status, 409);
+
+    const partialUpdate = await call(handle.running.url, `/pricing/discount-rules/${ruleId}`, {
+      method: "PATCH",
+      token: adminToken,
+      payload: JSON.stringify({ name: "Nama Parsial Baru", expectedVersion: statusUpdated.version }),
+    });
+    assert.equal(partialUpdate.status, 200);
+    const partialData = (partialUpdate.json as { data: { name: string; value: number } }).data;
+    assert.equal(partialData.name, "Nama Parsial Baru");
+    assert.equal(partialData.value, 3000);
 
     const missingRule = await call(handle.running.url, "/pricing/discount-rules/999999", {
       method: "PATCH",

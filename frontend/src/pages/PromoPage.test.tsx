@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/errors";
+import { createMockDataSource } from "../api/mockDataSource";
 import type { DiscountRuleDto, PosDataSource, SessionUser } from "../api/types";
 import { isPageAllowed } from "../app/navigation";
 import { PromoPage } from "./PromoPage";
@@ -36,6 +37,7 @@ const SAMPLE_RULE: DiscountRuleDto = {
   active: true,
   createdBy: 1,
   createdAtMs: 1700000000000,
+  version: "v1",
 };
 
 function makeDataSource(overrides: Partial<PosDataSource> = {}): PosDataSource {
@@ -138,16 +140,19 @@ describe("PromoPage", () => {
     await user.type(screen.getByLabelText("Nama Aturan"), "Potongan 5 Ribu Baru");
     await user.click(screen.getByRole("button", { name: "Simpan Perubahan Aturan" }));
     await waitFor(() => {
-      expect(ds.updateDiscountRule).toHaveBeenCalledWith(
-        1,
-        expect.objectContaining({ code: "HEMAT5K", name: "Potongan 5 Ribu Baru" }),
-      );
+      expect(ds.updateDiscountRule).toHaveBeenCalledWith(1, {
+        name: "Potongan 5 Ribu Baru",
+        expectedVersion: "v1",
+      });
     });
 
     await user.click(screen.getByRole("button", { name: "Nonaktifkan" }));
     await user.click(screen.getByRole("button", { name: "Ya, Nonaktifkan" }));
     await waitFor(() => {
-      expect(ds.updateDiscountRule).toHaveBeenLastCalledWith(1, { active: false });
+      expect(ds.updateDiscountRule).toHaveBeenLastCalledWith(1, {
+        active: false,
+        expectedVersion: "v1",
+      });
     });
   });
 
@@ -179,12 +184,13 @@ describe("PromoPage", () => {
     expect(await screen.findByText("Potongan 5 Ribu")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Ubah" }));
+    await user.click(screen.getByLabelText("Izinkan dipakai Kasir"));
     await user.click(screen.getByRole("button", { name: "Simpan Perubahan Aturan" }));
     await waitFor(() => {
-      expect(ds.updateDiscountRule).toHaveBeenCalledWith(
-        7,
-        expect.objectContaining({ allowedRoles: ["CASHIER", "ADMIN"] }),
-      );
+      expect(ds.updateDiscountRule).toHaveBeenCalledWith(7, {
+        allowedRoles: ["ADMIN"],
+        expectedVersion: "v1",
+      });
     });
 
     await user.type(screen.getByLabelText("Kode Aturan"), "BARU1");
@@ -197,6 +203,36 @@ describe("PromoPage", () => {
     resolveSave({ ...SAMPLE_RULE, id: 9, code: "BARU1", name: "Promo Pertama" });
     expect(await screen.findByText(/Promo Pertama/i)).toBeTruthy();
     expect((screen.getByLabelText("Kode Aturan") as HTMLInputElement).value).toBe("DRAF2");
+  });
+
+  it("mockDataSource.updateDiscountRule menolak persentase > 100% dan menjaga aturan lama tetap", async () => {
+    const mockDs = createMockDataSource();
+    const loginRes = await mockDs.login("admin.demo", "demo");
+    expect(loginRes.ok).toBe(true);
+    const created = await mockDs.configureDiscountRule!({
+      code: "PERSEN10",
+      name: "Diskon 10%",
+      kind: "PERCENT_BPS",
+      value: 1000,
+      maxDiscountRp: null,
+      minSubtotalRp: null,
+      stackable: false,
+      allowedRoles: ["ADMIN", "CASHIER"],
+      active: true,
+    });
+
+    await expect(
+      mockDs.updateDiscountRule!(created.id, {
+        kind: "PERCENT_BPS",
+        value: 10001,
+        expectedVersion: created.version,
+      }),
+    ).rejects.toThrow(/maksimal 100%/i);
+
+    const rules = await mockDs.listDiscountRules!();
+    const stillSame = rules.find((r) => r.id === created.id);
+    expect(stillSame?.value).toBe(1000);
+    expect(stillSame?.version).toBe(created.version);
   });
 
   it("CASHIER hanya melihat uji simulasi diskon tanpa memanggil listDiscountRules", async () => {

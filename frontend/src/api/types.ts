@@ -735,7 +735,7 @@ export interface PosDataSource {
   configureDiscountRule?: (input: ConfigureDiscountRuleInput) => Promise<DiscountRuleDto>;
   updateDiscountRule?: (
     ruleId: number,
-    input: ConfigureDiscountRuleInput | { active: boolean },
+    input: Partial<ConfigureDiscountRuleInput> & { expectedVersion?: string },
   ) => Promise<DiscountRuleDto>;
   evaluateCheckoutDiscounts?: (
     input: EvaluateCheckoutDiscountsInput,
@@ -999,6 +999,7 @@ export interface DiscountRuleDto {
   active: boolean;
   createdBy: number;
   createdAtMs: number;
+  version?: string;
 }
 
 export interface ConfigureDiscountRuleInput {

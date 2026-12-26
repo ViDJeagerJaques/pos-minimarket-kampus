@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { writeAudit } from "./audit.ts";
 import { assertActor, canSeeInactive, requireAdmin } from "./authz.ts";
@@ -324,7 +325,37 @@ export type DiscountRuleDto = {
   active: boolean;
   createdBy: number;
   createdAtMs: number;
+  version: string;
 };
+
+function computeDiscountRuleVersion(rule: {
+  code: string;
+  name: string;
+  kind: DiscountRuleKind;
+  value: number;
+  maxDiscountRp: number | null;
+  minSubtotalRp: number | null;
+  stackable: boolean;
+  allowedRoles: Array<"ADMIN" | "CASHIER">;
+  active: boolean;
+}): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        rule.code,
+        rule.name,
+        rule.kind,
+        rule.value,
+        rule.maxDiscountRp,
+        rule.minSubtotalRp,
+        rule.stackable,
+        rule.allowedRoles,
+        rule.active,
+      ]),
+    )
+    .digest("hex")
+    .slice(0, 16);
+}
 
 export type SupplierQuotationDto = {
   id: number;
@@ -2500,8 +2531,7 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
         details: { code, kind, value, stackable: stackable === 1, active: active === 1 },
         nowMs,
       });
-      return {
-        id,
+      const dtoCore = {
         code,
         name,
         kind,
@@ -2511,8 +2541,13 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
         stackable: stackable === 1,
         allowedRoles,
         active: active === 1,
+      };
+      return {
+        id,
+        ...dtoCore,
         createdBy: actor.userId,
         createdAtMs: nowMs,
+        version: computeDiscountRuleVersion(dtoCore),
       };
     });
   }
@@ -2530,20 +2565,26 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
       stackable?: unknown;
       allowedRoles?: unknown;
       active?: unknown;
+      expectedVersion?: unknown;
     },
   ): DiscountRuleDto {
     const actor = requireVerifiedActor(actorInput);
     requireAdmin(actor);
     ensurePricingCandidateTables();
     const id = assertId(ruleIdInput, "discountRuleId");
+    if (
+      input.expectedVersion !== undefined &&
+      (typeof input.expectedVersion !== "string" || input.expectedVersion.trim().length === 0)
+    ) {
+      throw new ValidationError("expectedVersion tidak valid.", "expectedVersion");
+    }
     const definedKeys = Object.keys(input).filter(
-      (key) => input[key as keyof typeof input] !== undefined,
+      (key) => key !== "expectedVersion" && input[key as keyof typeof input] !== undefined,
     );
     const isStatusOnly = definedKeys.length === 1 && definedKeys[0] === "active";
     if (isStatusOnly && typeof input.active !== "boolean") {
       throw new ValidationError("active wajib boolean.", "active");
     }
-    const parsed = isStatusOnly ? null : parseDiscountRuleFields(input);
     const nowMs = now();
 
     return withTransaction(() => {
@@ -2574,6 +2615,30 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
       if (!existing) {
         throw new NotFoundError(`Aturan diskon ${id} tidak ditemukan.`);
       }
+      const existingAllowedRoles = JSON.parse(existing.allowed_roles_json) as Array<
+        "ADMIN" | "CASHIER"
+      >;
+      const existingCore = {
+        code: existing.code,
+        name: existing.name,
+        kind: existing.kind,
+        value: Number(existing.value),
+        maxDiscountRp:
+          existing.max_discount_rp === null ? null : Number(existing.max_discount_rp),
+        minSubtotalRp:
+          existing.min_subtotal_rp === null ? null : Number(existing.min_subtotal_rp),
+        stackable: existing.stackable === 1,
+        allowedRoles: existingAllowedRoles,
+        active: existing.active === 1,
+      };
+      const currentVersion = computeDiscountRuleVersion(existingCore);
+      if (input.expectedVersion !== undefined && input.expectedVersion !== currentVersion) {
+        throw new ConflictError(
+          "CONFLICT",
+          "Aturan diskon sudah diubah admin lain. Muat ulang data sebelum menyimpan.",
+          "expectedVersion",
+        );
+      }
       if (isStatusOnly) {
         const nextActive = input.active === true;
         db.prepare(`UPDATE pricing_discount_rules SET active = ? WHERE id = ?`).run(
@@ -2592,26 +2657,29 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
           },
           nowMs,
         });
+        const dtoCore = { ...existingCore, active: nextActive };
         return {
           id,
-          code: existing.code,
-          name: existing.name,
-          kind: existing.kind,
-          value: Number(existing.value),
-          maxDiscountRp:
-            existing.max_discount_rp === null ? null : Number(existing.max_discount_rp),
-          minSubtotalRp:
-            existing.min_subtotal_rp === null ? null : Number(existing.min_subtotal_rp),
-          stackable: existing.stackable === 1,
-          allowedRoles: JSON.parse(existing.allowed_roles_json) as Array<"ADMIN" | "CASHIER">,
-          active: nextActive,
+          ...dtoCore,
           createdBy: Number(existing.created_by),
           createdAtMs: Number(existing.created_at_ms),
+          version: computeDiscountRuleVersion(dtoCore),
         };
       }
-      if (!parsed) {
-        throw new ValidationError("Data aturan diskon tidak valid.");
-      }
+      const parsed = parseDiscountRuleFields({
+        code: input.code !== undefined ? input.code : existingCore.code,
+        name: input.name !== undefined ? input.name : existingCore.name,
+        kind: input.kind !== undefined ? input.kind : existingCore.kind,
+        value: input.value !== undefined ? input.value : existingCore.value,
+        maxDiscountRp:
+          input.maxDiscountRp !== undefined ? input.maxDiscountRp : existingCore.maxDiscountRp,
+        minSubtotalRp:
+          input.minSubtotalRp !== undefined ? input.minSubtotalRp : existingCore.minSubtotalRp,
+        stackable: input.stackable !== undefined ? input.stackable : existingCore.stackable,
+        allowedRoles:
+          input.allowedRoles !== undefined ? input.allowedRoles : existingCore.allowedRoles,
+        active: input.active !== undefined ? input.active : existingCore.active,
+      });
       try {
         db.prepare(
           `UPDATE pricing_discount_rules
@@ -2651,8 +2719,7 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
         },
         nowMs,
       });
-      return {
-        id,
+      const dtoCore = {
         code: parsed.code,
         name: parsed.name,
         kind: parsed.kind,
@@ -2662,8 +2729,13 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
         stackable: parsed.stackable === 1,
         allowedRoles: parsed.allowedRoles,
         active: parsed.active === 1,
+      };
+      return {
+        id,
+        ...dtoCore,
         createdBy: Number(existing.created_by),
         createdAtMs: Number(existing.created_at_ms),
+        version: computeDiscountRuleVersion(dtoCore),
       };
     });
   }
@@ -2693,20 +2765,26 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
       created_by: number;
       created_at_ms: number;
     }>;
-    return rows.map((row) => ({
-      id: Number(row.id),
-      code: String(row.code),
-      name: String(row.name),
-      kind: row.kind,
-      value: Number(row.value),
-      maxDiscountRp: row.max_discount_rp === null ? null : Number(row.max_discount_rp),
-      minSubtotalRp: row.min_subtotal_rp === null ? null : Number(row.min_subtotal_rp),
-      stackable: Number(row.stackable) === 1,
-      allowedRoles: JSON.parse(String(row.allowed_roles_json)) as Array<"ADMIN" | "CASHIER">,
-      active: Number(row.active) === 1,
-      createdBy: Number(row.created_by),
-      createdAtMs: Number(row.created_at_ms),
-    }));
+    return rows.map((row) => {
+      const dtoCore = {
+        code: String(row.code),
+        name: String(row.name),
+        kind: row.kind,
+        value: Number(row.value),
+        maxDiscountRp: row.max_discount_rp === null ? null : Number(row.max_discount_rp),
+        minSubtotalRp: row.min_subtotal_rp === null ? null : Number(row.min_subtotal_rp),
+        stackable: Number(row.stackable) === 1,
+        allowedRoles: JSON.parse(String(row.allowed_roles_json)) as Array<"ADMIN" | "CASHIER">,
+        active: Number(row.active) === 1,
+      };
+      return {
+        id: Number(row.id),
+        ...dtoCore,
+        createdBy: Number(row.created_by),
+        createdAtMs: Number(row.created_at_ms),
+        version: computeDiscountRuleVersion(dtoCore),
+      };
+    });
   }
 
   function evaluateCheckoutDiscounts(

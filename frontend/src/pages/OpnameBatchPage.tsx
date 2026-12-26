@@ -508,115 +508,106 @@ export function OpnameBatchPage({
         </h2>
         {opnameError && <StatusMessage tone="danger" text={opnameError} />}
 
-        <form className="stack" onSubmit={(e) => void handleOpenOpname(e)}>
-          <div className="report-toolbar">
-            <label className="field-inline" htmlFor={`${formId}-onote`}>
-              <span>Catatan Sesi Baru</span>
-              <input
-                id={`${formId}-onote`}
-                type="text"
-                value={newSessionNote}
-                onChange={(e) => setNewSessionNote(e.target.value)}
-                placeholder="Opname rak minuman"
-              />
-            </label>
-            <label className="field-inline" htmlFor={`${formId}-ofilter`}>
-              <span>Cari Barang Opname</span>
-              <input
-                id={`${formId}-ofilter`}
-                type="text"
-                value={opnameProductFilter}
-                onChange={(e) => setOpnameProductFilter(e.target.value)}
-                placeholder="Filter SKU atau nama"
-              />
-            </label>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => {
-                const needle = opnameProductFilter.trim().toLowerCase();
-                const matching = products
-                  .filter(
-                    (p) =>
-                      !needle ||
-                      p.sku.toLowerCase().includes(needle) ||
-                      p.name.toLowerCase().includes(needle),
-                  )
-                  .slice(0, MAX_OPNAME_SESSION_PRODUCTS)
-                  .map((p) => p.id);
-                setSelectedOpnameProductIds(matching);
-              }}
-            >
-              Pilih Terlihat (Maks {MAX_OPNAME_SESSION_PRODUCTS})
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => setSelectedOpnameProductIds([])}
-            >
-              Kosongkan Pilihan
-            </Button>
-            <Button type="submit" disabled={opnameBusy}>
-              {opnameBusy ? "Memproses..." : "Buat Sesi Opname"}
-            </Button>
-          </div>
-          <p className="muted">
-            Dipilih untuk opname: <strong>{selectedOpnameProductIds.length}</strong> / maks{" "}
-            {MAX_OPNAME_SESSION_PRODUCTS} barang
-          </p>
-          {products.length > 0 && (
-            <div
-              role="group"
-              aria-label="Pilih barang untuk sesi opname"
-              style={{
-                maxHeight: "160px",
-                overflowY: "auto",
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
-                gap: "6px",
-                padding: "8px",
-                border: "1px solid var(--border, #d0d7de)",
-                borderRadius: "6px",
-              }}
-            >
-              {products
-                .filter((p) => {
-                  const needle = opnameProductFilter.trim().toLowerCase();
-                  return (
-                    !needle ||
-                    p.sku.toLowerCase().includes(needle) ||
-                    p.name.toLowerCase().includes(needle)
-                  );
-                })
-                .slice(0, 100)
-                .map((p) => {
-                  const checked = selectedOpnameProductIds.includes(p.id);
-                  return (
-                    <label key={p.id} className="checkbox-inline">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setSelectedOpnameProductIds((prev) =>
-                              prev.includes(p.id) ? prev : [...prev, p.id],
-                            );
-                          } else {
-                            setSelectedOpnameProductIds((prev) =>
-                              prev.filter((id) => id !== p.id),
-                            );
-                          }
-                        }}
-                      />
-                      <span>
-                        {p.sku} — {p.name}
-                      </span>
-                    </label>
-                  );
-                })}
-            </div>
-          )}
-        </form>
+        {(() => {
+          const needle = opnameProductFilter.trim().toLowerCase();
+          const visibleOpnameProducts = products
+            .filter(
+              (p) =>
+                !needle ||
+                p.sku.toLowerCase().includes(needle) ||
+                p.name.toLowerCase().includes(needle),
+            )
+            .slice(0, MAX_OPNAME_SESSION_PRODUCTS);
+          return (
+            <form className="stack" onSubmit={(e) => void handleOpenOpname(e)}>
+              <div className="report-toolbar">
+                <label className="field-inline" htmlFor={`${formId}-onote`}>
+                  <span>Catatan Sesi Baru</span>
+                  <input
+                    id={`${formId}-onote`}
+                    type="text"
+                    value={newSessionNote}
+                    onChange={(e) => setNewSessionNote(e.target.value)}
+                    placeholder="Opname rak minuman"
+                  />
+                </label>
+                <label className="field-inline" htmlFor={`${formId}-ofilter`}>
+                  <span>Cari Barang Opname</span>
+                  <input
+                    id={`${formId}-ofilter`}
+                    type="text"
+                    value={opnameProductFilter}
+                    onChange={(e) => setOpnameProductFilter(e.target.value)}
+                    placeholder="Filter SKU atau nama"
+                  />
+                </label>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setSelectedOpnameProductIds(visibleOpnameProducts.map((p) => p.id))}
+                >
+                  Pilih Terlihat (Maks {MAX_OPNAME_SESSION_PRODUCTS})
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setSelectedOpnameProductIds([])}
+                >
+                  Kosongkan Pilihan
+                </Button>
+                <Button type="submit" disabled={opnameBusy}>
+                  {opnameBusy ? "Memproses..." : "Buat Sesi Opname"}
+                </Button>
+              </div>
+              <p className="muted">
+                Dipilih untuk opname: <strong>{selectedOpnameProductIds.length}</strong> / maks{" "}
+                {MAX_OPNAME_SESSION_PRODUCTS} barang
+              </p>
+              {products.length > 0 && (
+                <div
+                  role="group"
+                  aria-label="Pilih barang untuk sesi opname"
+                  style={{
+                    maxHeight: "160px",
+                    overflowY: "auto",
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
+                    gap: "6px",
+                    padding: "8px",
+                    border: "1px solid var(--border, #d0d7de)",
+                    borderRadius: "6px",
+                  }}
+                >
+                  {visibleOpnameProducts.map((p) => {
+                    const checked = selectedOpnameProductIds.includes(p.id);
+                    return (
+                      <label key={p.id} className="checkbox-inline">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedOpnameProductIds((prev) =>
+                                prev.includes(p.id) ? prev : [...prev, p.id],
+                              );
+                            } else {
+                              setSelectedOpnameProductIds((prev) =>
+                                prev.filter((id) => id !== p.id),
+                              );
+                            }
+                          }}
+                        />
+                        <span>
+                          {p.sku} — {p.name}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </form>
+          );
+        })()}
 
         <form className="report-toolbar" onSubmit={(e) => void handleLoadOpnameSession(e)}>
           <label className="field-inline" htmlFor={`${formId}-oid`}>

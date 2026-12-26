@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "../api/errors";
 import type {
+  ConfigureDiscountRuleInput,
   DiscountEvaluationResult,
   DiscountRuleDto,
   DiscountRuleKind,
@@ -34,6 +35,7 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const [editingRuleId, setEditingRuleId] = useState<number | null>(null);
+  const [editingOriginalRule, setEditingOriginalRule] = useState<DiscountRuleDto | null>(null);
   const [editingAllowedRoles, setEditingAllowedRoles] = useState<Array<"ADMIN" | "CASHIER"> | null>(
     null,
   );
@@ -98,6 +100,7 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
   function fillFormForEdit(rule: DiscountRuleDto): void {
     formDraftRevRef.current += 1;
     setEditingRuleId(rule.id);
+    setEditingOriginalRule(rule);
     setEditingAllowedRoles([...rule.allowedRoles]);
     setCode(rule.code);
     setName(rule.name);
@@ -115,6 +118,7 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
   function resetForm(): void {
     formDraftRevRef.current += 1;
     setEditingRuleId(null);
+    setEditingOriginalRule(null);
     setEditingAllowedRoles(null);
     setCode("");
     setName("");
@@ -173,21 +177,61 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
       } else {
         resolvedRoles = allowCashier ? ["ADMIN", "CASHIER"] : ["ADMIN"];
       }
-      const payload = {
-        code: trimmedCode,
-        name: trimmedName,
-        kind,
-        value: numericVal,
-        maxDiscountRp: maxDisc,
-        minSubtotalRp: minSub,
-        stackable,
-        allowedRoles: resolvedRoles,
-        active: activeFlag,
-      };
-      const saved =
-        editingRuleId !== null && dataSource.updateDiscountRule
-          ? await dataSource.updateDiscountRule(editingRuleId, payload)
-          : await dataSource.configureDiscountRule!(payload);
+      let saved: DiscountRuleDto;
+      if (editingRuleId !== null && dataSource.updateDiscountRule) {
+        const patch: Partial<ConfigureDiscountRuleInput> & { expectedVersion?: string } = {};
+        if (!editingOriginalRule || trimmedCode !== editingOriginalRule.code) {
+          patch.code = trimmedCode;
+        }
+        if (!editingOriginalRule || trimmedName !== editingOriginalRule.name) {
+          patch.name = trimmedName;
+        }
+        if (!editingOriginalRule || kind !== editingOriginalRule.kind) {
+          patch.kind = kind;
+        }
+        if (!editingOriginalRule || numericVal !== editingOriginalRule.value) {
+          patch.value = numericVal;
+        }
+        if (!editingOriginalRule || maxDisc !== editingOriginalRule.maxDiscountRp) {
+          patch.maxDiscountRp = maxDisc;
+        }
+        if (!editingOriginalRule || minSub !== editingOriginalRule.minSubtotalRp) {
+          patch.minSubtotalRp = minSub;
+        }
+        if (!editingOriginalRule || stackable !== editingOriginalRule.stackable) {
+          patch.stackable = stackable;
+        }
+        if (
+          !editingOriginalRule ||
+          JSON.stringify(resolvedRoles) !== JSON.stringify(editingOriginalRule.allowedRoles)
+        ) {
+          patch.allowedRoles = resolvedRoles;
+        }
+        if (!editingOriginalRule || activeFlag !== editingOriginalRule.active) {
+          patch.active = activeFlag;
+        }
+        if (Object.keys(patch).length === 0) {
+          setSavingRule(false);
+          setErrorMsg("Belum ada perubahan aturan diskon untuk disimpan.");
+          return;
+        }
+        if (editingOriginalRule?.version) {
+          patch.expectedVersion = editingOriginalRule.version;
+        }
+        saved = await dataSource.updateDiscountRule(editingRuleId, patch);
+      } else {
+        saved = await dataSource.configureDiscountRule!({
+          code: trimmedCode,
+          name: trimmedName,
+          kind,
+          value: numericVal,
+          maxDiscountRp: maxDisc,
+          minSubtotalRp: minSub,
+          stackable,
+          allowedRoles: resolvedRoles,
+          active: activeFlag,
+        });
+      }
       if (formDraftRevRef.current === submitRev) {
         resetForm();
       }
@@ -199,6 +243,9 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
         return;
       }
       setErrorMsg(getErrorText(failure, "Aturan diskon gagal disimpan."));
+      if (failure instanceof ApiError && failure.status === 409) {
+        await loadRules();
+      }
     } finally {
       setSavingRule(false);
     }
@@ -213,6 +260,7 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
     try {
       const updated = await dataSource.updateDiscountRule(target.id, {
         active: !target.active,
+        ...(target.version ? { expectedVersion: target.version } : {}),
       });
       setConfirmToggle(null);
       setSuccessMsg(
@@ -226,6 +274,9 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
       }
       setConfirmToggle(null);
       setErrorMsg(getErrorText(failure, "Status aturan diskon gagal diubah."));
+      if (failure instanceof ApiError && failure.status === 409) {
+        await loadRules();
+      }
     } finally {
       setToggling(false);
     }

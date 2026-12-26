@@ -1767,7 +1767,7 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     },
     async updateDiscountRule(
       ruleId: number,
-      input: ConfigureDiscountRuleInput | { active: boolean },
+      input: Partial<ConfigureDiscountRuleInput> & { expectedVersion?: string },
     ): Promise<DiscountRuleDto> {
       if (!isPositiveInt(ruleId)) {
         throw new ApiError(422, "VALIDATION_ERROR", "ID aturan diskon tidak valid.");
