@@ -52,6 +52,8 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
   const [confirmToggle, setConfirmToggle] = useState<DiscountRuleDto | null>(null);
   const [toggling, setToggling] = useState(false);
   const formDraftRevRef = useRef(0);
+  const editSessionIdRef = useRef(0);
+  const activeEditRuleIdRef = useRef<number | null>(null);
   const canUpdateRule = typeof dataSource.updateDiscountRule === "function";
 
   const [evalSubtotal, setEvalSubtotal] = useState("50000");
@@ -106,6 +108,8 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
 
   function fillFormForEdit(rule: DiscountRuleDto): void {
     formDraftRevRef.current += 1;
+    editSessionIdRef.current += 1;
+    activeEditRuleIdRef.current = rule.id;
     setEditingRuleId(rule.id);
     setEditingOriginalRule(rule);
     setEditingAllowedRoles([...rule.allowedRoles]);
@@ -124,6 +128,8 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
 
   function resetForm(): void {
     formDraftRevRef.current += 1;
+    editSessionIdRef.current += 1;
+    activeEditRuleIdRef.current = null;
     setEditingRuleId(null);
     setEditingOriginalRule(null);
     setEditingAllowedRoles(null);
@@ -166,6 +172,7 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
     }
 
     const submitRev = formDraftRevRef.current;
+    const submitEditSessionId = editSessionIdRef.current;
     setSavingRule(true);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -241,7 +248,10 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
       }
       if (formDraftRevRef.current === submitRev) {
         resetForm();
-      } else if (editingRuleId === saved.id) {
+      } else if (
+        editSessionIdRef.current === submitEditSessionId &&
+        activeEditRuleIdRef.current === saved.id
+      ) {
         setEditingOriginalRule(saved);
       }
       setSuccessMsg(`Aturan diskon "${saved.name}" (${saved.code}) berhasil disimpan.`);
@@ -300,7 +310,7 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
     const subtotalRp = Number(evalSubtotal);
     const ruleCodes = evalCodes
       .split(",")
-      .map((s) => s.trim().toUpperCase())
+      .map((s) => s.trim())
       .filter(Boolean);
     if (!Number.isInteger(subtotalRp) || subtotalRp < 0) {
       setEvalError("Subtotal belanja wajib bilangan bulat >= 0.");

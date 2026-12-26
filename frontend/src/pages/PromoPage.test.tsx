@@ -282,6 +282,58 @@ describe("PromoPage", () => {
     expect(await screen.findByText("Aturan diskon sudah diubah admin lain.")).toBeTruthy();
   });
 
+  it("evaluasi kode promo mempertahankan huruf asli dan hasil simpan edit lama tidak menimpa sesi edit baru", async () => {
+    const user = userEvent.setup();
+    let resolveFirstUpdate!: (val: DiscountRuleDto) => void;
+    const updateDiscountRule = vi
+      .fn()
+      .mockReturnValueOnce(new Promise((r) => { resolveFirstUpdate = r; }))
+      .mockResolvedValue({ ...SAMPLE_RULE, id: 2, code: "RuleDua", name: "Rule Dua Baru", version: "v2-2" });
+    const ruleTwo: DiscountRuleDto = {
+      ...SAMPLE_RULE,
+      id: 2,
+      code: "RuleDua",
+      name: "Rule Dua",
+      version: "v2",
+    };
+    const ds = makeDataSource({
+      listDiscountRules: vi.fn().mockResolvedValue([SAMPLE_RULE, ruleTwo]),
+      updateDiscountRule,
+    });
+    render(<PromoPage dataSource={ds} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
+    expect(await screen.findByText("Potongan 5 Ribu")).toBeTruthy();
+
+    await user.type(screen.getByLabelText("Kode Aturan (pisah koma)"), "HematCampur");
+    await user.click(screen.getByRole("button", { name: "Hitung Simulasi Diskon" }));
+    await waitFor(() => {
+      expect(ds.evaluateCheckoutDiscounts).toHaveBeenCalledWith({
+        subtotalRp: 50000,
+        ruleCodes: ["HematCampur"],
+      });
+    });
+
+    const editButtons = screen.getAllByRole("button", { name: "Ubah" });
+    await user.click(editButtons[0]!);
+    await user.clear(screen.getByLabelText("Nama Aturan"));
+    await user.type(screen.getByLabelText("Nama Aturan"), "Edit Satu");
+    await user.click(screen.getByRole("button", { name: "Simpan Perubahan Aturan" }));
+
+    await user.click(editButtons[1]!);
+    await user.clear(screen.getByLabelText("Nama Aturan"));
+    await user.type(screen.getByLabelText("Nama Aturan"), "Edit Dua");
+
+    resolveFirstUpdate({ ...SAMPLE_RULE, id: 1, name: "Edit Satu", version: "v1-new" });
+    expect(await screen.findByText(/Edit Satu/i)).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Simpan Perubahan Aturan" }));
+    await waitFor(() => {
+      expect(updateDiscountRule).toHaveBeenLastCalledWith(2, {
+        name: "Edit Dua",
+        expectedVersion: "v2",
+      });
+    });
+  });
+
   it("CASHIER hanya melihat uji simulasi diskon tanpa memanggil listDiscountRules", async () => {
     const ds = makeDataSource();
     render(<PromoPage dataSource={ds} currentUser={CASHIER_USER} onSessionExpired={vi.fn()} />);
