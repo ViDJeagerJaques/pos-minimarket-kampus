@@ -95,10 +95,10 @@ function makeDataSource(overrides: Partial<PosDataSource> = {}): PosDataSource {
       candidateStatus: "CANDIDATE_PENDING_BIZ",
       pendingBiz: ["BIZ-12", "BIZ-15"],
       periodKey: null,
-      totalCreditAddedRp: 25000,
+      totalCreditAddedRp: 40000,
       totalCashRepaidRp: 0,
       totalNonCashRepaidRp: 0,
-      totalOutstandingRp: 25000,
+      totalOutstandingRp: 40000,
       rows: [
         {
           memberId: 10,
@@ -111,6 +111,18 @@ function makeDataSource(overrides: Partial<PosDataSource> = {}): PosDataSource {
           cashRepaidRp: 0,
           nonCashRepaidRp: 0,
           outstandingRp: 25000,
+        },
+        {
+          memberId: 10,
+          memberCode: "M-001",
+          fullName: "Budi Santoso",
+          memberGroup: "KARYAWAN",
+          creditEligible: false,
+          creditLimitRp: null,
+          creditAddedRp: 15000,
+          cashRepaidRp: 0,
+          nonCashRepaidRp: 0,
+          outstandingRp: 15000,
         },
       ],
     }),
@@ -125,13 +137,27 @@ describe("MembersPage", () => {
     expect(isPageAllowed("STOCK_CREW", "members")).toBe(false);
   });
 
-  it("menampilkan daftar member dan sisa tagihan untuk ADMIN, serta bisa menambah member", async () => {
+  it("pencarian kosong tidak memanggil lookupMembers dan meminta isi pencarian", async () => {
     const user = userEvent.setup();
     const ds = makeDataSource();
     render(<MembersPage dataSource={ds} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
 
+    expect(ds.lookupMembers).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Cari Member" }));
+    expect(await screen.findByText(/Masukkan nama atau kode member untuk mencari/i)).toBeTruthy();
+    expect(ds.lookupMembers).not.toHaveBeenCalled();
+  });
+
+  it("menjumlahkan sisa tagihan lintas periode dan bisa menambah member", async () => {
+    const user = userEvent.setup();
+    const ds = makeDataSource();
+    render(<MembersPage dataSource={ds} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
+
+    await user.type(screen.getByLabelText("Cari nama atau kode"), "Budi");
+    await user.click(screen.getByRole("button", { name: "Cari Member" }));
+
     expect(await screen.findByText("Budi Santoso")).toBeTruthy();
-    expect(screen.getByText(/Rp\s?25\.000/)).toBeTruthy();
+    expect(screen.getByText(/Rp\s?40\.000/)).toBeTruthy();
 
     await user.type(screen.getByLabelText("Kode Member"), "M-002");
     await user.type(screen.getByLabelText("Nama Lengkap"), "Siti Aminah");
@@ -145,9 +171,85 @@ describe("MembersPage", () => {
     expect(await screen.findByText(/berhasil ditambahkan/i)).toBeTruthy();
   });
 
+  it("mengabaikan respons pencarian dan tagihan yang basi (out-of-order)", async () => {
+    const user = userEvent.setup();
+    let resolveFirstLookup!: (rows: MemberPublicSummary[]) => void;
+    let resolveSecondLookup!: (rows: MemberPublicSummary[]) => void;
+    const lookupMembers = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<MemberPublicSummary[]>((r) => { resolveFirstLookup = r; }))
+      .mockImplementationOnce(() => new Promise<MemberPublicSummary[]>((r) => { resolveSecondLookup = r; }));
+
+    let resolveFirstBilling!: (rows: unknown[]) => void;
+    let resolveSecondBilling!: (rows: unknown[]) => void;
+    const getMemberBillingSummary = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise((r) => { resolveFirstBilling = r; }))
+      .mockImplementationOnce(() => new Promise((r) => { resolveSecondBilling = r; }));
+
+    const memberA = { ...SAMPLE_MEMBER, id: 10, memberCode: "M-A", fullName: "Member Pertama" };
+    const memberB = { ...SAMPLE_MEMBER, id: 20, memberCode: "M-B", fullName: "Member Kedua" };
+    const ds = makeDataSource({ lookupMembers, getMemberBillingSummary });
+    render(<MembersPage dataSource={ds} currentUser={CASHIER_USER} onSessionExpired={vi.fn()} />);
+
+    await user.type(screen.getByLabelText("Cari nama atau kode"), "Pertama");
+    await user.click(screen.getByRole("button", { name: "Cari Member" }));
+    await user.clear(screen.getByLabelText("Cari nama atau kode"));
+    await user.type(screen.getByLabelText("Cari nama atau kode"), "Kedua");
+    await user.click(screen.getByRole("button", { name: "Cari Member" }));
+
+    resolveSecondLookup([memberA, memberB]);
+    expect(await screen.findByText("Member Kedua")).toBeTruthy();
+    resolveFirstLookup([{ ...SAMPLE_MEMBER, id: 99, fullName: "Member Basi" }]);
+    await waitFor(() => {
+      expect(screen.queryByText("Member Basi")).toBeNull();
+    });
+
+    const billingBtns = screen.getAllByRole("button", { name: "Lihat Tagihan" });
+    await user.click(billingBtns[0]!);
+    await user.click(billingBtns[1]!);
+
+    resolveSecondBilling([
+      {
+        memberId: 20,
+        memberCode: "M-B",
+        fullName: "Member Kedua",
+        memberGroup: "KARYAWAN",
+        periodKey: "2026-12",
+        creditTotalRp: 12000,
+        repaymentTotalRp: 0,
+        salaryDeductionTotalRp: 0,
+        cashRepaidRp: 0,
+        outstandingRp: 12000,
+      },
+    ]);
+    expect((await screen.findAllByText(/Rp\s?12\.000/)).length).toBeGreaterThan(0);
+    resolveFirstBilling([
+      {
+        memberId: 10,
+        memberCode: "M-A",
+        fullName: "Member Pertama",
+        memberGroup: "KARYAWAN",
+        periodKey: "2026-11",
+        creditTotalRp: 99000,
+        repaymentTotalRp: 0,
+        salaryDeductionTotalRp: 0,
+        cashRepaidRp: 0,
+        outstandingRp: 99000,
+      },
+    ]);
+    await waitFor(() => {
+      expect(screen.queryByText(/Rp\s?99\.000/)).toBeNull();
+    });
+  });
+
   it("menyembunyikan form tambah dan tombol nonaktifkan untuk CASHIER", async () => {
+    const user = userEvent.setup();
     const ds = makeDataSource();
     render(<MembersPage dataSource={ds} currentUser={CASHIER_USER} onSessionExpired={vi.fn()} />);
+
+    await user.type(screen.getByLabelText("Cari nama atau kode"), "Budi");
+    await user.click(screen.getByRole("button", { name: "Cari Member" }));
 
     expect(await screen.findByText("Budi Santoso")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Simpan Member" })).toBeNull();
@@ -155,11 +257,14 @@ describe("MembersPage", () => {
   });
 
   it("menampilkan pesan error API saat backend menolak akses", async () => {
+    const user = userEvent.setup();
     const ds = makeDataSource({
       lookupMembers: vi.fn().mockRejectedValue(new ApiError(403, "FORBIDDEN", "Fitur member belum diaktifkan.")),
     });
     render(<MembersPage dataSource={ds} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
 
+    await user.type(screen.getByLabelText("Cari nama atau kode"), "Budi");
+    await user.click(screen.getByRole("button", { name: "Cari Member" }));
     expect(await screen.findByText("Fitur member belum diaktifkan.")).toBeTruthy();
   });
 });

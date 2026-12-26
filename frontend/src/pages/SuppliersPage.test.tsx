@@ -49,6 +49,24 @@ function makeDataSource(overrides: Partial<PosDataSource> = {}): PosDataSource {
     listSuppliers: vi.fn().mockResolvedValue([{ id: 1, name: "PT Sumber Makmur" }]),
     createSupplier: vi.fn().mockResolvedValue({ id: 2, name: "CV Berkah Jaya" }),
     updateSupplier: vi.fn().mockResolvedValue({ id: 1, name: "PT Sumber Baru" }),
+    getSupplierPurchasesDataset: vi.fn().mockResolvedValue({
+      candidateStatus: "CANDIDATE_PENDING_BIZ",
+      pendingBiz: ["BIZ-08"],
+      startMs: 0,
+      endMs: 1000,
+      suppliers: [
+        {
+          supplierId: 1,
+          supplierName: "PT Sumber Makmur",
+          receiptCount: 2,
+          totalUnits: 10,
+          pricedItemCount: 8,
+          unpricedItemCount: 2,
+          totalKnownPurchaseRp: 50000,
+          coveragePct: 80,
+        },
+      ],
+    }),
     listSupplierQuotationHistory: vi.fn().mockResolvedValue([]),
     listPurchasePriceHistory: vi.fn().mockResolvedValue([]),
     receiveGoods: vi.fn(),
@@ -81,6 +99,18 @@ describe("SuppliersPage", () => {
       expect(ds.createSupplier).toHaveBeenCalledWith("CV Berkah Jaya");
     });
     expect(await screen.findByText(/berhasil ditambahkan/i)).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Ubah" }));
+    await user.clear(screen.getByLabelText("Ubah Supplier #1"));
+    await user.type(screen.getByLabelText("Ubah Supplier #1"), "PT Sumber Baru");
+    await user.click(screen.getByRole("button", { name: "Simpan Perubahan" }));
+    await waitFor(() => {
+      expect(ds.updateSupplier).toHaveBeenCalledWith(1, "PT Sumber Baru");
+    });
+
+    await user.click(screen.getByRole("button", { name: "Muat Pembelian Supplier" }));
+    expect(await screen.findByText("Total Diketahui")).toBeTruthy();
+    expect(screen.getByText(/80% \(2 tanpa harga\)/)).toBeTruthy();
   });
 
   it("menampilkan pesan error API saat daftar supplier gagal dimuat", async () => {

@@ -76,9 +76,10 @@ export function PrinterPage({ dataSource, currentUser, onSessionExpired }: Print
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
+      const trimmedDevice = deviceName.trim();
       const updated = await dataSource.setPrinterConfig({
         channel: channel.trim(),
-        deviceName: deviceName.trim(),
+        deviceName: trimmedDevice.length > 0 ? trimmedDevice : null,
         paperWidthMm: width,
       });
       setConfig(updated);
@@ -130,8 +131,8 @@ export function PrinterPage({ dataSource, currentUser, onSessionExpired }: Print
           {!isAdmin && <span className="chip chip--warning">Hanya lihat &amp; uji</span>}
         </h1>
         <p className="muted">
-          Atur saluran printer dan jalankan cetak uji tanpa membuat transaksi. Saluran virtual bukan
-          pengganti uji perangkat printer fisik.
+          Saluran cetak yang didukung backend saat ini adalah Virtual (simulasi DEMO) dan Windows
+          Spooler (menunggu uji perangkat VAL-04). Saluran virtual bukan bukti cetak fisik.
         </p>
 
         {errorMsg && <StatusMessage tone="danger" text={errorMsg} />}
@@ -150,8 +151,9 @@ export function PrinterPage({ dataSource, currentUser, onSessionExpired }: Print
                 onChange={(e) => setChannel(e.target.value)}
               >
                 <option value="VIRTUAL">Virtual (Simulasi DEMO)</option>
-                <option value="USB_RAW">USB / ESC-POS (Butuh Validasi Fisik)</option>
-                <option value="WINDOWS_SPOOLER">Windows Spooler (Butuh Validasi Fisik)</option>
+                <option value="WINDOWS_SPOOLER_PENDING_VAL04">
+                  Windows Spooler (Menunggu Validasi VAL-04)
+                </option>
               </select>
             </label>
             <label htmlFor={`${formId}-dev`}>

@@ -92,8 +92,17 @@ describe("PrinterPage", () => {
     render(<PrinterPage dataSource={ds} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
 
     expect(await screen.findByDisplayValue("Virtual Demo")).toBeTruthy();
+    expect(screen.queryByText(/USB \/ ESC-POS/i)).toBeNull();
+    expect(screen.getByRole("option", { name: /Windows Spooler \(Menunggu Validasi VAL-04\)/i })).toBeTruthy();
 
     await user.clear(screen.getByLabelText("Nama Perangkat"));
+    await user.click(screen.getByRole("button", { name: "Simpan Pengaturan Printer" }));
+    await waitFor(() => {
+      expect(ds.setPrinterConfig).toHaveBeenCalledWith(
+        expect.objectContaining({ deviceName: null }),
+      );
+    });
+
     await user.type(screen.getByLabelText("Nama Perangkat"), "EPSON TM-T82");
     await user.click(screen.getByRole("button", { name: "Simpan Pengaturan Printer" }));
 

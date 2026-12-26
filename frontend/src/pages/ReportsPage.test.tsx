@@ -279,7 +279,7 @@ describe("V2-WP-041: Laporan Desktop Admin, NEG-01 paginasi >100, NEG-02 non-ADM
     const tab = screen.getByRole("tab", { name: /Laporan Desktop/ });
     expect(tab).toBeTruthy();
     await user.click(tab);
-    expect(await screen.findByText(/Laporan Desktop saat ini nonaktif/i)).toBeTruthy();
+    expect(await screen.findByText(/Flag kandidat hanya membuka uji sandbox/i)).toBeTruthy();
   });
 
   it("NEG-01 & OBS-15: paginasi >100 transaksi bebas duplikat & pencarian member dalam halaman", async () => {

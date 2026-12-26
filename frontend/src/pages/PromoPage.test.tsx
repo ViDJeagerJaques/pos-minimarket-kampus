@@ -80,6 +80,11 @@ function makeDataSource(overrides: Partial<PosDataSource> = {}): PosDataSource {
       code: "HEMAT10",
       name: "Diskon 10 Persen",
     }),
+    updateDiscountRule: vi.fn().mockResolvedValue({
+      ...SAMPLE_RULE,
+      name: "Potongan 5 Ribu Baru",
+      active: false,
+    }),
     evaluateCheckoutDiscounts: vi.fn().mockResolvedValue({
       subtotalRp: 50000,
       totalDiscountRp: 5000,
@@ -127,6 +132,26 @@ describe("PromoPage", () => {
     await user.click(screen.getByRole("button", { name: "Hitung Simulasi Diskon" }));
     expect(await screen.findByTestId("discount-eval-result")).toBeTruthy();
     expect(screen.getByText(/Rp\s?45\.000/)).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Ubah" }));
+    await user.clear(screen.getByLabelText("Nama Aturan"));
+    await user.type(screen.getByLabelText("Nama Aturan"), "Potongan 5 Ribu Baru");
+    await user.click(screen.getByRole("button", { name: "Simpan Perubahan Aturan" }));
+    await waitFor(() => {
+      expect(ds.updateDiscountRule).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({ code: "HEMAT5K", name: "Potongan 5 Ribu Baru" }),
+      );
+    });
+
+    await user.click(screen.getByRole("button", { name: "Nonaktifkan" }));
+    await user.click(screen.getByRole("button", { name: "Ya, Nonaktifkan" }));
+    await waitFor(() => {
+      expect(ds.updateDiscountRule).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({ code: "HEMAT5K", active: false }),
+      );
+    });
   });
 
   it("CASHIER hanya melihat uji simulasi diskon tanpa memanggil listDiscountRules", async () => {

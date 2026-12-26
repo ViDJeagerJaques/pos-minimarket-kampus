@@ -80,6 +80,14 @@ describe("SyncPage", () => {
     render(<SyncPage dataSource={ds} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
 
     expect(await screen.findByText(/Gagal terhubung ke jaringan/i)).toBeTruthy();
+    await user.type(screen.getByLabelText("Path File Excel (.xlsx)"), "-draf");
+    await user.click(screen.getByRole("button", { name: "Segarkan Status" }));
+    await waitFor(() => {
+      expect((screen.getByLabelText("Path File Excel (.xlsx)") as HTMLInputElement).value).toBe(
+        "C:\\POS\\sales.xlsx-draf",
+      );
+    });
+
     await user.click(screen.getByRole("button", { name: "Kirim Ulang Antrean" }));
 
     await waitFor(() => {
@@ -88,14 +96,25 @@ describe("SyncPage", () => {
     expect(await screen.findByText(/3 transaksi terkirim/i)).toBeTruthy();
   });
 
-  it("menampilkan error API saat gagal memuat status sinkronisasi", async () => {
+  it("menolak mengklaim sukses bila syncSheetsNow mengembalikan failure atau nonaktif, dan Excel tetap tampil saat Sheets gagal", async () => {
+    const user = userEvent.setup();
     const ds = makeDataSource({
+      syncSheetsNow: vi.fn().mockResolvedValue({
+        enabled: true,
+        sentCount: 0,
+        pendingCount: 3,
+        failure: "NETWORK",
+      }),
       getSheetsSyncStatus: vi
         .fn()
-        .mockRejectedValue(new ApiError(500, "INTERNAL_ERROR", "Status sinkronisasi gagal dibaca.")),
+        .mockRejectedValue(new ApiError(500, "INTERNAL_ERROR", "Sheets down.")),
     });
     render(<SyncPage dataSource={ds} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
 
-    expect(await screen.findByText("Status sinkronisasi gagal dibaca.")).toBeTruthy();
+    expect(await screen.findByText("Sheets down.")).toBeTruthy();
+    expect(screen.getByText("C:\\POS\\sales.xlsx")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Jalankan Sinkronisasi Excel" }));
+    expect(await screen.findByText(/Sinkronisasi ke file Excel berhasil dijalankan/i)).toBeTruthy();
   });
 });

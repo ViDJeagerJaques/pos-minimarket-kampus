@@ -2018,7 +2018,7 @@ export function ReportsPage({
           </div>
           <StatusMessage
             tone="warning"
-            text="Laporan Desktop saat ini nonaktif (fail-closed) sampai flag kandidat diaktifkan dan kebijakan bisnis BIZ-04 sampai BIZ-17 disahkan tertulis."
+            text="Laporan Desktop saat ini nonaktif (fail-closed). Flag kandidat hanya membuka uji sandbox; untuk pemakaian toko tetap wajib persetujuan tertulis kebijakan bisnis BIZ-04 sampai BIZ-17."
           />
         </div>
       )}

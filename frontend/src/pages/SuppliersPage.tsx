@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { listAllCatalogProducts } from "../api/catalogLoader";
 import { ApiError } from "../api/errors";
 import type {
   CatalogProduct,
@@ -49,7 +50,7 @@ export function SuppliersPage({ dataSource, currentUser, onSessionExpired }: Sup
     try {
       const [supRows, prodRows] = await Promise.all([
         dataSource.listSuppliers(),
-        dataSource.listCatalogProducts(),
+        listAllCatalogProducts(dataSource),
       ]);
       setSuppliers(supRows);
       setProducts(prodRows);
@@ -267,7 +268,8 @@ export function SuppliersPage({ dataSource, currentUser, onSessionExpired }: Sup
                   <th>Supplier</th>
                   <th>Jumlah Penerimaan</th>
                   <th>Total Qty</th>
-                  <th>Total Pembelian</th>
+                  <th>Total Diketahui</th>
+                  <th>Cakupan Harga</th>
                 </tr>
               </thead>
               <tbody>
@@ -277,6 +279,9 @@ export function SuppliersPage({ dataSource, currentUser, onSessionExpired }: Sup
                     <td>{row.receiptCount}</td>
                     <td>{row.totalUnits}</td>
                     <td><MoneyText amountRp={row.totalKnownPurchaseRp} /></td>
+                    <td>
+                      {row.coveragePct}% ({row.unpricedItemCount} tanpa harga)
+                    </td>
                   </tr>
                 ))}
               </tbody>

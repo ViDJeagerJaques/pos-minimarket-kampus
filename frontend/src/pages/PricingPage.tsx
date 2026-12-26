@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { listAllCatalogProducts } from "../api/catalogLoader";
 import { ApiError } from "../api/errors";
 import type {
   CatalogProduct,
@@ -35,7 +36,7 @@ export function PricingPage({ dataSource, currentUser, onSessionExpired }: Prici
     setErrorMsg(null);
     setHistoryError(null);
     try {
-      const prodRows = await dataSource.listCatalogProducts();
+      const prodRows = await listAllCatalogProducts(dataSource);
       setProducts(prodRows);
     } catch (failure: unknown) {
       if (failure instanceof ApiError && failure.isSessionExpired) {

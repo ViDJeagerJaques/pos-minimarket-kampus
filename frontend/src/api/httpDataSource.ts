@@ -1484,7 +1484,7 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     return (await request("GET", "/print/config", undefined, activeToken)) as PrinterConfigDto;
   }
 
-  async function setPrinterConfig(input: { channel: string; deviceName: string; paperWidthMm: number }) {
+  async function setPrinterConfig(input: { channel: string; deviceName: string | null; paperWidthMm: number }) {
     const activeToken = requireToken();
     return (await request("POST", "/print/config", input, activeToken)) as PrinterConfigDto;
   }
@@ -1760,6 +1760,19 @@ export function createHttpDataSource(options: HttpDataSourceOptions = {}): PosDa
     },
     async configureDiscountRule(input: ConfigureDiscountRuleInput): Promise<DiscountRuleDto> {
       const data = await request("POST", "/pricing/discount-rules", input, requireToken());
+      if (!isRecord(data) || !isPositiveInt(data.id)) {
+        throw invalidResponse("Respons aturan diskon tidak valid.");
+      }
+      return data as unknown as DiscountRuleDto;
+    },
+    async updateDiscountRule(
+      ruleId: number,
+      input: ConfigureDiscountRuleInput,
+    ): Promise<DiscountRuleDto> {
+      if (!isPositiveInt(ruleId)) {
+        throw new ApiError(422, "VALIDATION_ERROR", "ID aturan diskon tidak valid.");
+      }
+      const data = await request("PATCH", `/pricing/discount-rules/${ruleId}`, input, requireToken());
       if (!isRecord(data) || !isPositiveInt(data.id)) {
         throw invalidResponse("Respons aturan diskon tidak valid.");
       }

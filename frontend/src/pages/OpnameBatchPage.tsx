@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { listAllCatalogProducts } from "../api/catalogLoader";
 import { ApiError } from "../api/errors";
 import type {
   BatchRecordDto,
@@ -16,6 +17,14 @@ interface OpnameBatchPageProps {
   dataSource: PosDataSource;
   currentUser: SessionUser;
   onSessionExpired: () => void;
+}
+
+function localTodayDate(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
 }
 
 function getErrorText(error: unknown, fallback: string): string {
@@ -50,19 +59,22 @@ export function OpnameBatchPage({
   const [opnameError, setOpnameError] = useState<string | null>(null);
 
   const [countProductId, setCountProductId] = useState("");
-  const [countedQty, setCountedQty] = useState("0");
+  const [countedQty, setCountedQty] = useState("");
   const [countReason, setCountReason] = useState("");
   const [confirmCancel, setConfirmCancel] = useState(false);
+
+  const pendingBatchOpRef = useRef<{ fingerprint: string; key: string } | null>(null);
+  const pendingSessionOpRef = useRef<{ fingerprint: string; key: string } | null>(null);
+  const pendingApplyOpRef = useRef<{ sessionId: number; key: string } | null>(null);
 
   const loadBatchesAndExpiring = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const prodRows = await dataSource.listCatalogProducts();
+      const prodRows = await listAllCatalogProducts(dataSource);
       setProducts(prodRows);
       if (prodRows.length > 0) {
         setBatchProductId((prev) => prev || String(prodRows[0]!.id));
-        setCountProductId((prev) => prev || String(prodRows[0]!.id));
       }
     } catch (failure: unknown) {
       if (failure instanceof ApiError && failure.isSessionExpired) {
@@ -89,7 +101,7 @@ export function OpnameBatchPage({
     if (dataSource.listExpiringBatches) {
       try {
         const expRows = await dataSource.listExpiringBatches({
-          asOfDate: new Date().toISOString().slice(0, 10),
+          asOfDate: localTodayDate(),
           withinDays: 30,
           includeExpired: true,
         });
@@ -111,6 +123,14 @@ export function OpnameBatchPage({
     void loadBatchesAndExpiring();
   }, [loadBatchesAndExpiring]);
 
+  useEffect(() => {
+    if (!opnameSession || opnameSession.items.length === 0) {
+      setCountProductId("");
+      return;
+    }
+    setCountProductId(String(opnameSession.items[0]!.productId));
+  }, [opnameSession?.id]);
+
   async function handleRecordBatch(event: FormEvent): Promise<void> {
     event.preventDefault();
     if (!dataSource.recordBatch) {
@@ -127,18 +147,28 @@ export function OpnameBatchPage({
       setErrorMsg("Jumlah batch wajib bilangan bulat positif.");
       return;
     }
+    const trimmedLot = lotCode.trim() || null;
+    const trimmedExpiry = expiryDate.trim() || null;
+    const fingerprint = `${productId}|${trimmedLot ?? ""}|${trimmedExpiry ?? ""}|${quantity}`;
+    if (!pendingBatchOpRef.current || pendingBatchOpRef.current.fingerprint !== fingerprint) {
+      pendingBatchOpRef.current = {
+        fingerprint,
+        key: `batch-${productId}-${Date.now()}`,
+      };
+    }
     setSavingBatch(true);
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
       const saved = await dataSource.recordBatch({
-        batchKey: `batch-${productId}-${Date.now()}`,
+        batchKey: pendingBatchOpRef.current.key,
         productId,
-        hasBatch: Boolean(lotCode.trim() || expiryDate.trim()),
-        lotCode: lotCode.trim() || null,
-        expiryDate: expiryDate.trim() || null,
+        hasBatch: Boolean(trimmedLot || trimmedExpiry),
+        lotCode: trimmedLot,
+        expiryDate: trimmedExpiry,
         quantity,
       });
+      pendingBatchOpRef.current = null;
       setLotCode("");
       setExpiryDate("");
       setBatchQty("1");
@@ -161,15 +191,25 @@ export function OpnameBatchPage({
       setOpnameError("Layanan opname belum tersedia pada sumber data ini.");
       return;
     }
+    const trimmedNote = newSessionNote.trim() || null;
+    const productIds = products.map((p) => p.id);
+    const fingerprint = `${trimmedNote ?? ""}|${productIds.join(",")}`;
+    if (!pendingSessionOpRef.current || pendingSessionOpRef.current.fingerprint !== fingerprint) {
+      pendingSessionOpRef.current = {
+        fingerprint,
+        key: `opname-${Date.now()}`,
+      };
+    }
     setOpnameBusy(true);
     setOpnameError(null);
     setSuccessMsg(null);
     try {
       const session = await dataSource.openOpnameSession({
-        sessionKey: `opname-${Date.now()}`,
-        productIds: products.map((p) => p.id),
-        note: newSessionNote.trim() || null,
+        sessionKey: pendingSessionOpRef.current.key,
+        productIds,
+        note: trimmedNote,
       });
+      pendingSessionOpRef.current = null;
       setOpnameSession(session);
       setLookupSessionId(String(session.id));
       setNewSessionNote("");
@@ -213,7 +253,12 @@ export function OpnameBatchPage({
     event.preventDefault();
     if (!opnameSession || !dataSource.recordOpnameCount) return;
     const productId = Number(countProductId);
-    const countedOnHand = Number(countedQty);
+    const trimmedCount = countedQty.trim();
+    if (trimmedCount === "") {
+      setOpnameError("Jumlah hitungan fisik wajib diisi.");
+      return;
+    }
+    const countedOnHand = Number(trimmedCount);
     if (!Number.isInteger(productId) || productId <= 0) {
       setOpnameError("Pilih barang yang dihitung.");
       return;
@@ -263,10 +308,17 @@ export function OpnameBatchPage({
         setOpnameSession(updated);
         setSuccessMsg("Sesi opname disetujui.");
       } else if (action === "apply" && dataSource.applyOpnameSession) {
+        if (!pendingApplyOpRef.current || pendingApplyOpRef.current.sessionId !== opnameSession.id) {
+          pendingApplyOpRef.current = {
+            sessionId: opnameSession.id,
+            key: `apply-${opnameSession.id}-${Date.now()}`,
+          };
+        }
         const res = await dataSource.applyOpnameSession({
           sessionId: opnameSession.id,
-          applyKey: `apply-${opnameSession.id}-${Date.now()}`,
+          applyKey: pendingApplyOpRef.current.key,
         });
+        pendingApplyOpRef.current = null;
         setOpnameSession(res.session);
         setSuccessMsg(`Selisih opname diterapkan (${res.appliedMovements.length} barang).`);
       } else if (action === "cancel" && dataSource.cancelOpnameSession) {
@@ -492,9 +544,9 @@ export function OpnameBatchPage({
                   value={countProductId}
                   onChange={(e) => setCountProductId(e.target.value)}
                 >
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.sku} — {p.name}
+                  {opnameSession.items.map((item) => (
+                    <option key={item.productId} value={item.productId}>
+                      {item.sku} — {item.name}
                     </option>
                   ))}
                 </select>
@@ -504,6 +556,7 @@ export function OpnameBatchPage({
                 <input
                   id={`${formId}-cqty`}
                   type="number"
+                  required
                   value={countedQty}
                   onChange={(e) => setCountedQty(e.target.value)}
                 />

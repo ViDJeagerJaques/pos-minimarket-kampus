@@ -63,6 +63,7 @@ export function SyncPage({
     lastSync: number | null;
   } | null>(null);
   const [excelFile, setExcelFile] = useState("");
+  const [excelDirty, setExcelDirty] = useState(false);
   const [excelBusy, setExcelBusy] = useState(false);
 
   const loadAll = useCallback(async () => {
@@ -75,21 +76,32 @@ export function SyncPage({
       if (dataSource.getSheetsConfig) {
         setSheetsConfigured(await dataSource.getSheetsConfig());
       }
+    } catch (failure: unknown) {
+      if (failure instanceof ApiError && failure.isSessionExpired) {
+        onSessionExpired();
+        return;
+      }
+      setErrorMsg(getErrorText(failure, "Status sinkronisasi Google Sheets gagal dimuat."));
+    }
+
+    try {
       if (dataSource.getExcelSync) {
         const ex = await dataSource.getExcelSync();
         setExcelStatus(ex);
-        if (ex.file) setExcelFile(ex.file);
+        if (!excelDirty) {
+          setExcelFile(ex.file ?? "");
+        }
       }
     } catch (failure: unknown) {
       if (failure instanceof ApiError && failure.isSessionExpired) {
         onSessionExpired();
         return;
       }
-      setErrorMsg(getErrorText(failure, "Status sinkronisasi gagal dimuat."));
+      setErrorMsg((prev) => prev ?? getErrorText(failure, "Status sinkronisasi Excel gagal dimuat."));
     } finally {
       setLoading(false);
     }
-  }, [dataSource, onSessionExpired]);
+  }, [dataSource, excelDirty, onSessionExpired]);
 
   useEffect(() => {
     void loadAll();
@@ -105,9 +117,17 @@ export function SyncPage({
     setSuccessMsg(null);
     try {
       const res = await dataSource.syncSheetsNow();
-      setSuccessMsg(
-        `Pengiriman selesai: ${res.sentCount} transaksi terkirim, ${res.pendingCount} antrean tertunda.`,
-      );
+      if (!res.enabled) {
+        setErrorMsg("Sinkronisasi Google Sheets belum diaktifkan.");
+      } else if (res.failure) {
+        setErrorMsg(
+          `Pengiriman Sheets gagal: ${FAILURE_LABEL[res.failure] ?? res.failure} (${res.pendingCount} tertunda).`,
+        );
+      } else {
+        setSuccessMsg(
+          `Pengiriman selesai: ${res.sentCount} transaksi terkirim, ${res.pendingCount} antrean tertunda.`,
+        );
+      }
       await loadAll();
     } catch (failure: unknown) {
       if (failure instanceof ApiError && failure.isSessionExpired) {
@@ -197,6 +217,8 @@ export function SyncPage({
     try {
       const updated = await dataSource.configureExcelSync(excelFile.trim());
       setExcelStatus(updated);
+      setExcelDirty(false);
+      setExcelFile(updated.file ?? "");
       setSuccessMsg("Konfigurasi file Excel berhasil disimpan.");
     } catch (failure: unknown) {
       if (failure instanceof ApiError && failure.isSessionExpired) {
@@ -217,6 +239,9 @@ export function SyncPage({
     try {
       const res = await dataSource.runExcelSync();
       setExcelStatus(res);
+      if (!excelDirty) {
+        setExcelFile(res.file ?? "");
+      }
       setSuccessMsg("Sinkronisasi ke file Excel berhasil dijalankan.");
     } catch (failure: unknown) {
       if (failure instanceof ApiError && failure.isSessionExpired) {
@@ -351,7 +376,10 @@ export function SyncPage({
               id={`${formId}-exfile`}
               type="text"
               value={excelFile}
-              onChange={(e) => setExcelFile(e.target.value)}
+              onChange={(e) => {
+                setExcelFile(e.target.value);
+                setExcelDirty(true);
+              }}
               placeholder="C:\POS\laporan.xlsx"
             />
           </label>

@@ -2384,23 +2384,17 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
     return rows.map(mapProposalRow);
   }
 
-  function configureDiscountRule(
-    actorInput: Actor,
-    input: {
-      code?: unknown;
-      name?: unknown;
-      kind?: unknown;
-      value?: unknown;
-      maxDiscountRp?: unknown;
-      minSubtotalRp?: unknown;
-      stackable?: unknown;
-      allowedRoles?: unknown;
-      active?: unknown;
-    },
-  ): DiscountRuleDto {
-    const actor = requireVerifiedActor(actorInput);
-    requireAdmin(actor);
-    ensurePricingCandidateTables();
+  function parseDiscountRuleFields(input: {
+    code?: unknown;
+    name?: unknown;
+    kind?: unknown;
+    value?: unknown;
+    maxDiscountRp?: unknown;
+    minSubtotalRp?: unknown;
+    stackable?: unknown;
+    allowedRoles?: unknown;
+    active?: unknown;
+  }) {
     const code = normalizeIdentityCode(input?.code);
     const name = normalizeText(input?.name, "name", MAX_NAME_LENGTH);
     if (input?.kind !== "NOMINAL" && input?.kind !== "PERCENT_BPS") {
@@ -2434,6 +2428,37 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
       if (!allowedRoles.includes(r)) allowedRoles.push(r);
     }
     const active = input?.active === true ? 1 : 0;
+    return { code, name, kind, value, maxDiscountRp, minSubtotalRp, stackable, allowedRoles, active };
+  }
+
+  function configureDiscountRule(
+    actorInput: Actor,
+    input: {
+      code?: unknown;
+      name?: unknown;
+      kind?: unknown;
+      value?: unknown;
+      maxDiscountRp?: unknown;
+      minSubtotalRp?: unknown;
+      stackable?: unknown;
+      allowedRoles?: unknown;
+      active?: unknown;
+    },
+  ): DiscountRuleDto {
+    const actor = requireVerifiedActor(actorInput);
+    requireAdmin(actor);
+    ensurePricingCandidateTables();
+    const {
+      code,
+      name,
+      kind,
+      value,
+      maxDiscountRp,
+      minSubtotalRp,
+      stackable,
+      allowedRoles,
+      active,
+    } = parseDiscountRuleFields(input);
     const nowMs = now();
 
     return withTransaction(() => {
@@ -2488,6 +2513,96 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
         active: active === 1,
         createdBy: actor.userId,
         createdAtMs: nowMs,
+      };
+    });
+  }
+
+  function updateDiscountRule(
+    actorInput: Actor,
+    ruleIdInput: number,
+    input: {
+      code?: unknown;
+      name?: unknown;
+      kind?: unknown;
+      value?: unknown;
+      maxDiscountRp?: unknown;
+      minSubtotalRp?: unknown;
+      stackable?: unknown;
+      allowedRoles?: unknown;
+      active?: unknown;
+    },
+  ): DiscountRuleDto {
+    const actor = requireVerifiedActor(actorInput);
+    requireAdmin(actor);
+    ensurePricingCandidateTables();
+    const id = assertId(ruleIdInput, "discountRuleId");
+    const parsed = parseDiscountRuleFields(input);
+    const nowMs = now();
+
+    return withTransaction(() => {
+      assertActiveActor(actor);
+      const existing = db
+        .prepare(
+          `SELECT id, created_by, created_at_ms
+           FROM pricing_discount_rules
+           WHERE id = ?`,
+        )
+        .get(id) as { id: number; created_by: number; created_at_ms: number } | undefined;
+      if (!existing) {
+        throw new NotFoundError(`Aturan diskon ${id} tidak ditemukan.`);
+      }
+      try {
+        db.prepare(
+          `UPDATE pricing_discount_rules
+           SET code = ?, name = ?, kind = ?, value = ?, max_discount_rp = ?, min_subtotal_rp = ?,
+               stackable = ?, allowed_roles_json = ?, active = ?
+           WHERE id = ?`,
+        ).run(
+          parsed.code,
+          parsed.name,
+          parsed.kind,
+          parsed.value,
+          parsed.maxDiscountRp,
+          parsed.minSubtotalRp,
+          parsed.stackable,
+          JSON.stringify(parsed.allowedRoles),
+          parsed.active,
+          id,
+        );
+      } catch (error) {
+        if (errorMessage(error).includes("UNIQUE constraint failed")) {
+          throw new ConflictError("DUPLICATE_SKU", `Aturan diskon ${parsed.code} sudah ada.`, "code");
+        }
+        throw error;
+      }
+      writeAudit(db, {
+        actorId: actor.userId,
+        action: "DISCOUNT_RULE_CONFIGURED",
+        entityType: "pricing_discount_rules",
+        entityId: id,
+        details: {
+          code: parsed.code,
+          kind: parsed.kind,
+          value: parsed.value,
+          stackable: parsed.stackable === 1,
+          active: parsed.active === 1,
+          updated: true,
+        },
+        nowMs,
+      });
+      return {
+        id,
+        code: parsed.code,
+        name: parsed.name,
+        kind: parsed.kind,
+        value: parsed.value,
+        maxDiscountRp: parsed.maxDiscountRp,
+        minSubtotalRp: parsed.minSubtotalRp,
+        stackable: parsed.stackable === 1,
+        allowedRoles: parsed.allowedRoles,
+        active: parsed.active === 1,
+        createdBy: Number(existing.created_by),
+        createdAtMs: Number(existing.created_at_ms),
       };
     });
   }
@@ -2982,6 +3097,7 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
     rejectPriceProposal,
     listPriceProposals,
     configureDiscountRule,
+    updateDiscountRule,
     listDiscountRules,
     evaluateCheckoutDiscounts,
   };

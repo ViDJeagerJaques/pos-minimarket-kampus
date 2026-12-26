@@ -672,7 +672,7 @@ export interface PosDataSource {
   getSaleReceipt(saleId: number): Promise<ReceiptView>;
   printSaleReceipt(saleId: number): Promise<PrintResult>;
   getPrinterConfig?: () => Promise<PrinterConfigDto>;
-  setPrinterConfig?: (input: { channel: string; deviceName: string; paperWidthMm: number }) => Promise<PrinterConfigDto>;
+  setPrinterConfig?: (input: { channel: string; deviceName: string | null; paperWidthMm: number }) => Promise<PrinterConfigDto>;
   printTestSlip?: () => Promise<PrintTestSlipResultDto>;
   /** Laporan ADMIN: omzet CASH dan QRIS dipisah (TASK-037). */
   getPaymentReport(): Promise<PaymentReport>;
@@ -733,6 +733,7 @@ export interface PosDataSource {
   rejectPriceProposal?: (proposalId: number, reviewReason: string) => Promise<PriceProposalDto>;
   listDiscountRules?: () => Promise<DiscountRuleDto[]>;
   configureDiscountRule?: (input: ConfigureDiscountRuleInput) => Promise<DiscountRuleDto>;
+  updateDiscountRule?: (ruleId: number, input: ConfigureDiscountRuleInput) => Promise<DiscountRuleDto>;
   evaluateCheckoutDiscounts?: (
     input: EvaluateCheckoutDiscountsInput,
   ) => Promise<DiscountEvaluationResult>;

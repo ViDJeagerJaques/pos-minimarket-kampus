@@ -114,7 +114,55 @@ function makeDataSource(overrides: Partial<PosDataSource> = {}): PosDataSource {
       cancelledBy: null,
       cancelledAtMs: null,
       cancelReason: null,
-      items: [],
+      items: [
+        {
+          productId: 99,
+          sku: "OLD-99",
+          name: "Produk Nonaktif Sesi",
+          snapshotOnHand: 5,
+          snapshotWatermarkId: 1,
+          countedOnHand: null,
+          varianceDelta: null,
+          reason: null,
+          countedBy: null,
+          countedAtMs: null,
+          movementId: null,
+        },
+      ],
+      duplicate: false,
+    }),
+    recordOpnameCount: vi.fn().mockResolvedValue({
+      id: 5,
+      sessionKey: "op-5",
+      sessionNo: "OPN-0005",
+      status: "DRAFT",
+      note: "Opname rak",
+      createdBy: 1,
+      createdAtMs: 1700000000000,
+      submittedBy: null,
+      submittedAtMs: null,
+      approvedBy: null,
+      approvedAtMs: null,
+      appliedBy: null,
+      appliedAtMs: null,
+      cancelledBy: null,
+      cancelledAtMs: null,
+      cancelReason: null,
+      items: [
+        {
+          productId: 99,
+          sku: "OLD-99",
+          name: "Produk Nonaktif Sesi",
+          snapshotOnHand: 5,
+          snapshotWatermarkId: 1,
+          countedOnHand: 0,
+          varianceDelta: -5,
+          reason: null,
+          countedBy: 1,
+          countedAtMs: 1700000001000,
+          movementId: null,
+        },
+      ],
       duplicate: false,
     }),
     ...overrides,
@@ -128,21 +176,104 @@ describe("OpnameBatchPage", () => {
     expect(isPageAllowed("STOCK_CREW", "opname-batch")).toBe(false);
   });
 
-  it("menampilkan peringatan kedaluwarsa, daftar batch, dan bisa membuat sesi opname", async () => {
+  it("memuat semua halaman katalog (>100), memakai item sesi (termasuk nonaktif), menolak hitungan kosong tapi terima 0, dan reuse kunci saat retry", async () => {
     const user = userEvent.setup();
-    const ds = makeDataSource();
+    const page1 = Array.from({ length: 100 }, (_, i) => ({
+      id: i + 1,
+      categoryId: 1,
+      categoryName: "Minuman",
+      sku: `SKU-${i + 1}`,
+      name: `Barang ${i + 1}`,
+      priceRp: 1000,
+      active: true,
+      barcodes: [],
+      supplierIds: [],
+      stockOnHand: 10,
+    }));
+    const page2 = [
+      {
+        id: 101,
+        categoryId: 1,
+        categoryName: "Minuman",
+        sku: "SKU-101",
+        name: "Barang 101",
+        priceRp: 1000,
+        active: true,
+        barcodes: [],
+        supplierIds: [],
+        stockOnHand: 10,
+      },
+    ];
+    const listCatalogProducts = vi
+      .fn()
+      .mockResolvedValueOnce(page1)
+      .mockResolvedValueOnce(page2);
+    const openOpnameSession = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError(503, "INTERNAL_ERROR", "Timeout sementara."))
+      .mockResolvedValueOnce({
+        id: 5,
+        sessionKey: "op-5",
+        sessionNo: "OPN-0005",
+        status: "DRAFT",
+        note: "Opname rak",
+        createdBy: 1,
+        createdAtMs: 1700000000000,
+        submittedBy: null,
+        submittedAtMs: null,
+        approvedBy: null,
+        approvedAtMs: null,
+        appliedBy: null,
+        appliedAtMs: null,
+        cancelledBy: null,
+        cancelledAtMs: null,
+        cancelReason: null,
+        items: [
+          {
+            productId: 99,
+            sku: "OLD-99",
+            name: "Produk Nonaktif Sesi",
+            snapshotOnHand: 5,
+            snapshotWatermarkId: 1,
+            countedOnHand: null,
+            varianceDelta: null,
+            reason: null,
+            countedBy: null,
+            countedAtMs: null,
+            movementId: null,
+          },
+        ],
+        duplicate: false,
+      });
+
+    const ds = makeDataSource({ listCatalogProducts, openOpnameSession });
     render(<OpnameBatchPage dataSource={ds} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
 
     expect(await screen.findByText("EXPIRING_SOON")).toBeTruthy();
-    expect(screen.getAllByText("LOT-A1").length).toBeGreaterThan(0);
+    expect(listCatalogProducts).toHaveBeenCalledTimes(2);
 
     await user.type(screen.getByLabelText("Catatan Sesi Baru"), "Opname rak");
     await user.click(screen.getByRole("button", { name: "Buat Sesi Opname" }));
+    expect(await screen.findByText("Timeout sementara.")).toBeTruthy();
 
-    await waitFor(() => {
-      expect(ds.openOpnameSession).toHaveBeenCalled();
-    });
+    await user.click(screen.getByRole("button", { name: "Buat Sesi Opname" }));
     expect(await screen.findByText("OPN-0005")).toBeTruthy();
+    expect(openOpnameSession.mock.calls[0]![0].sessionKey).toBe(
+      openOpnameSession.mock.calls[1]![0].sessionKey,
+    );
+
+    expect(screen.getAllByText(/Produk Nonaktif Sesi/).length).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole("button", { name: "Simpan Hitungan" }));
+    expect(ds.recordOpnameCount).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText("Hitungan Fisik"), "0");
+    await user.click(screen.getByRole("button", { name: "Simpan Hitungan" }));
+    await waitFor(() => {
+      expect(ds.recordOpnameCount).toHaveBeenCalledWith(
+        expect.objectContaining({ productId: 99, countedOnHand: 0 }),
+      );
+    });
   });
 
   it("menampilkan pesan error API saat backend menolak batch/opname", async () => {

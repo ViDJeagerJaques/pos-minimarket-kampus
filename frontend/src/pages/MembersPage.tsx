@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useId, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "../api/errors";
 import type {
   MemberBillingSummaryRow,
   MemberGroupCode,
   MemberPublicSummary,
   PosDataSource,
-  ReceivableSummaryRow,
   SessionUser,
 } from "../api/types";
 import { Button } from "../components/Button";
@@ -45,11 +44,14 @@ export function MembersPage({ dataSource, currentUser, onSessionExpired }: Membe
   const [query, setQuery] = useState("");
   const [includeInactive, setIncludeInactive] = useState(false);
   const [members, setMembers] = useState<MemberPublicSummary[]>([]);
-  const [receivablesMap, setReceivablesMap] = useState<Record<number, ReceivableSummaryRow>>({});
+  const [receivablesMap, setReceivablesMap] = useState<Record<number, number>>({});
   const [receivableGateNote, setReceivableGateNote] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const searchSeqRef = useRef(0);
+  const billingSeqRef = useRef(0);
 
   const [memberCode, setMemberCode] = useState("");
   const [fullName, setFullName] = useState("");
@@ -69,21 +71,35 @@ export function MembersPage({ dataSource, currentUser, onSessionExpired }: Membe
 
   const loadMembers = useCallback(
     async (searchText: string, showInactive: boolean) => {
+      const trimmed = searchText.trim();
+      if (!trimmed) {
+        searchSeqRef.current += 1;
+        setMembers([]);
+        setReceivablesMap({});
+        setHasSearched(false);
+        setLoading(false);
+        setErrorMsg("Masukkan nama atau kode member untuk mencari.");
+        return;
+      }
       if (!dataSource.lookupMembers) {
         setErrorMsg("Layanan pencarian member belum tersedia pada sumber data ini.");
         setLoading(false);
         return;
       }
+      const seq = ++searchSeqRef.current;
+      setHasSearched(true);
       setLoading(true);
       setErrorMsg(null);
       try {
         const rows = await dataSource.lookupMembers({
-          q: searchText.trim() || undefined,
+          q: trimmed,
           includeInactive: isAdmin ? showInactive : false,
           limit: 100,
         });
+        if (seq !== searchSeqRef.current) return;
         setMembers(rows);
       } catch (failure: unknown) {
+        if (seq !== searchSeqRef.current) return;
         if (failure instanceof ApiError && failure.isSessionExpired) {
           onSessionExpired();
           return;
@@ -91,19 +107,23 @@ export function MembersPage({ dataSource, currentUser, onSessionExpired }: Membe
         setMembers([]);
         setErrorMsg(getErrorText(failure, "Data member gagal dimuat."));
       } finally {
-        setLoading(false);
+        if (seq === searchSeqRef.current) {
+          setLoading(false);
+        }
       }
 
       if (isAdmin && dataSource.getReceivablesDataset) {
         try {
           const ds = await dataSource.getReceivablesDataset();
-          const map: Record<number, ReceivableSummaryRow> = {};
+          if (seq !== searchSeqRef.current) return;
+          const map: Record<number, number> = {};
           for (const row of ds.rows) {
-            map[row.memberId] = row;
+            map[row.memberId] = (map[row.memberId] ?? 0) + row.outstandingRp;
           }
           setReceivablesMap(map);
           setReceivableGateNote(null);
         } catch (failure: unknown) {
+          if (seq !== searchSeqRef.current) return;
           if (failure instanceof ApiError && failure.isSessionExpired) {
             onSessionExpired();
             return;
@@ -116,10 +136,6 @@ export function MembersPage({ dataSource, currentUser, onSessionExpired }: Membe
     },
     [dataSource, isAdmin, onSessionExpired],
   );
-
-  useEffect(() => {
-    void loadMembers("", false);
-  }, [loadMembers]);
 
   async function handleSearch(event: FormEvent): Promise<void> {
     event.preventDefault();
@@ -202,6 +218,7 @@ export function MembersPage({ dataSource, currentUser, onSessionExpired }: Membe
   }
 
   async function handleInspectBilling(member: MemberPublicSummary): Promise<void> {
+    const seq = ++billingSeqRef.current;
     setSelectedMember(member);
     setBillingInfo(null);
     setBillingError(null);
@@ -212,15 +229,19 @@ export function MembersPage({ dataSource, currentUser, onSessionExpired }: Membe
     setBillingLoading(true);
     try {
       const rows = await dataSource.getMemberBillingSummary({ memberId: member.id });
+      if (seq !== billingSeqRef.current) return;
       setBillingInfo(rows);
     } catch (failure: unknown) {
+      if (seq !== billingSeqRef.current) return;
       if (failure instanceof ApiError && failure.isSessionExpired) {
         onSessionExpired();
         return;
       }
       setBillingError(getErrorText(failure, "Tagihan member gagal dimuat."));
     } finally {
-      setBillingLoading(false);
+      if (seq === billingSeqRef.current) {
+        setBillingLoading(false);
+      }
     }
   }
 
@@ -260,19 +281,24 @@ export function MembersPage({ dataSource, currentUser, onSessionExpired }: Membe
                 onChange={(e) => {
                   const checked = e.target.checked;
                   setIncludeInactive(checked);
-                  void loadMembers(query, checked);
+                  if (query.trim().length > 0) {
+                    void loadMembers(query, checked);
+                  }
                 }}
               />
               <span>Tampilkan nonaktif</span>
             </label>
           )}
-          <Button type="submit" disabled={loading}>
-            {loading ? "Memuat..." : "Cari Member"}
+          <Button type="submit">
+            Cari Member
           </Button>
         </form>
 
         {loading && <p className="muted">Memuat daftar member...</p>}
-        {!loading && members.length === 0 && (
+        {!loading && !hasSearched && (
+          <p className="muted">Masukkan nama atau kode member lalu klik Cari Member.</p>
+        )}
+        {!loading && hasSearched && members.length === 0 && (
           <p className="muted">Belum ada data member yang cocok dengan pencarian ini.</p>
         )}
 
@@ -293,7 +319,7 @@ export function MembersPage({ dataSource, currentUser, onSessionExpired }: Membe
               </thead>
               <tbody>
                 {members.map((m) => {
-                  const rec = receivablesMap[m.id];
+                  const outstanding = receivablesMap[m.id];
                   return (
                     <tr key={m.id}>
                       <td>{m.memberCode}</td>
@@ -305,7 +331,7 @@ export function MembersPage({ dataSource, currentUser, onSessionExpired }: Membe
                         </span>
                       </td>
                       <td>{m.creditEligible ? "Ya" : "Tidak"}</td>
-                      <td>{rec ? <MoneyText amountRp={rec.outstandingRp} /> : "—"}</td>
+                      <td>{outstanding !== undefined ? <MoneyText amountRp={outstanding} /> : "—"}</td>
                       <td>{formatDateId(m.updatedAtMs)}</td>
                       <td>
                         <div className="action-row">

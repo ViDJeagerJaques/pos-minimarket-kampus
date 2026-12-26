@@ -33,6 +33,7 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  const [editingRuleId, setEditingRuleId] = useState<number | null>(null);
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [kind, setKind] = useState<DiscountRuleKind>("NOMINAL");
@@ -90,6 +91,7 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
   }, [loadRules]);
 
   function fillFormForEdit(rule: DiscountRuleDto): void {
+    setEditingRuleId(rule.id);
     setCode(rule.code);
     setName(rule.name);
     setKind(rule.kind);
@@ -103,9 +105,24 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
     setErrorMsg(null);
   }
 
+  function resetForm(): void {
+    setEditingRuleId(null);
+    setCode("");
+    setName("");
+    setKind("NOMINAL");
+    setValueInput("1000");
+    setMaxDiscountInput("");
+    setMinSubtotalInput("");
+    setStackable(false);
+    setAllowCashier(true);
+    setActiveFlag(true);
+  }
+
   async function handleSaveRule(event: FormEvent): Promise<void> {
     event.preventDefault();
-    if (!isAdmin || !dataSource.configureDiscountRule) return;
+    if (!isAdmin) return;
+    if (editingRuleId !== null && !dataSource.updateDiscountRule) return;
+    if (editingRuleId === null && !dataSource.configureDiscountRule) return;
     const trimmedCode = code.trim().toUpperCase();
     const trimmedName = name.trim();
     const numericVal = Number(valueInput);
@@ -132,7 +149,7 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      const saved = await dataSource.configureDiscountRule({
+      const payload = {
         code: trimmedCode,
         name: trimmedName,
         kind,
@@ -140,9 +157,14 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
         maxDiscountRp: maxDisc,
         minSubtotalRp: minSub,
         stackable,
-        allowedRoles: allowCashier ? ["ADMIN", "CASHIER"] : ["ADMIN"],
+        allowedRoles: allowCashier ? (["ADMIN", "CASHIER"] as Array<"ADMIN" | "CASHIER">) : (["ADMIN"] as Array<"ADMIN" | "CASHIER">),
         active: activeFlag,
-      });
+      };
+      const saved =
+        editingRuleId !== null && dataSource.updateDiscountRule
+          ? await dataSource.updateDiscountRule(editingRuleId, payload)
+          : await dataSource.configureDiscountRule!(payload);
+      resetForm();
       setSuccessMsg(`Aturan diskon "${saved.name}" (${saved.code}) berhasil disimpan.`);
       await loadRules();
     } catch (failure: unknown) {
@@ -157,13 +179,13 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
   }
 
   async function handleConfirmToggle(): Promise<void> {
-    if (!confirmToggle || !isAdmin || !dataSource.configureDiscountRule) return;
+    if (!confirmToggle || !isAdmin || !dataSource.updateDiscountRule) return;
     const target = confirmToggle;
     setToggling(true);
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      const updated = await dataSource.configureDiscountRule({
+      const updated = await dataSource.updateDiscountRule(target.id, {
         code: target.code,
         name: target.name,
         kind: target.kind,
@@ -426,10 +448,19 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
               />
               <span>Aktif</span>
             </label>
-            <div>
+            <div className="action-row">
               <Button type="submit" disabled={savingRule}>
-                {savingRule ? "Menyimpan..." : "Simpan Aturan Diskon"}
+                {savingRule
+                  ? "Menyimpan..."
+                  : editingRuleId !== null
+                    ? "Simpan Perubahan Aturan"
+                    : "Simpan Aturan Diskon"}
               </Button>
+              {editingRuleId !== null && (
+                <Button type="button" variant="secondary" onClick={resetForm}>
+                  Batal Ubah
+                </Button>
+              )}
             </div>
           </form>
         </section>

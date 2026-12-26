@@ -474,6 +474,18 @@ function createCatalogRoutes(catalog: CatalogService): Route[] {
       }),
     },
     {
+      method: "PATCH",
+      pattern: /^\/suppliers\/(?<id>\d+)$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => ({
+        data: catalog.renameSupplier(
+          actorOf(ctx),
+          Number(ctx.params.id),
+          asObject(ctx.body) as unknown as CreateSupplierInput,
+        ),
+      }),
+    },
+    {
       method: "DELETE",
       pattern: /^\/suppliers\/(?<id>\d+)$/,
       roles: ["ADMIN"],
@@ -696,6 +708,21 @@ function createCatalogRoutes(catalog: CatalogService): Route[] {
         return {
           status: 201,
           data: catalog.configureDiscountRule(actorOf(ctx), asObject(ctx.body)),
+        };
+      },
+    },
+    {
+      method: "PATCH",
+      pattern: /^\/pricing\/discount-rules\/(?<id>\d+)$/,
+      roles: ["ADMIN"],
+      handler: (ctx) => {
+        assertPricingCandidateGate();
+        return {
+          data: catalog.updateDiscountRule(
+            actorOf(ctx),
+            Number(ctx.params.id),
+            asObject(ctx.body),
+          ),
         };
       },
     },
