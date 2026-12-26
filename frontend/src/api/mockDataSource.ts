@@ -714,8 +714,8 @@ export function createMockDataSource(options: { latencyMs?: number } = {}): PosD
       const actor = requireMockAdmin();
       const code = input.code.trim().toUpperCase();
       if (!code) throw new ApiError(400, "VALIDATION_ERROR", "Kode diskon wajib diisi.");
-      if (!Number.isInteger(input.value) || input.value <= 0) {
-        throw new ApiError(422, "VALIDATION_ERROR", "Nilai diskon wajib bilangan bulat positif.");
+      if (!Number.isInteger(input.value) || input.value < 0) {
+        throw new ApiError(422, "VALIDATION_ERROR", "Nilai diskon wajib bilangan bulat >= 0.");
       }
       if (input.kind === "PERCENT_BPS" && input.value > 10000) {
         throw new ApiError(422, "VALIDATION_ERROR", "Persentase diskon maksimal 100% (10000 bps).");
@@ -765,8 +765,8 @@ export function createMockDataSource(options: { latencyMs?: number } = {}): PosD
       if (!nextCode || !nextName) {
         throw new ApiError(422, "VALIDATION_ERROR", "Kode dan nama aturan diskon wajib diisi.");
       }
-      if (!Number.isInteger(nextValue) || nextValue <= 0) {
-        throw new ApiError(422, "VALIDATION_ERROR", "Nilai diskon wajib bilangan bulat positif.");
+      if (!Number.isInteger(nextValue) || nextValue < 0) {
+        throw new ApiError(422, "VALIDATION_ERROR", "Nilai diskon wajib bilangan bulat >= 0.");
       }
       if (nextKind === "PERCENT_BPS" && nextValue > 10000) {
         throw new ApiError(422, "VALIDATION_ERROR", "Persentase diskon maksimal 100% (10000 bps).");

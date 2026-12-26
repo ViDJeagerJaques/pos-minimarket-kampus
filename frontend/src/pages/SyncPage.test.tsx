@@ -143,4 +143,28 @@ describe("SyncPage", () => {
     await user.click(screen.getByRole("button", { name: "Jalankan Sinkronisasi Excel" }));
     expect(await screen.findByText(/Sinkronisasi ke file Excel berhasil dijalankan/i)).toBeTruthy();
   });
+
+  it("mengabaikan respons getExcelSync yang basi ketika pemilihan Excel lebih baru sudah selesai", async () => {
+    const user = userEvent.setup();
+    let resolveStaleExcel!: (val: { file: string | null; lastSync: number | null }) => void;
+    const getExcelSync = vi
+      .fn()
+      .mockReturnValueOnce(new Promise((resolve) => { resolveStaleExcel = resolve; }));
+    const chooseExcelFile = vi.fn().mockResolvedValue("C:\\POS\\baru.xlsx");
+    vi.stubGlobal("POS_SPIKE", { chooseExcelFile });
+    const ds = makeDataSource({
+      getExcelSync,
+      configureExcelSync: vi.fn().mockResolvedValue({ file: "C:\\POS\\baru.xlsx", lastSync: null }),
+    });
+    render(<SyncPage dataSource={ds} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "Pilih File Excel (.xlsx)" }));
+    expect(await screen.findByText("C:\\POS\\baru.xlsx")).toBeTruthy();
+
+    resolveStaleExcel({ file: "C:\\POS\\lama-basi.xlsx", lastSync: null });
+    await waitFor(() => {
+      expect(screen.queryByText("C:\\POS\\lama-basi.xlsx")).toBeNull();
+    });
+    expect(screen.getByText("C:\\POS\\baru.xlsx")).toBeTruthy();
+  });
 });

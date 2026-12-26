@@ -233,6 +233,53 @@ describe("PromoPage", () => {
     const stillSame = rules.find((r) => r.id === created.id);
     expect(stillSame?.value).toBe(1000);
     expect(stillSame?.version).toBe(created.version);
+
+    const zeroRule = await mockDs.configureDiscountRule!({
+      code: "nol-rp",
+      name: "Diskon Nol",
+      kind: "NOMINAL",
+      value: 0,
+      maxDiscountRp: null,
+      minSubtotalRp: null,
+      stackable: false,
+      allowedRoles: ["ADMIN"],
+      active: true,
+    });
+    expect(zeroRule.value).toBe(0);
+    const renamedZero = await mockDs.updateDiscountRule!(zeroRule.id, {
+      name: "Diskon Nol Diubah",
+      expectedVersion: zeroRule.version,
+    });
+    expect(renamedZero.name).toBe("Diskon Nol Diubah");
+    expect(renamedZero.value).toBe(0);
+  });
+
+  it("mempertahankan huruf asli kode promo dan menjaga pesan konflik 409 saat daftar disegarkan", async () => {
+    const user = userEvent.setup();
+    const ds = makeDataSource({
+      updateDiscountRule: vi
+        .fn()
+        .mockRejectedValue(new ApiError(409, "CONFLICT", "Aturan diskon sudah diubah admin lain.")),
+    });
+    render(<PromoPage dataSource={ds} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
+    expect(await screen.findByText("Potongan 5 Ribu")).toBeTruthy();
+
+    await user.type(screen.getByLabelText("Kode Aturan"), "HematCampur");
+    await user.type(screen.getByLabelText("Nama Aturan"), "Promo Campur");
+    await user.clear(screen.getByLabelText("Nilai Diskon"));
+    await user.type(screen.getByLabelText("Nilai Diskon"), "0");
+    await user.click(screen.getByRole("button", { name: "Simpan Aturan Diskon" }));
+    await waitFor(() => {
+      expect(ds.configureDiscountRule).toHaveBeenCalledWith(
+        expect.objectContaining({ code: "HematCampur", value: 0 }),
+      );
+    });
+
+    await user.click(screen.getByRole("button", { name: "Ubah" }));
+    await user.clear(screen.getByLabelText("Nama Aturan"));
+    await user.type(screen.getByLabelText("Nama Aturan"), "Bentrok");
+    await user.click(screen.getByRole("button", { name: "Simpan Perubahan Aturan" }));
+    expect(await screen.findByText("Aturan diskon sudah diubah admin lain.")).toBeTruthy();
   });
 
   it("CASHIER hanya melihat uji simulasi diskon tanpa memanggil listDiscountRules", async () => {

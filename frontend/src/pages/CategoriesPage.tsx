@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "../api/errors";
 import type { CategorySummary, PosDataSource, SessionUser } from "../api/types";
 import type { PageId } from "../app/navigation";
@@ -31,21 +31,28 @@ export function CategoriesPage({
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const loadSeqRef = useRef(0);
+  const draftRevRef = useRef(0);
 
   const loadCategories = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setErrorMsg(null);
     try {
       const rows = await dataSource.listCategories();
+      if (seq !== loadSeqRef.current) return;
       setCategories(rows);
     } catch (failure: unknown) {
+      if (seq !== loadSeqRef.current) return;
       if (failure instanceof ApiError && failure.isSessionExpired) {
         onSessionExpired();
         return;
       }
       setErrorMsg(getErrorText(failure, "Daftar kategori gagal dimuat."));
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [dataSource, onSessionExpired]);
 
@@ -60,12 +67,15 @@ export function CategoriesPage({
       setErrorMsg("Nama kategori wajib diisi.");
       return;
     }
+    const submitRev = draftRevRef.current;
     setSaving(true);
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
       const created = await dataSource.createCategory(trimmed);
-      setName("");
+      if (draftRevRef.current === submitRev) {
+        setName("");
+      }
       setSuccessMsg(`Kategori "${created.name}" berhasil ditambahkan.`);
       await loadCategories();
     } catch (failure: unknown) {
@@ -99,7 +109,10 @@ export function CategoriesPage({
             id={`${formId}-name`}
             type="text"
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              draftRevRef.current += 1;
+              setName(e.target.value);
+            }}
             placeholder="Contoh: Minuman Dingin"
             required
           />

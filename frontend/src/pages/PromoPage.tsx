@@ -66,32 +66,39 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
   const [simError, setSimError] = useState<string | null>(null);
   const [simResult, setSimResult] = useState<MarkupMarginSimulationResult | null>(null);
 
-  const loadRules = useCallback(async () => {
-    if (!isAdmin) {
-      setLoading(false);
-      return;
-    }
-    if (!dataSource.listDiscountRules) {
-      setErrorMsg("Layanan daftar aturan diskon belum tersedia pada sumber data ini.");
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      const rows = await dataSource.listDiscountRules();
-      setRules(rows);
-    } catch (failure: unknown) {
-      if (failure instanceof ApiError && failure.isSessionExpired) {
-        onSessionExpired();
+  const loadRules = useCallback(
+    async (options?: { preserveError?: boolean }) => {
+      if (!isAdmin) {
+        setLoading(false);
         return;
       }
-      setRules([]);
-      setErrorMsg(getErrorText(failure, "Aturan diskon gagal dimuat."));
-    } finally {
-      setLoading(false);
-    }
-  }, [dataSource, isAdmin, onSessionExpired]);
+      if (!dataSource.listDiscountRules) {
+        setErrorMsg("Layanan daftar aturan diskon belum tersedia pada sumber data ini.");
+        setLoading(false);
+        return;
+      }
+      setLoading(true);
+      if (!options?.preserveError) {
+        setErrorMsg(null);
+      }
+      try {
+        const rows = await dataSource.listDiscountRules();
+        setRules(rows);
+      } catch (failure: unknown) {
+        if (failure instanceof ApiError && failure.isSessionExpired) {
+          onSessionExpired();
+          return;
+        }
+        setRules([]);
+        setErrorMsg((prev) =>
+          options?.preserveError && prev ? prev : getErrorText(failure, "Aturan diskon gagal dimuat."),
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [dataSource, isAdmin, onSessionExpired],
+  );
 
   useEffect(() => {
     void loadRules();
@@ -136,15 +143,15 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
     if (!isAdmin) return;
     if (editingRuleId !== null && !dataSource.updateDiscountRule) return;
     if (editingRuleId === null && !dataSource.configureDiscountRule) return;
-    const trimmedCode = code.trim().toUpperCase();
+    const trimmedCode = code.trim();
     const trimmedName = name.trim();
     const numericVal = Number(valueInput);
     if (!trimmedCode || !trimmedName) {
       setErrorMsg("Kode dan nama aturan diskon wajib diisi.");
       return;
     }
-    if (!Number.isInteger(numericVal) || numericVal <= 0) {
-      setErrorMsg("Nilai diskon wajib bilangan bulat positif.");
+    if (!Number.isInteger(numericVal) || numericVal < 0) {
+      setErrorMsg("Nilai diskon wajib bilangan bulat >= 0.");
       return;
     }
     const maxDisc = maxDiscountInput.trim() === "" ? null : Number(maxDiscountInput);
@@ -234,9 +241,11 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
       }
       if (formDraftRevRef.current === submitRev) {
         resetForm();
+      } else if (editingRuleId === saved.id) {
+        setEditingOriginalRule(saved);
       }
       setSuccessMsg(`Aturan diskon "${saved.name}" (${saved.code}) berhasil disimpan.`);
-      await loadRules();
+      await loadRules({ preserveError: true });
     } catch (failure: unknown) {
       if (failure instanceof ApiError && failure.isSessionExpired) {
         onSessionExpired();
@@ -244,7 +253,7 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
       }
       setErrorMsg(getErrorText(failure, "Aturan diskon gagal disimpan."));
       if (failure instanceof ApiError && failure.status === 409) {
-        await loadRules();
+        await loadRules({ preserveError: true });
       }
     } finally {
       setSavingRule(false);
@@ -266,7 +275,7 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
       setSuccessMsg(
         `Aturan "${updated.code}" sekarang ${updated.active ? "Aktif" : "Nonaktif"}.`,
       );
-      await loadRules();
+      await loadRules({ preserveError: true });
     } catch (failure: unknown) {
       if (failure instanceof ApiError && failure.isSessionExpired) {
         onSessionExpired();
@@ -275,7 +284,7 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
       setConfirmToggle(null);
       setErrorMsg(getErrorText(failure, "Status aturan diskon gagal diubah."));
       if (failure instanceof ApiError && failure.status === 409) {
-        await loadRules();
+        await loadRules({ preserveError: true });
       }
     } finally {
       setToggling(false);
@@ -469,7 +478,10 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
               <select
                 id={`${formId}-kind`}
                 value={kind}
-                onChange={(e) => setKind(e.target.value as DiscountRuleKind)}
+                onChange={(e) => {
+                  formDraftRevRef.current += 1;
+                  setKind(e.target.value as DiscountRuleKind);
+                }}
               >
                 <option value="NOMINAL">Nominal (Rp)</option>
                 <option value="PERCENT_BPS">Persentase (basis poin, 100 = 1%)</option>
@@ -481,7 +493,10 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
                 id={`${formId}-val`}
                 type="number"
                 value={valueInput}
-                onChange={(e) => setValueInput(e.target.value)}
+                onChange={(e) => {
+                  formDraftRevRef.current += 1;
+                  setValueInput(e.target.value);
+                }}
                 required
               />
             </label>
@@ -491,7 +506,10 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
                 id={`${formId}-min`}
                 type="number"
                 value={minSubtotalInput}
-                onChange={(e) => setMinSubtotalInput(e.target.value)}
+                onChange={(e) => {
+                  formDraftRevRef.current += 1;
+                  setMinSubtotalInput(e.target.value);
+                }}
               />
             </label>
             <label htmlFor={`${formId}-max`}>
@@ -500,7 +518,10 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
                 id={`${formId}-max`}
                 type="number"
                 value={maxDiscountInput}
-                onChange={(e) => setMaxDiscountInput(e.target.value)}
+                onChange={(e) => {
+                  formDraftRevRef.current += 1;
+                  setMaxDiscountInput(e.target.value);
+                }}
               />
             </label>
             <label className="checkbox-inline" htmlFor={`${formId}-stack`}>
@@ -508,7 +529,10 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
                 id={`${formId}-stack`}
                 type="checkbox"
                 checked={stackable}
-                onChange={(e) => setStackable(e.target.checked)}
+                onChange={(e) => {
+                  formDraftRevRef.current += 1;
+                  setStackable(e.target.checked);
+                }}
               />
               <span>Bisa digabung aturan lain</span>
             </label>
@@ -517,7 +541,10 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
                 id={`${formId}-cashier`}
                 type="checkbox"
                 checked={allowCashier}
-                onChange={(e) => setAllowCashier(e.target.checked)}
+                onChange={(e) => {
+                  formDraftRevRef.current += 1;
+                  setAllowCashier(e.target.checked);
+                }}
               />
               <span>Izinkan dipakai Kasir</span>
             </label>
@@ -526,7 +553,10 @@ export function PromoPage({ dataSource, currentUser, onSessionExpired }: PromoPa
                 id={`${formId}-active`}
                 type="checkbox"
                 checked={activeFlag}
-                onChange={(e) => setActiveFlag(e.target.checked)}
+                onChange={(e) => {
+                  formDraftRevRef.current += 1;
+                  setActiveFlag(e.target.checked);
+                }}
               />
               <span>Aktif</span>
             </label>

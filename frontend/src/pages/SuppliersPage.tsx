@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { listAllCatalogProducts } from "../api/catalogLoader";
 import { ApiError } from "../api/errors";
 import type {
@@ -25,6 +25,25 @@ function getErrorText(error: unknown, fallback: string): string {
   return fallback;
 }
 
+function localTodayDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function parseLocalDateRange(startStr: string, endStr: string): { startMs: number; endMs: number } | null {
+  const mStart = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startStr);
+  const mEnd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(endStr);
+  if (!mStart || !mEnd) return null;
+  const startMs = new Date(Number(mStart[1]), Number(mStart[2]) - 1, Number(mStart[3])).getTime();
+  const endBaseMs = new Date(Number(mEnd[1]), Number(mEnd[2]) - 1, Number(mEnd[3])).getTime();
+  if (!Number.isFinite(startMs) || !Number.isFinite(endBaseMs) || startMs > endBaseMs) return null;
+  const endMs = new Date(Number(mEnd[1]), Number(mEnd[2]) - 1, Number(mEnd[3]) + 1).getTime();
+  return { startMs, endMs };
+}
+
 export function SuppliersPage({ dataSource, currentUser, onSessionExpired }: SuppliersPageProps) {
   const formId = useId();
   const [suppliers, setSuppliers] = useState<SupplierSummary[]>([]);
@@ -36,8 +55,9 @@ export function SuppliersPage({ dataSource, currentUser, onSessionExpired }: Sup
   const [editingId, setEditingId] = useState<number | null>(null);
   const [supplierName, setSupplierName] = useState("");
   const [saving, setSaving] = useState(false);
+  const supplierDraftRevRef = useRef(0);
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localTodayDate();
   const [purchaseStart, setPurchaseStart] = useState(today);
   const [purchaseEnd, setPurchaseEnd] = useState(today);
   const [purchases, setPurchases] = useState<SupplierPurchasesDataset | null>(null);
@@ -76,6 +96,7 @@ export function SuppliersPage({ dataSource, currentUser, onSessionExpired }: Sup
       setErrorMsg("Nama supplier wajib diisi.");
       return;
     }
+    const submitRev = supplierDraftRevRef.current;
     setSaving(true);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -91,8 +112,10 @@ export function SuppliersPage({ dataSource, currentUser, onSessionExpired }: Sup
         const created = await dataSource.createSupplier(trimmed);
         setSuccessMsg(`Supplier "${created.name}" berhasil ditambahkan.`);
       }
-      setEditingId(null);
-      setSupplierName("");
+      if (supplierDraftRevRef.current === submitRev) {
+        setEditingId(null);
+        setSupplierName("");
+      }
       await loadAll();
     } catch (failure: unknown) {
       if (failure instanceof ApiError && failure.isSessionExpired) {
@@ -111,9 +134,8 @@ export function SuppliersPage({ dataSource, currentUser, onSessionExpired }: Sup
       setPurchasesError("Laporan pembelian supplier belum tersedia pada sumber data ini.");
       return;
     }
-    const startMs = Date.parse(`${purchaseStart}T00:00:00`);
-    const endBase = Date.parse(`${purchaseEnd}T00:00:00`);
-    if (!Number.isFinite(startMs) || !Number.isFinite(endBase) || startMs > endBase) {
+    const range = parseLocalDateRange(purchaseStart, purchaseEnd);
+    if (!range) {
       setPurchasesError("Rentang tanggal tidak valid (tanggal awal wajib <= tanggal akhir).");
       return;
     }
@@ -121,8 +143,8 @@ export function SuppliersPage({ dataSource, currentUser, onSessionExpired }: Sup
     setPurchasesError(null);
     try {
       const ds = await dataSource.getSupplierPurchasesDataset({
-        startMs,
-        endMs: endBase + 86_400_000,
+        startMs: range.startMs,
+        endMs: range.endMs,
       });
       setPurchases(ds);
     } catch (failure: unknown) {
@@ -158,7 +180,10 @@ export function SuppliersPage({ dataSource, currentUser, onSessionExpired }: Sup
               id={`${formId}-name`}
               type="text"
               value={supplierName}
-              onChange={(e) => setSupplierName(e.target.value)}
+              onChange={(e) => {
+                supplierDraftRevRef.current += 1;
+                setSupplierName(e.target.value);
+              }}
               placeholder="Contoh: PT Sumber Makmur"
               required
             />
@@ -171,6 +196,7 @@ export function SuppliersPage({ dataSource, currentUser, onSessionExpired }: Sup
               type="button"
               variant="secondary"
               onClick={() => {
+                supplierDraftRevRef.current += 1;
                 setEditingId(null);
                 setSupplierName("");
               }}
@@ -204,6 +230,7 @@ export function SuppliersPage({ dataSource, currentUser, onSessionExpired }: Sup
                         type="button"
                         variant="secondary"
                         onClick={() => {
+                          supplierDraftRevRef.current += 1;
                           setEditingId(s.id);
                           setSupplierName(s.name);
                           setSuccessMsg(null);

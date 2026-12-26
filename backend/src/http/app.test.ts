@@ -2276,6 +2276,20 @@ test("PR #119 CodeRabbit: PATCH /suppliers/:id dan PATCH /pricing/discount-rules
     assert.equal(partialData.name, "Nama Parsial Baru");
     assert.equal(partialData.value, 3000);
 
+    const invalidBoolStatus = await call(handle.running.url, `/pricing/discount-rules/${ruleId}`, {
+      method: "PATCH",
+      token: adminToken,
+      payload: JSON.stringify({ active: "true" }),
+    });
+    assert.equal(invalidBoolStatus.status, 422);
+
+    const invalidBoolStackable = await call(handle.running.url, `/pricing/discount-rules/${ruleId}`, {
+      method: "PATCH",
+      token: adminToken,
+      payload: JSON.stringify({ stackable: 1 }),
+    });
+    assert.equal(invalidBoolStackable.status, 422);
+
     const missingRule = await call(handle.running.url, "/pricing/discount-rules/999999", {
       method: "PATCH",
       token: adminToken,

@@ -113,6 +113,44 @@ describe("SuppliersPage", () => {
     expect(screen.getByText(/80% \(2 tanpa harga\)/)).toBeTruthy();
   });
 
+  it("simpan supplier A tidak menghapus edit supplier B yang lebih baru, dan rentang tanggal pakai batas lokal", async () => {
+    const user = userEvent.setup();
+    let resolveCreate!: (val: { id: number; name: string }) => void;
+    const ds = makeDataSource({
+      createSupplier: vi.fn().mockReturnValue(new Promise((r) => { resolveCreate = r; })),
+    });
+    render(<SuppliersPage dataSource={ds} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
+    expect((await screen.findAllByText("PT Sumber Makmur")).length).toBeGreaterThan(0);
+
+    await user.type(screen.getByLabelText("Nama Supplier Baru"), "Supplier A");
+    await user.click(screen.getByRole("button", { name: "Tambah Supplier" }));
+
+    await user.click(screen.getByRole("button", { name: "Ubah" }));
+    expect((screen.getByLabelText("Ubah Supplier #1") as HTMLInputElement).value).toBe(
+      "PT Sumber Makmur",
+    );
+
+    resolveCreate({ id: 3, name: "Supplier A" });
+    expect(await screen.findByText(/Supplier A.*berhasil ditambahkan/i)).toBeTruthy();
+    expect((screen.getByLabelText("Ubah Supplier #1") as HTMLInputElement).value).toBe(
+      "PT Sumber Makmur",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Muat Pembelian Supplier" }));
+    await waitFor(() => {
+      expect(ds.getSupplierPurchasesDataset).toHaveBeenCalled();
+    });
+    const callArgs = (ds.getSupplierPurchasesDataset as ReturnType<typeof vi.fn>).mock.calls[0]![0] as {
+      startMs: number;
+      endMs: number;
+    };
+    const startDate = new Date(callArgs.startMs);
+    const endDate = new Date(callArgs.endMs);
+    expect(startDate.getHours()).toBe(0);
+    expect(endDate.getHours()).toBe(0);
+    expect(endDate.getTime()).toBeGreaterThan(startDate.getTime());
+  });
+
   it("menampilkan pesan error API saat daftar supplier gagal dimuat", async () => {
     const ds = makeDataSource({
       listSuppliers: vi.fn().mockRejectedValue(new ApiError(500, "INTERNAL_ERROR", "Gagal membaca supplier.")),

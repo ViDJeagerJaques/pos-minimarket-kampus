@@ -29,6 +29,7 @@ export function PrinterPage({ dataSource, currentUser, onSessionExpired }: Print
   const [deviceName, setDeviceName] = useState("");
   const [paperWidthMm, setPaperWidthMm] = useState("58");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [testingSlip, setTestingSlip] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -37,11 +38,12 @@ export function PrinterPage({ dataSource, currentUser, onSessionExpired }: Print
 
   const loadConfig = useCallback(async () => {
     if (!dataSource.getPrinterConfig) {
-      setErrorMsg("Pengaturan printer belum tersedia pada sumber data ini.");
+      setLoadError("Pengaturan printer belum tersedia pada sumber data ini.");
       setLoading(false);
       return;
     }
     setLoading(true);
+    setLoadError(null);
     setErrorMsg(null);
     try {
       const cfg = await dataSource.getPrinterConfig();
@@ -54,7 +56,7 @@ export function PrinterPage({ dataSource, currentUser, onSessionExpired }: Print
         onSessionExpired();
         return;
       }
-      setErrorMsg(getErrorText(failure, "Konfigurasi printer gagal dimuat."));
+      setLoadError(getErrorText(failure, "Konfigurasi printer gagal dimuat."));
     } finally {
       setLoading(false);
     }
@@ -146,7 +148,18 @@ export function PrinterPage({ dataSource, currentUser, onSessionExpired }: Print
 
         {loading && <p className="muted">Memuat konfigurasi printer...</p>}
 
-        {!loading && (
+        {!loading && loadError && (
+          <div className="stack">
+            <StatusMessage tone="danger" text={loadError} />
+            <div>
+              <Button type="button" variant="secondary" onClick={() => void loadConfig()}>
+                Coba Lagi
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {!loading && !loadError && (
           <form className="form-grid" onSubmit={(e) => void handleSave(e)}>
             <label htmlFor={`${formId}-ch`}>
               <span>Saluran Printer</span>

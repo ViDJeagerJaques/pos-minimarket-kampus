@@ -86,6 +86,43 @@ describe("CategoriesPage", () => {
     expect(await screen.findByText(/berhasil ditambahkan/i)).toBeTruthy();
   });
 
+  it("menjaga draf baru saat simpan async berjalan dan mengabaikan respons muat kategori yang basi", async () => {
+    const user = userEvent.setup();
+    let resolveFirstLoad!: (rows: Array<{ id: number; name: string }>) => void;
+    let resolveCreate!: (row: { id: number; name: string }) => void;
+    const listCategories = vi
+      .fn()
+      .mockReturnValueOnce(new Promise((r) => { resolveFirstLoad = r; }))
+      .mockResolvedValue([{ id: 1, name: "Terbaru" }]);
+    const createCategory = vi
+      .fn()
+      .mockReturnValueOnce(new Promise((r) => { resolveCreate = r; }));
+    const ds = makeDataSource({ listCategories, createCategory });
+    render(
+      <CategoriesPage
+        dataSource={ds}
+        currentUser={ADMIN_USER}
+        onSessionExpired={vi.fn()}
+        onNavigate={vi.fn()}
+      />,
+    );
+
+    await user.type(screen.getByLabelText("Nama Kategori Baru"), "Kategori A");
+    await user.click(screen.getByRole("button", { name: "Tambah Kategori" }));
+    await user.clear(screen.getByLabelText("Nama Kategori Baru"));
+    await user.type(screen.getByLabelText("Nama Kategori Baru"), "Draf B");
+
+    resolveCreate({ id: 2, name: "Kategori A" });
+    expect(await screen.findByText(/berhasil ditambahkan/i)).toBeTruthy();
+    expect((screen.getByLabelText("Nama Kategori Baru") as HTMLInputElement).value).toBe("Draf B");
+    expect(await screen.findByText("Terbaru")).toBeTruthy();
+
+    resolveFirstLoad([{ id: 99, name: "Basi" }]);
+    await waitFor(() => {
+      expect(screen.queryByText("Basi")).toBeNull();
+    });
+  });
+
   it("menampilkan error API saat gagal memuat kategori", async () => {
     const ds = makeDataSource({
       listCategories: vi.fn().mockRejectedValue(new ApiError(500, "INTERNAL_ERROR", "Kategori gagal dibaca.")),

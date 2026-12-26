@@ -68,6 +68,7 @@ export function MembersPage({ dataSource, currentUser, onSessionExpired }: Membe
 
   const [confirmToggle, setConfirmToggle] = useState<MemberPublicSummary | null>(null);
   const [toggling, setToggling] = useState(false);
+  const lastSearchRef = useRef<{ q: string; includeInactive: boolean } | null>(null);
 
   const loadMembers = useCallback(
     async (searchText: string, showInactive: boolean) => {
@@ -87,6 +88,7 @@ export function MembersPage({ dataSource, currentUser, onSessionExpired }: Membe
         return;
       }
       const seq = ++searchSeqRef.current;
+      lastSearchRef.current = { q: trimmed, includeInactive: isAdmin ? showInactive : false };
       setHasSearched(true);
       setLoading(true);
       setErrorMsg(null);
@@ -128,6 +130,7 @@ export function MembersPage({ dataSource, currentUser, onSessionExpired }: Membe
             onSessionExpired();
             return;
           }
+          setReceivablesMap({});
           setReceivableGateNote(
             getErrorText(failure, "Data tagihan piutang belum aktif pada profil ini."),
           );
@@ -176,7 +179,9 @@ export function MembersPage({ dataSource, currentUser, onSessionExpired }: Membe
       setNote("");
       setCreditEligible(false);
       setSuccessMsg(`Member "${created.fullName}" (${created.memberCode}) berhasil ditambahkan.`);
-      await loadMembers(query, includeInactive);
+      if (lastSearchRef.current) {
+        await loadMembers(lastSearchRef.current.q, lastSearchRef.current.includeInactive);
+      }
     } catch (failure: unknown) {
       if (failure instanceof ApiError && failure.isSessionExpired) {
         onSessionExpired();
@@ -204,7 +209,9 @@ export function MembersPage({ dataSource, currentUser, onSessionExpired }: Membe
       setSuccessMsg(
         `Status member "${updated.fullName}" diubah menjadi ${updated.active ? "Aktif" : "Nonaktif"}.`,
       );
-      await loadMembers(query, includeInactive);
+      if (lastSearchRef.current) {
+        await loadMembers(lastSearchRef.current.q, lastSearchRef.current.includeInactive);
+      }
     } catch (failure: unknown) {
       if (failure instanceof ApiError && failure.isSessionExpired) {
         onSessionExpired();

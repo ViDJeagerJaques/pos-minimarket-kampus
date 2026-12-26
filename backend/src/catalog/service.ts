@@ -2447,7 +2447,10 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
       input?.minSubtotalRp === undefined || input?.minSubtotalRp === null
         ? null
         : assertPriceRp(input.minSubtotalRp, "minSubtotalRp");
-    const stackable = input?.stackable === true ? 1 : 0;
+    if (typeof input?.stackable !== "boolean") {
+      throw new ValidationError("stackable wajib boolean.", "stackable");
+    }
+    const stackable = input.stackable ? 1 : 0;
     if (!Array.isArray(input?.allowedRoles) || input.allowedRoles.length === 0) {
       throw new ValidationError("allowedRoles wajib berisi minimal satu role.", "allowedRoles");
     }
@@ -2458,7 +2461,10 @@ export function createCatalogService(db: DatabaseSync, deps: CatalogServiceDeps 
       }
       if (!allowedRoles.includes(r)) allowedRoles.push(r);
     }
-    const active = input?.active === true ? 1 : 0;
+    if (typeof input?.active !== "boolean") {
+      throw new ValidationError("active wajib boolean.", "active");
+    }
+    const active = input.active ? 1 : 0;
     return { code, name, kind, value, maxDiscountRp, minSubtotalRp, stackable, allowedRoles, active };
   }
 

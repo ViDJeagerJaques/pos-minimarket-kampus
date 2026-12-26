@@ -139,4 +139,23 @@ describe("PrinterPage", () => {
     await user.click(await screen.findByRole("button", { name: "Cetak Uji (Test Slip)" }));
     expect(await screen.findByText("Saluran printer fisik belum divalidasi.")).toBeTruthy();
   });
+
+  it("menampilkan tombol Coba Lagi dan menyembunyikan form ubah saat muat konfigurasi printer gagal", async () => {
+    const user = userEvent.setup();
+    const getPrinterConfig = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError(500, "INTERNAL_ERROR", "Gagal muat printer."))
+      .mockResolvedValueOnce({
+        channel: "VIRTUAL",
+        deviceName: "Virtual Pulih",
+        paperWidthMm: 58,
+      });
+    const ds = makeDataSource({ getPrinterConfig });
+    render(<PrinterPage dataSource={ds} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
+
+    expect(await screen.findByText("Gagal muat printer.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Simpan Pengaturan Printer" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Coba Lagi" }));
+    expect(await screen.findByDisplayValue("Virtual Pulih")).toBeTruthy();
+  });
 });

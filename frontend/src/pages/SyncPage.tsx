@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "../api/errors";
 import type { PosDataSource, SessionUser, SheetsSyncStatus } from "../api/types";
 import { Button } from "../components/Button";
@@ -63,6 +63,7 @@ export function SyncPage({
     lastSync: number | null;
   } | null>(null);
   const [excelBusy, setExcelBusy] = useState(false);
+  const excelStatusEpochRef = useRef(0);
 
   const loadAll = useCallback(
     async (options?: { preserveMessages?: boolean }) => {
@@ -89,10 +90,13 @@ export function SyncPage({
         );
       }
 
+      const reqExcelEpoch = excelStatusEpochRef.current;
       try {
         if (dataSource.getExcelSync) {
           const ex = await dataSource.getExcelSync();
-          setExcelStatus(ex);
+          if (excelStatusEpochRef.current === reqExcelEpoch) {
+            setExcelStatus(ex);
+          }
         }
       } catch (failure: unknown) {
         if (failure instanceof ApiError && failure.isSessionExpired) {
@@ -227,6 +231,7 @@ export function SyncPage({
       const chosenPath = await picker();
       if (!chosenPath) return;
       const updated = await dataSource.configureExcelSync(chosenPath);
+      excelStatusEpochRef.current += 1;
       setExcelStatus(updated);
       setSuccessMsg("Lokasi file Excel berhasil disimpan melalui pemilih sistem.");
     } catch (failure: unknown) {
@@ -247,6 +252,7 @@ export function SyncPage({
     setSuccessMsg(null);
     try {
       const res = await dataSource.runExcelSync();
+      excelStatusEpochRef.current += 1;
       setExcelStatus(res);
       setSuccessMsg("Sinkronisasi ke file Excel berhasil dijalankan.");
     } catch (failure: unknown) {

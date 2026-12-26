@@ -148,6 +148,54 @@ describe("MembersPage", () => {
     expect(ds.lookupMembers).not.toHaveBeenCalled();
   });
 
+  it("tambah member tanpa pencarian aktif tidak memicu error pencarian kosong, dan gagal tagihan membersihkan saldo lama", async () => {
+    const user = userEvent.setup();
+    const getReceivablesDataset = vi
+      .fn()
+      .mockResolvedValueOnce({
+        candidateStatus: "CANDIDATE_PENDING_BIZ",
+        pendingBiz: ["BIZ-12"],
+        periodKey: null,
+        totalCreditAddedRp: 40000,
+        totalCashRepaidRp: 0,
+        totalNonCashRepaidRp: 0,
+        totalOutstandingRp: 40000,
+        rows: [
+          {
+            memberId: 10,
+            memberCode: "M-001",
+            fullName: "Budi Santoso",
+            memberGroup: "KARYAWAN",
+            creditEligible: false,
+            creditLimitRp: null,
+            creditAddedRp: 40000,
+            cashRepaidRp: 0,
+            nonCashRepaidRp: 0,
+            outstandingRp: 40000,
+          },
+        ],
+      })
+      .mockRejectedValueOnce(new ApiError(500, "INTERNAL_ERROR", "Tagihan tidak tersedia."));
+    const ds = makeDataSource({ getReceivablesDataset });
+    render(<MembersPage dataSource={ds} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
+
+    await user.type(screen.getByLabelText("Kode Member"), "M-002");
+    await user.type(screen.getByLabelText("Nama Lengkap"), "Siti Aminah");
+    await user.click(screen.getByRole("button", { name: "Simpan Member" }));
+    expect(await screen.findByText(/berhasil ditambahkan/i)).toBeTruthy();
+    expect(screen.queryByText(/Masukkan nama atau kode member untuk mencari/i)).toBeNull();
+    expect(ds.lookupMembers).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText("Cari nama atau kode"), "Budi");
+    await user.click(screen.getByRole("button", { name: "Cari Member" }));
+    expect(await screen.findByText(/Rp\s?40\.000/)).toBeTruthy();
+
+    await user.type(screen.getByLabelText("Cari nama atau kode"), " lagi");
+    await user.click(screen.getByRole("button", { name: "Cari Member" }));
+    expect(await screen.findByText(/Tagihan tidak tersedia/i)).toBeTruthy();
+    expect(screen.queryByText(/Rp\s?40\.000/)).toBeNull();
+  });
+
   it("menjumlahkan sisa tagihan lintas periode dan bisa menambah member", async () => {
     const user = userEvent.setup();
     const ds = makeDataSource();

@@ -293,12 +293,13 @@ describe("OpnameBatchPage", () => {
     });
   });
 
-  it("menampilkan pesan error API saat backend menolak batch/opname", async () => {
+  it("menampilkan pesan error API saat backend menolak batch/opname tanpa menampilkan pesan kosong palsu", async () => {
     const ds = makeDataSource({
       listBatches: vi.fn().mockRejectedValue(new ApiError(403, "FORBIDDEN", "Fitur opname/batch belum aktif.")),
     });
     render(<OpnameBatchPage dataSource={ds} currentUser={ADMIN_USER} onSessionExpired={vi.fn()} />);
 
     expect(await screen.findByText("Fitur opname/batch belum aktif.")).toBeTruthy();
+    expect(screen.queryByText(/Belum ada batch yang dicatat/i)).toBeNull();
   });
 });

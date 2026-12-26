@@ -66,20 +66,29 @@ export function OpnameBatchPage({
   const [countReason, setCountReason] = useState("");
   const [confirmCancel, setConfirmCancel] = useState(false);
 
+  const [batchesLoaded, setBatchesLoaded] = useState(false);
+  const [expiringLoaded, setExpiringLoaded] = useState(false);
+  const loadSeqRef = useRef(0);
+  const batchDraftRevRef = useRef(0);
+  const sessionDraftRevRef = useRef(0);
+  const countDraftRevRef = useRef(0);
   const pendingBatchOpRef = useRef<{ fingerprint: string; key: string } | null>(null);
   const pendingSessionOpRef = useRef<{ fingerprint: string; key: string } | null>(null);
   const pendingApplyOpRef = useRef<{ sessionId: number; key: string } | null>(null);
 
   const loadBatchesAndExpiring = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setErrorMsg(null);
     try {
       const prodRows = await listAllCatalogProducts(dataSource);
+      if (seq !== loadSeqRef.current) return;
       setProducts(prodRows);
       if (prodRows.length > 0) {
         setBatchProductId((prev) => prev || String(prodRows[0]!.id));
       }
     } catch (failure: unknown) {
+      if (seq !== loadSeqRef.current) return;
       if (failure instanceof ApiError && failure.isSessionExpired) {
         onSessionExpired();
         return;
@@ -90,13 +99,17 @@ export function OpnameBatchPage({
     if (dataSource.listBatches) {
       try {
         const rows = await dataSource.listBatches();
+        if (seq !== loadSeqRef.current) return;
         setBatches(rows);
+        setBatchesLoaded(true);
       } catch (failure: unknown) {
+        if (seq !== loadSeqRef.current) return;
         if (failure instanceof ApiError && failure.isSessionExpired) {
           onSessionExpired();
           return;
         }
         setBatches([]);
+        setBatchesLoaded(false);
         setErrorMsg(getErrorText(failure, "Data batch gagal dimuat."));
       }
     }
@@ -108,18 +121,24 @@ export function OpnameBatchPage({
           withinDays: 30,
           includeExpired: true,
         });
+        if (seq !== loadSeqRef.current) return;
         setExpiring(expRows);
+        setExpiringLoaded(true);
       } catch (failure: unknown) {
+        if (seq !== loadSeqRef.current) return;
         if (failure instanceof ApiError && failure.isSessionExpired) {
           onSessionExpired();
           return;
         }
         setExpiring([]);
+        setExpiringLoaded(false);
         setErrorMsg((prev) => prev ?? getErrorText(failure, "Data kedaluwarsa gagal dimuat."));
       }
     }
 
-    setLoading(false);
+    if (seq === loadSeqRef.current) {
+      setLoading(false);
+    }
   }, [dataSource, onSessionExpired]);
 
   useEffect(() => {
@@ -159,6 +178,7 @@ export function OpnameBatchPage({
         key: `batch-${productId}-${Date.now()}`,
       };
     }
+    const submitBatchRev = batchDraftRevRef.current;
     setSavingBatch(true);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -172,9 +192,11 @@ export function OpnameBatchPage({
         quantity,
       });
       pendingBatchOpRef.current = null;
-      setLotCode("");
-      setExpiryDate("");
-      setBatchQty("1");
+      if (batchDraftRevRef.current === submitBatchRev) {
+        setLotCode("");
+        setExpiryDate("");
+        setBatchQty("1");
+      }
       setSuccessMsg(`Batch #${saved.id} berhasil dicatat.`);
       await loadBatchesAndExpiring();
     } catch (failure: unknown) {
@@ -213,6 +235,7 @@ export function OpnameBatchPage({
         key: `opname-${Date.now()}`,
       };
     }
+    const submitSessionRev = sessionDraftRevRef.current;
     setOpnameBusy(true);
     setOpnameError(null);
     setSuccessMsg(null);
@@ -225,9 +248,11 @@ export function OpnameBatchPage({
       pendingSessionOpRef.current = null;
       setOpnameSession(session);
       setLookupSessionId(String(session.id));
-      setNewSessionNote("");
-      setSelectedOpnameProductIds([]);
-      setOpnameProductFilter("");
+      if (sessionDraftRevRef.current === submitSessionRev) {
+        setNewSessionNote("");
+        setSelectedOpnameProductIds([]);
+        setOpnameProductFilter("");
+      }
       setSuccessMsg(`Sesi opname ${session.sessionNo} (#${session.id}) dibuat.`);
     } catch (failure: unknown) {
       if (failure instanceof ApiError && failure.isSessionExpired) {
@@ -282,6 +307,7 @@ export function OpnameBatchPage({
       setOpnameError("Jumlah hitungan wajib bilangan bulat >= 0.");
       return;
     }
+    const submitCountRev = countDraftRevRef.current;
     setOpnameBusy(true);
     setOpnameError(null);
     setSuccessMsg(null);
@@ -293,7 +319,9 @@ export function OpnameBatchPage({
         reason: countReason.trim() || null,
       });
       setOpnameSession(updated);
-      setCountReason("");
+      if (countDraftRevRef.current === submitCountRev) {
+        setCountReason("");
+      }
       setSuccessMsg("Hitungan opname tersimpan.");
     } catch (failure: unknown) {
       if (failure instanceof ApiError && failure.isSessionExpired) {
@@ -372,7 +400,7 @@ export function OpnameBatchPage({
 
         <h2 className="section-title">Peringatan Dekat Kedaluwarsa (30 Hari)</h2>
         {loading && <p className="muted">Memuat data batch dan kedaluwarsa...</p>}
-        {!loading && expiring.length === 0 && (
+        {!loading && expiringLoaded && expiring.length === 0 && (
           <p className="muted">Tidak ada batch yang mendekati atau melewati kedaluwarsa.</p>
         )}
         {expiring.length > 0 && (
@@ -419,7 +447,9 @@ export function OpnameBatchPage({
         <h2 className="section-title" style={{ marginTop: "16px" }}>
           Daftar Batch Tercatat ({batches.length})
         </h2>
-        {!loading && batches.length === 0 && <p className="muted">Belum ada batch yang dicatat.</p>}
+        {!loading && batchesLoaded && batches.length === 0 && (
+          <p className="muted">Belum ada batch yang dicatat.</p>
+        )}
         {batches.length > 0 && (
           <div className="table-wrap">
             <table className="table">
@@ -471,7 +501,10 @@ export function OpnameBatchPage({
               id={`${formId}-lot`}
               type="text"
               value={lotCode}
-              onChange={(e) => setLotCode(e.target.value)}
+              onChange={(e) => {
+                batchDraftRevRef.current += 1;
+                setLotCode(e.target.value);
+              }}
               placeholder="LOT-2026-01"
             />
           </label>
@@ -481,7 +514,10 @@ export function OpnameBatchPage({
               id={`${formId}-exp`}
               type="date"
               value={expiryDate}
-              onChange={(e) => setExpiryDate(e.target.value)}
+              onChange={(e) => {
+                batchDraftRevRef.current += 1;
+                setExpiryDate(e.target.value);
+              }}
             />
           </label>
           <label htmlFor={`${formId}-bqty`}>
@@ -490,7 +526,10 @@ export function OpnameBatchPage({
               id={`${formId}-bqty`}
               type="number"
               value={batchQty}
-              onChange={(e) => setBatchQty(e.target.value)}
+              onChange={(e) => {
+                batchDraftRevRef.current += 1;
+                setBatchQty(e.target.value);
+              }}
               required
             />
           </label>
@@ -527,7 +566,10 @@ export function OpnameBatchPage({
                     id={`${formId}-onote`}
                     type="text"
                     value={newSessionNote}
-                    onChange={(e) => setNewSessionNote(e.target.value)}
+                    onChange={(e) => {
+                      sessionDraftRevRef.current += 1;
+                      setNewSessionNote(e.target.value);
+                    }}
                     placeholder="Opname rak minuman"
                   />
                 </label>
@@ -667,7 +709,10 @@ export function OpnameBatchPage({
                   id={`${formId}-creason`}
                   type="text"
                   value={countReason}
-                  onChange={(e) => setCountReason(e.target.value)}
+                  onChange={(e) => {
+                    countDraftRevRef.current += 1;
+                    setCountReason(e.target.value);
+                  }}
                   placeholder="Selisih rak"
                 />
               </label>
